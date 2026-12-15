@@ -3,8 +3,6 @@ import { handleApi } from './api.js';
 import { handleAuth, getSession, devLogin } from './auth.js';
 import { handleMcp } from './mcp.js';
 import { handleLocationHook, runDueNotifications } from './notify.js';
-import { handleModeHook } from './mode.js';
-import { checkFocus } from './focus.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -103,7 +101,6 @@ async function handleDefault(request, env) {
       return handleAuth(request, env);
     }
     if (p.startsWith('/hooks/location')) return handleLocationHook(request, env);
-    if (p.startsWith('/hooks/mode')) return handleModeHook(request, env);
     if (p.startsWith('/api/')) {
       // CSRF: mutating API calls must come from our own origin
       if (request.method !== 'GET') {
@@ -148,6 +145,6 @@ export default {
     return provider(new URL(request.url).origin).fetch(request, env, ctx);
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(Promise.all([runDueNotifications(env), checkFocus(env)]));
+    ctx.waitUntil(runDueNotifications(env));
   },
 };

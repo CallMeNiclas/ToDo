@@ -1,19 +1,42 @@
 {
   "name": "NTD’s – Nic’s To-Do’s",
   "short_name": "NTD’s",
-  "start_url": "/#/today",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#2f7cf6",
+  "theme_color": "#3478f6",
   "lang": "de",
   "icons": [
-    { "src": "/icons/icon-v3-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/icon-v3-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icons/icon-v3-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icons/icon-v3-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-v3-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-v3-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Heute", "url": "/#/today" },
-    { "name": "Diese Woche", "url": "/#/week" }
+    {
+      "name": "Heute",
+      "url": "/#/today"
+    },
+    {
+      "name": "Geplant",
+      "url": "/#/upcoming"
+    },
+    {
+      "name": "Eingang",
+      "url": "/#/inbox"
+    }
   ]
 }

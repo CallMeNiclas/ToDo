@@ -2,10 +2,11 @@
 
 Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 
-- **Ansichten:** Heute (mit Tagesplan aus Google Kalender), Diese Woche, Demnächst, Projekte, Labels, Suche, Erledigt
-- **Aufgaben:** Projekte, Unteraufgaben, Notizen, Labels, Priorität 1–4, Fälligkeit mit Uhrzeit, Dauer, Wiederholungen
-- **Schnelleingabe:** „Zahnarzt morgen 15 Uhr p1 #Privat @telefon 15min“, „jeden Montag“, „monatlich am 1.“
-- **Erinnerungen:** Web-Push (iPhone/iPad als Home-Bildschirm-App, PC), Mail für Prio-1-Aufgaben, Standort per iOS-Kurzbefehl
+- **Aufbau wie Things 3:** Eingang, Heute (mit „Heute Abend“ und Google-Terminen), Geplant, Jederzeit, Irgendwann, Logbuch; Bereiche → Projekte → Überschriften; Checklisten
+- **Funktionen wie Todoist:** Priorität 1–4, Tags, Filter, Suche, Deadlines, Dauer, Wiederholungen, Erinnerungen
+- **Schnelleingabe:** „Zahnarzt morgen 15 Uhr p1 #Privat @telefon 15min“, „heute abend“, „irgendwann“, „jeden Montag“ – auch per Sprache
+- **Erinnerungen:** Web-Push mit Wiederholversuchen und Geräte-Status (iPhone/iPad als Home-Bildschirm-App, PC), Standort per iOS-Kurzbefehl
+- **Offline:** Anlegen und Abhaken ohne Netz, Abgleich danach
 - **Claude:** MCP-Server unter `/mcp` mit OAuth (Google-Login des Besitzers)
 
 Einrichtung: siehe [SETUP.md](SETUP.md).
@@ -20,6 +21,6 @@ Einrichtung: siehe [SETUP.md](SETUP.md).
 | `src/tasks.js` | Datenlogik, Wiederholungen, Erinnerungsplanung |
 | `src/notify.js` | Cron-Versand, Standort-Webhook |
 | `src/push.js` | Web Push (VAPID + Verschlüsselung) |
-| `src/google.js` | Google Login, Kalender, Gmail |
+| `src/google.js` | Google Login, Kalender |
 | `public/` | Oberfläche (PWA) |
 | `migrations/` | D1-Datenbankschema |

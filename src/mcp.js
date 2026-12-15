@@ -1,352 +1,224 @@
-// Minimal MCP server (Streamable HTTP transport, JSON responses, stateless).
-// Lets Claude read and manage tasks directly.
+// MCP server (Streamable HTTP, JSON responses, stateless) – lets Claude read and manage NTD's.
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
-import { computeMode, setMode, setHoliday, contextOf } from './mode.js';
-import { activeFocus } from './focus.js';
-import { localNow, addDays, isoWeekday, zonedToUtc } from './time.js';
+import { localNow, addDays, zonedToUtc } from './time.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const taskFields = {
-  title: { type: 'string', description: 'Titel der Aufgabe' },
-  notes: { type: 'string', description: 'Beschreibung / Notizen (Markdown erlaubt)' },
-  project: { type: 'string', description: 'Projekt-ID, Name oder Pfad für Unterprojekte, z. B. "Fundus7/To-Do\'s" (Standard: Eingang)' },
-  parent_id: { type: ['string', 'null'], description: 'ID der übergeordneten Aufgabe → wird Unteraufgabe' },
-  priority: { type: 'integer', minimum: 1, maximum: 4, description: '1 = höchste (rot), 4 = keine' },
-  due_date: { type: ['string', 'null'], description: 'Fälligkeitsdatum YYYY-MM-DD (lokal, Europe/Berlin). null entfernt das Datum.' },
-  due_time: { type: ['string', 'null'], description: 'Uhrzeit HH:MM (24h), optional' },
-  duration_min: { type: ['integer', 'null'], description: 'Geplante Dauer in Minuten' },
-  deadline: { type: ['string', 'null'], description: 'Deadline YYYY-MM-DD: bis wann es spätestens fertig sein muss (unabhängig von due_date = wann es geplant ist). Am Deadline-Tag kommt morgens eine Push-Nachricht. null entfernt sie. NICHT in die Notizen schreiben.' },
+  title: { type: 'string' },
+  notes: { type: 'string', description: 'Notizen (Markdown erlaubt)' },
+  project: { type: 'string', description: 'Projekt: ID, Name oder Pfad "Bereich/Projekt". Standard: Eingang.' },
+  heading: { type: ['string', 'null'], description: 'Überschrift im Projekt (ID oder Titel). null entfernt sie.' },
+  when: { type: ['string', 'null'], description: 'Wann: "today", "evening" (Heute Abend), "anytime" (ohne Datum), "someday" (Irgendwann) oder ein Datum YYYY-MM-DD.' },
+  due_date: { type: ['string', 'null'], description: 'Alternativ zu when: Datum YYYY-MM-DD (lokal Europe/Berlin)' },
+  due_time: { type: ['string', 'null'], description: 'Uhrzeit HH:MM. Mit Uhrzeit kommt automatisch eine Push-Erinnerung.' },
+  deadline: { type: ['string', 'null'], description: 'Deadline YYYY-MM-DD (spätestens fertig). Eigenes Feld – nicht in Notizen schreiben.' },
+  priority: { type: 'integer', minimum: 1, maximum: 4, description: '1 = höchste … 4 = keine' },
+  duration_min: { type: ['integer', 'null'] },
+  labels: { type: 'array', items: { type: 'string' }, description: 'Labels/Tags (ersetzt die bisherigen)' },
   recurrence: {
     type: ['object', 'null'],
-    description: 'Wiederholung. Beispiele: täglich {freq:"day"}, alle 2 Tage {freq:"day",interval:2}, Mo+Do {freq:"week",days:[1,4]}, werktags {freq:"week",days:[1,2,3,4,5]}, monatlich am 15. {freq:"month",day:15}, jährlich {freq:"year"}. Benötigt due_date (= erstes Vorkommen). null entfernt sie.',
-    properties: {
-      freq: { type: 'string', enum: ['day', 'week', 'month', 'year'] },
-      interval: { type: 'integer', minimum: 1 },
-      days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'ISO-Wochentage 1=Mo … 7=So' },
-      day: { type: 'integer', minimum: 1, maximum: 31 },
-    },
-    required: ['freq'],
+    description: 'Wiederholung, z. B. {freq:"day"}, {freq:"week",days:[1,4]} (1=Mo), {freq:"month",day:15}, {freq:"year"}. Braucht ein Datum.',
+    properties: { freq: { type: 'string', enum: ['day', 'week', 'month', 'year'] }, interval: { type: 'integer' }, days: { type: 'array', items: { type: 'integer' } }, day: { type: 'integer' } },
   },
-  labels: { type: 'array', items: { type: 'string' }, description: 'Labels (ersetzt die bisherigen)' },
   reminders: {
     type: 'array',
-    description: 'Push-Erinnerungen (ersetzt bisherige; [] = Standard). Pro Eintrag ENTWEDER {"before": Minuten} = X Min. vor due_date+due_time (braucht due_time) ODER {"at": "YYYY-MM-DDTHH:MM"} = fester Zeitpunkt (lokale Zeit Europe/Berlin, funktioniert auch ohne due_date) ODER {"time": "HH:MM"} = am Fälligkeitstag um diese Uhrzeit. Ohne eigene Erinnerungen gilt automatisch: Aufgaben mit Uhrzeit → Push 15 Min. vorher; Prio 1 ohne Uhrzeit → Push+Mail morgens am Fälligkeitstag. Prio-1-Aufgaben ohne Wiederholung bekommen zusätzlich eine Mail.',
-    items: {
-      type: 'object',
-      properties: {
-        before: { type: 'integer', minimum: 0, maximum: 10080, description: 'Minuten vor der Fälligkeit' },
-        at: { type: 'string', description: 'YYYY-MM-DDTHH:MM (lokal)' },
-        time: { type: 'string', description: 'HH:MM am Fälligkeitstag' },
-      },
-    },
+    description: 'Push-Erinnerungen (ersetzt bisherige): {"before": Minuten} (braucht due_time), {"at": "YYYY-MM-DDTHH:MM"} oder {"time": "HH:MM"} am Datum.',
+    items: { type: 'object', properties: { before: { type: 'integer' }, at: { type: 'string' }, time: { type: 'string' } } },
   },
-  place: { type: ['string', 'null'], description: 'Name eines gespeicherten Orts für standortbasierte Erinnerung (siehe list_places). null entfernt ihn.' },
-  place_event: { type: 'string', enum: ['arrive', 'leave'], description: 'Erinnern beim Ankommen (Standard) oder Verlassen' },
+  place: { type: ['string', 'null'], description: 'Ort für Standort-Erinnerung (Name, siehe list_places)' },
+  place_event: { type: 'string', enum: ['arrive', 'leave'] },
 };
 
 const TOOLS = [
-  {
-    name: 'get_overview',
-    description: 'Überblick: heutiges Datum, Anzahl offener Aufgaben (überfällig/heute/diese Woche/gesamt), heutige Aufgaben und heutige Kalendertermine. Guter Startpunkt.',
-    inputSchema: { type: 'object', properties: {} },
-    annotations: { readOnlyHint: true },
-  },
+  { name: 'get_overview', description: 'Überblick für heute: Heute, Heute Abend, überfällig, Deadlines der nächsten 7 Tage, Termine aus Google Kalender. Guter Startpunkt.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   {
     name: 'find_tasks',
-    description: 'Offene Aufgaben suchen/filtern. Ohne Parameter: alle offenen Aufgaben.',
+    description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime, someday, inbox, overdue, all.',
     inputSchema: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: ['today', 'overdue', 'week', 'upcoming', 'no_date', 'all'], description: 'today = heute + überfällig; week = bis Sonntag; upcoming = ab morgen' },
-        project: { type: 'string', description: 'Projekt-ID, Name oder Pfad. Hauptprojekte schließen ihre Unterprojekte ein.' },
-        label: { type: 'string' },
-        priority: { type: 'integer', minimum: 1, maximum: 4 },
-        search: { type: 'string', description: 'Volltext in Titel und Notizen' },
-        from_date: { type: 'string', description: 'YYYY-MM-DD' },
-        to_date: { type: 'string', description: 'YYYY-MM-DD (inklusive)' },
-        limit: { type: 'integer', default: 100 },
+        view: { type: 'string', enum: ['today', 'evening', 'upcoming', 'anytime', 'someday', 'inbox', 'overdue', 'all'] },
+        project: { type: 'string', description: 'Projekt oder Bereich (ID/Name/Pfad), Bereiche schließen ihre Projekte ein' },
+        label: { type: 'string' }, priority: { type: 'integer' }, search: { type: 'string' },
+        from_date: { type: 'string' }, to_date: { type: 'string' }, limit: { type: 'integer', default: 100 },
       },
     },
     annotations: { readOnlyHint: true },
   },
-  {
-    name: 'get_task',
-    description: 'Eine Aufgabe inkl. Notizen und Unteraufgaben laden.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-    annotations: { readOnlyHint: true },
-  },
+  { name: 'get_task', description: 'Eine Aufgabe inkl. Notizen und Checkliste.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
   {
     name: 'add_tasks',
-    description: 'Eine oder mehrere Aufgaben anlegen. Für Unteraufgaben parent_id einer bestehenden Aufgabe angeben, oder `subtasks` verschachteln.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        tasks: {
-          type: 'array', minItems: 1, maxItems: 50,
-          items: {
-            type: 'object',
-            properties: { ...taskFields, subtasks: { type: 'array', items: { type: 'object', properties: taskFields, required: ['title'] } } },
-            required: ['title'],
-          },
-        },
-      },
-      required: ['tasks'],
-    },
+    description: 'Aufgaben anlegen. checklist: Liste von Checklistenpunkten (Texte).',
+    inputSchema: { type: 'object', properties: { tasks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { ...taskFields, checklist: { type: 'array', items: { type: 'string' } } }, required: ['title'] } } }, required: ['tasks'] },
   },
   {
     name: 'update_tasks',
-    description: 'Aufgaben ändern (verschieben, umbenennen, Prio, Datum, Dauer, Labels …). Nur angegebene Felder werden geändert.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        tasks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string' }, ...taskFields }, required: ['id'] } },
-      },
-      required: ['tasks'],
-    },
+    description: 'Aufgaben ändern (nur angegebene Felder).',
+    inputSchema: { type: 'object', properties: { tasks: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string' }, ...taskFields }, required: ['id'] } } }, required: ['tasks'] },
   },
-  {
-    name: 'complete_tasks',
-    description: 'Aufgaben abhaken. Wiederkehrende Aufgaben springen auf das nächste Datum.',
-    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] },
-  },
-  {
-    name: 'reopen_tasks',
-    description: 'Erledigte Aufgaben wieder öffnen.',
-    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] },
-  },
-  {
-    name: 'delete_tasks',
-    description: 'Aufgaben endgültig löschen (inkl. Unteraufgaben). Nur auf ausdrücklichen Wunsch – zum Abhaken complete_tasks nutzen.',
-    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] },
-    annotations: { destructiveHint: true },
-  },
-  {
-    name: 'find_completed_tasks',
-    description: 'Zuletzt erledigte Aufgaben.',
-    inputSchema: { type: 'object', properties: { limit: { type: 'integer', default: 30 } } },
-    annotations: { readOnlyHint: true },
-  },
-  {
-    name: 'list_projects',
-    description: 'Alle Projekte mit Anzahl offener Aufgaben.',
-    inputSchema: { type: 'object', properties: {} },
-    annotations: { readOnlyHint: true },
-  },
+  { name: 'complete_tasks', description: 'Aufgaben abhaken (wiederkehrende springen aufs nächste Datum).', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] } },
+  { name: 'reopen_tasks', description: 'Erledigte Aufgaben wieder öffnen.', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] } },
+  { name: 'delete_tasks', description: 'Aufgaben endgültig löschen. Nur auf ausdrücklichen Wunsch.', inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, required: ['ids'] }, annotations: { destructiveHint: true } },
+  { name: 'find_completed_tasks', description: 'Logbuch: zuletzt erledigte Aufgaben.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', default: 30 } } }, annotations: { readOnlyHint: true } },
+  { name: 'list_projects', description: 'Bereiche, Projekte (mit Überschriften) und Anzahl offener Aufgaben.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   {
     name: 'manage_project',
-    description: 'Projekt anlegen, umbenennen/umfärben/zuordnen (mit id) oder löschen (action=delete, löscht auch Unterprojekte und alle Aufgaben darin). Struktur: Hauptprojekte (is_main) enthalten Unterprojekte, eine Ebene tief. Zuordnen: parent = Hauptprojekt.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['create', 'update', 'delete'] },
-        id: { type: 'string' },
-        name: { type: 'string' },
-        color: { type: 'string', description: 'Hex, z. B. #10b981' },
-        parent: { type: ['string', 'null'], description: 'Hauptprojekt, dem das Projekt untergeordnet wird (ID oder Name, z. B. "Fundus7"). Wird bei Bedarf automatisch zum Hauptprojekt. null = keinem zugeordnet.' },
-        context: { type: ['string', 'null'], enum: ['work', 'private', null], description: 'Bereich für den Fokus-Modus: work = Arbeit, private = Privat, null = in beiden sichtbar. Unterprojekte erben vom Hauptprojekt.' },
-        is_main: { type: 'boolean', description: 'Als Hauptprojekt markieren (kann dann Unterprojekte haben). false = Unterprojekte werden zu normalen Projekten.' },
-      },
-      required: ['action'],
-    },
+    description: 'Bereich oder Projekt anlegen/ändern/löschen. kind "area" = Bereich (z. B. Fundus7), "project" = Projekt, optional in einem Bereich (area). Löschen entfernt alle Aufgaben darin.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['create', 'update', 'delete'] }, id: { type: 'string' }, kind: { type: 'string', enum: ['area', 'project'] }, name: { type: 'string' }, area: { type: ['string', 'null'] }, notes: { type: 'string' }, color: { type: 'string' } }, required: ['action'] },
   },
   {
-    name: 'list_calendar_events',
-    description: 'Termine aus Google Kalender (nur lesen) für einen Zeitraum.',
-    inputSchema: {
-      type: 'object',
-      properties: { from_date: { type: 'string', description: 'YYYY-MM-DD, Standard heute' }, to_date: { type: 'string', description: 'YYYY-MM-DD inklusive, Standard = from_date' } },
-    },
-    annotations: { readOnlyHint: true },
+    name: 'manage_heading',
+    description: 'Überschrift in einem Projekt anlegen, umbenennen oder löschen (Aufgaben bleiben erhalten).',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['create', 'update', 'delete'] }, id: { type: 'string' }, project: { type: 'string' }, title: { type: 'string' } }, required: ['action'] },
   },
-  {
-    name: 'set_mode',
-    description: 'Fokus-Modus der App setzen: work (nur Arbeit), private (nur Privat), all (alles), auto (wieder Zeitplan/iPhone-Fokus folgen). Ein manueller Wechsel gilt bis zum nächsten geplanten Wechsel. Urlaub: holiday_from/holiday_to (YYYY-MM-DD) setzen oder holiday_clear=true.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        mode: { type: 'string', enum: ['work', 'private', 'all', 'auto'] },
-        holiday_from: { type: 'string' },
-        holiday_to: { type: 'string' },
-        holiday_clear: { type: 'boolean' },
-      },
-    },
-  },
-  {
-    name: 'list_places',
-    description: 'Gespeicherte Orte für standortbasierte Erinnerungen.',
-    inputSchema: { type: 'object', properties: {} },
-    annotations: { readOnlyHint: true },
-  },
-  {
-    name: 'add_place',
-    description: 'Neuen Ort anlegen (z. B. "Zuhause", "Büro", "REWE"). Damit er auslöst, muss auf dem iPhone eine Kurzbefehl-Automation dafür eingerichtet sein (siehe Einstellungen der App).',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
-  },
+  { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+  { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'add_place', description: 'Ort anlegen (iPhone-Kurzbefehl-Automation nötig, siehe App-Einstellungen).', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
 ];
 
 // ---------- helpers ----------
 async function ctx(env) {
-  const [projects, places] = await Promise.all([T.listProjects(env), T.listPlaces(env)]);
-  return { projects, places, today: localNow(env.TIMEZONE).date };
+  const [projects, headings, places] = await Promise.all([T.listProjects(env), T.listHeadings(env), T.listPlaces(env)]);
+  return { projects, headings, places, today: localNow(env.TIMEZONE).date };
 }
-
-/** "Fundus7 / To-Do's" for sub-projects */
 function projectPath(c, id) {
-  const parts = [];
-  let p = c.projects.find((x) => x.id === id);
-  for (let i = 0; p && i < 10; i++) {
-    parts.unshift(p.name);
-    p = p.parent_id ? c.projects.find((x) => x.id === p.parent_id) : null;
-  }
-  return parts.join(' / ') || id;
+  const p = c.projects.find((x) => x.id === id);
+  if (!p) return id;
+  const a = p.parent_id ? c.projects.find((x) => x.id === p.parent_id) : null;
+  return a ? `${a.name} / ${p.name}` : p.name;
 }
-
-/** Accepts an id, a unique name, or a path like "Fundus7/To-Do's". */
 function resolveProject(c, ref) {
   if (ref === undefined) return undefined;
   if (!ref) return 'inbox';
   const r = String(ref).trim();
-  const byId = c.projects.find((x) => x.id === r);
-  if (byId) return byId.id;
-  const normPath = (x) => x.toLowerCase().split('/').map((y) => y.trim()).join('/');
-  const byPath = c.projects.filter((x) => normPath(projectPath(c, x.id)) === normPath(r));
+  if (c.projects.some((x) => x.id === r)) return r;
+  const norm = (x) => x.toLowerCase().split('/').map((y) => y.trim()).join('/');
+  const byPath = c.projects.filter((x) => norm(projectPath(c, x.id)) === norm(r));
   if (byPath.length === 1) return byPath[0].id;
   const byName = c.projects.filter((x) => x.name.toLowerCase() === r.toLowerCase());
   if (byName.length === 1) return byName[0].id;
-  const all = c.projects.map((x) => projectPath(c, x.id)).join(', ');
-  if (byName.length > 1) throw new T.InputError(`Projektname "${ref}" ist mehrdeutig. Bitte Pfad angeben, z. B. ${byName.map((x) => '"' + projectPath(c, x.id) + '"').join(' oder ')}`);
-  throw new T.InputError(`Projekt "${ref}" nicht gefunden. Vorhanden: ${all}`);
+  if (byName.length > 1) throw new T.InputError(`"${ref}" ist mehrdeutig, bitte Pfad angeben: ${byName.map((x) => projectPath(c, x.id)).join(' oder ')}`);
+  throw new T.InputError(`Projekt "${ref}" nicht gefunden. Vorhanden: ${c.projects.map((x) => projectPath(c, x.id)).join(', ')}`);
+}
+function resolveHeading(c, ref, projectId) {
+  if (ref === undefined) return undefined;
+  if (!ref) return null;
+  const h = c.headings.find((x) => x.id === ref) || c.headings.find((x) => (!projectId || x.project_id === projectId) && x.title.toLowerCase() === String(ref).toLowerCase());
+  if (!h) throw new T.InputError(`Überschrift "${ref}" nicht gefunden`);
+  return h.id;
 }
 function resolvePlace(c, ref) {
   if (ref === undefined) return undefined;
   if (!ref) return null;
-  const p = c.places.find((x) => x.id === ref) || c.places.find((x) => x.name.toLowerCase() === String(ref).toLowerCase());
-  if (!p) throw new T.InputError(`Ort "${ref}" nicht gefunden. Vorhanden: ${c.places.map((x) => x.name).join(', ') || 'keine'} – ggf. add_place nutzen.`);
+  const p = c.places.find((x) => x.id === ref || x.name.toLowerCase() === String(ref).toLowerCase());
+  if (!p) throw new T.InputError(`Ort "${ref}" nicht gefunden. Vorhanden: ${c.places.map((x) => x.name).join(', ') || 'keine'}`);
   return p.id;
 }
-
-function toInput(c, a) {
+function toInput(c, a, existing) {
   const input = { ...a };
-  delete input.id; delete input.project; delete input.place; delete input.subtasks;
+  for (const k of ['id', 'project', 'heading', 'place', 'checklist']) delete input[k];
   if ('project' in a) input.project_id = resolveProject(c, a.project);
+  if ('heading' in a) input.heading_id = resolveHeading(c, a.heading, input.project_id || existing?.project_id);
   if ('place' in a) input.place_id = resolvePlace(c, a.place);
   return input;
 }
-
+function whenOf(t, today) {
+  if (t.someday) return 'someday';
+  if (!t.due_date) return 'anytime';
+  if (t.due_date <= today) return t.evening ? 'evening' : 'today';
+  return t.due_date;
+}
 function view(c, t, all) {
-  const out = {
-    id: t.id,
-    title: t.title,
-    project: projectPath(c, t.project_id),
-    priority: t.priority,
-  };
-  if (t.parent_id) out.parent_id = t.parent_id;
+  const out = { id: t.id, title: t.title, project: projectPath(c, t.project_id), when: whenOf(t, c.today) };
+  if (t.heading_id) out.heading = c.headings.find((h) => h.id === t.heading_id)?.title;
+  if (t.priority !== 4) out.priority = t.priority;
   if (t.due_date) out.due_date = t.due_date;
   if (t.due_time) out.due_time = t.due_time;
-  if (t.duration_min) out.duration_min = t.duration_min;
   if (t.deadline) out.deadline = t.deadline;
-  if (t.focus_sec) out.focus_minutes = Math.round(t.focus_sec / 60);
+  if (t.duration_min) out.duration_min = t.duration_min;
   if (t.recurrence) out.recurrence = t.recurrence;
   if (t.labels.length) out.labels = t.labels;
-  if (t.notes) out.notes = t.notes.length > 300 ? t.notes.slice(0, 300) + '…' : t.notes;
   if (t.reminders.length) out.reminders = t.reminders;
+  if (t.notes) out.notes = t.notes.length > 300 ? t.notes.slice(0, 300) + '…' : t.notes;
   if (t.place_id) out.place = { name: c.places.find((p) => p.id === t.place_id)?.name, event: t.place_event };
   if (t.completed_at) out.completed_at = t.completed_at;
   if (all) {
-    const subs = all.filter((s) => s.parent_id === t.id);
-    if (subs.length) out.subtask_count = subs.length;
+    const cl = all.filter((s) => s.parent_id === t.id);
+    if (cl.length) out.checklist_open = cl.length;
   }
   return out;
 }
-
-function endOfWeek(today) {
-  return addDays(today, 7 - isoWeekday(today));
-}
-
-function sortTasks(list) {
-  return list.sort((a, b) =>
-    (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
-    (a.due_time || '99').localeCompare(b.due_time || '99') ||
-    a.priority - b.priority);
-}
+const sortTasks = (list) => list.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort);
 
 async function calendar(env, from, toInclusive) {
   try {
     const ev = await listEvents(env, zonedToUtc(from, '00:00', env.TIMEZONE).toISOString(), zonedToUtc(addDays(toInclusive, 1), '00:00', env.TIMEZONE).toISOString());
-    return ev.map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay, calendar: e.calendar, location: e.location || undefined }));
+    return ev.map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay, location: e.location || undefined }));
   } catch (e) {
     return { error: e instanceof GoogleNotConnected ? 'Google Kalender nicht verbunden' : e.message };
   }
 }
+function subtree(c, id) {
+  return new Set([id, ...c.projects.filter((p) => p.parent_id === id).map((p) => p.id)]);
+}
 
-// ---------- tool implementations ----------
+// ---------- tools ----------
 async function callTool(env, name, a = {}) {
   const c = await ctx(env);
+  const top = (list) => list.filter((t) => !t.parent_id);
   switch (name) {
     case 'get_overview': {
       const all = await T.listOpenTasks(env);
-      const eow = endOfWeek(c.today);
-      const dated = all.filter((t) => t.due_date);
-      const overdue = dated.filter((t) => t.due_date < c.today);
-      const today = dated.filter((t) => t.due_date === c.today);
-      const week = dated.filter((t) => t.due_date <= eow);
+      const open = top(all).filter((t) => !t.someday);
+      const today = open.filter((t) => t.due_date && t.due_date <= c.today);
       return {
-        mode: await computeMode(env),
         today: c.today,
         weekday: new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: env.TIMEZONE }).format(new Date()),
-        counts: { overdue: overdue.length, today: today.length, this_week_incl_overdue: week.length, open_total: all.length },
-        planned_minutes_today: today.reduce((n, t) => n + (t.duration_min || 0), 0),
-        deadlines_next_7_days: sortTasks(all.filter((t) => t.deadline && t.deadline <= addDays(c.today, 7)))
-          .sort((x, y) => x.deadline.localeCompare(y.deadline)).map((t) => view(c, t, all)),
-        overdue: sortTasks(overdue).map((t) => view(c, t, all)),
-        due_today: sortTasks(today).map((t) => view(c, t, all)),
+        overdue: sortTasks(today.filter((t) => t.due_date < c.today)).map((t) => view(c, t, all)),
+        today_list: sortTasks(today.filter((t) => t.due_date === c.today && !t.evening)).map((t) => view(c, t, all)),
+        this_evening: sortTasks(today.filter((t) => t.due_date === c.today && t.evening)).map((t) => view(c, t, all)),
+        deadlines_next_7_days: open.filter((t) => t.deadline && t.deadline <= addDays(c.today, 7)).sort((x, y) => x.deadline.localeCompare(y.deadline)).map((t) => view(c, t, all)),
+        inbox_count: open.filter((t) => t.project_id === 'inbox' && !t.due_date).length,
         calendar_today: await calendar(env, c.today, c.today),
       };
     }
     case 'find_tasks': {
       const all = await T.listOpenTasks(env);
-      let list = all;
-      const eow = endOfWeek(c.today);
-      if (a.view === 'today') list = list.filter((t) => t.due_date && t.due_date <= c.today);
-      if (a.view === 'overdue') list = list.filter((t) => t.due_date && t.due_date < c.today);
-      if (a.view === 'week') list = list.filter((t) => t.due_date && t.due_date <= eow);
-      if (a.view === 'upcoming') list = list.filter((t) => t.due_date && t.due_date > c.today);
-      if (a.view === 'no_date') list = list.filter((t) => !t.due_date);
-      if (a.project) {
-        const ids = new Set([resolveProject(c, a.project)]);
-        for (let grew = true; grew;) { grew = false; for (const p of c.projects) if (p.parent_id && ids.has(p.parent_id) && !ids.has(p.id)) { ids.add(p.id); grew = true; } }
-        list = list.filter((t) => ids.has(t.project_id));
-      }
-      if (a.label) list = list.filter((t) => t.labels.some((l) => l.toLowerCase() === a.label.replace(/^@/, '').toLowerCase()));
+      let list = top(all);
+      const v = a.view || 'all';
+      if (v !== 'someday' && v !== 'all') list = list.filter((t) => !t.someday);
+      if (v === 'today') list = list.filter((t) => (t.due_date && t.due_date <= c.today) || (t.deadline && t.deadline <= c.today));
+      if (v === 'evening') list = list.filter((t) => t.due_date === c.today && t.evening);
+      if (v === 'upcoming') list = list.filter((t) => t.due_date && t.due_date > c.today);
+      if (v === 'overdue') list = list.filter((t) => t.due_date && t.due_date < c.today);
+      if (v === 'someday') list = list.filter((t) => t.someday);
+      if (v === 'inbox') list = list.filter((t) => t.project_id === 'inbox' && !t.due_date);
+      if (v === 'anytime') list = list.filter((t) => t.project_id !== 'inbox');
+      if (a.project) { const ids = subtree(c, resolveProject(c, a.project)); list = list.filter((t) => ids.has(t.project_id)); }
+      if (a.label) list = list.filter((t) => t.labels.some((l) => l.toLowerCase() === a.label.replace(/^[@#]/, '').toLowerCase()));
       if (a.priority) list = list.filter((t) => t.priority === a.priority);
       if (a.from_date) list = list.filter((t) => t.due_date && t.due_date >= a.from_date);
       if (a.to_date) list = list.filter((t) => t.due_date && t.due_date <= a.to_date);
-      if (a.search) {
-        const q = a.search.toLowerCase();
-        list = list.filter((t) => t.title.toLowerCase().includes(q) || t.notes.toLowerCase().includes(q));
-      }
-      const limit = Math.min(500, a.limit || 100);
-      return { today: c.today, count: list.length, tasks: sortTasks(list).slice(0, limit).map((t) => view(c, t, all)) };
+      if (a.search) { const q = a.search.toLowerCase(); list = list.filter((t) => (t.title + ' ' + t.notes).toLowerCase().includes(q)); }
+      return { today: c.today, count: list.length, tasks: sortTasks(list).slice(0, Math.min(500, a.limit || 100)).map((t) => view(c, t, all)) };
     }
     case 'get_task': {
       const t = await T.getTask(env, a.id);
       if (!t) throw new T.InputError('Aufgabe nicht gefunden');
       const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE parent_id = ? ORDER BY sort, created_at').bind(t.id).all();
-      return { ...view(c, t), notes: t.notes, subtasks: results.map(T.rowToTask).map((s) => view(c, s)) };
+      return { ...view(c, t), notes: t.notes, checklist: results.map(T.rowToTask).map((s) => ({ id: s.id, title: s.title, done: !!s.completed_at })) };
     }
     case 'add_tasks': {
-      const created = [];
-      const failures = [];
+      const created = [], failures = [];
       for (const [i, item] of (a.tasks || []).entries()) {
         try {
           const t = await T.createTask(env, toInput(c, item));
-          created.push(view(c, t));
-          for (const sub of item.subtasks || []) {
-            const s = await T.createTask(env, { ...toInput(c, sub), parent_id: t.id });
-            created.push(view(c, s));
-          }
+          const out = view(c, t);
+          for (const cl of item.checklist || []) await T.createTask(env, { title: String(cl), parent_id: t.id });
+          if (item.checklist?.length) out.checklist = item.checklist.length;
+          created.push(out);
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ index: i, title: item.title, error: e.message });
@@ -355,11 +227,11 @@ async function callTool(env, name, a = {}) {
       return { created, failures };
     }
     case 'update_tasks': {
-      const updated = [];
-      const failures = [];
+      const updated = [], failures = [];
       for (const item of a.tasks || []) {
         try {
-          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item))));
+          const existing = await T.getTask(env, item.id);
+          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing))));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id: item.id, error: e.message });
@@ -370,19 +242,12 @@ async function callTool(env, name, a = {}) {
     case 'complete_tasks':
     case 'reopen_tasks':
     case 'delete_tasks': {
-      const done = [];
-      const failures = [];
+      const done = [], failures = [];
       for (const id of a.ids || []) {
         try {
-          if (name === 'complete_tasks') {
-            const r = await T.completeTask(env, id);
-            done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) });
-          } else if (name === 'reopen_tasks') {
-            const t = await T.uncompleteTask(env, id);
-            done.push({ id, title: t.title });
-          } else {
-            done.push(await T.deleteTask(env, id));
-          }
+          if (name === 'complete_tasks') { const r = await T.completeTask(env, id); done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) }); }
+          else if (name === 'reopen_tasks') { const t = await T.uncompleteTask(env, id); done.push({ id, title: t.title }); }
+          else done.push(await T.deleteTask(env, id));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id, error: e.message });
@@ -390,37 +255,35 @@ async function callTool(env, name, a = {}) {
       }
       return { done, failures };
     }
-    case 'find_completed_tasks': {
-      const list = await T.listCompleted(env, Math.min(200, a.limit || 30));
-      return { tasks: list.map((t) => view(c, t)) };
-    }
+    case 'find_completed_tasks':
+      return { tasks: (await T.listCompleted(env, Math.min(200, a.limit || 30))).map((t) => view(c, t)) };
     case 'list_projects': {
-      const { results } = await env.DB.prepare('SELECT project_id, COUNT(*) AS n FROM tasks WHERE completed_at IS NULL GROUP BY project_id').all();
+      const { results } = await env.DB.prepare('SELECT project_id, COUNT(*) AS n FROM tasks WHERE completed_at IS NULL AND parent_id IS NULL GROUP BY project_id').all();
+      const count = (id) => results.find((r) => r.project_id === id)?.n || 0;
       return {
-        projects: c.projects.map((p) => ({
-          id: p.id, name: p.name, path: projectPath(c, p.id), is_main: !!p.is_main, area: contextOf(c.projects, p.id), parent_id: p.parent_id || null, color: p.color,
-          open_tasks: results.find((r) => r.project_id === p.id)?.n || 0,
-        })),
+        areas: c.projects.filter((p) => p.is_main).map((a2) => ({ id: a2.id, name: a2.name, open_tasks: count(a2.id), projects: c.projects.filter((p) => p.parent_id === a2.id).map((p) => ({ id: p.id, name: p.name, path: projectPath(c, p.id), open_tasks: count(p.id), headings: c.headings.filter((h) => h.project_id === p.id).map((h) => ({ id: h.id, title: h.title })) })) })),
+        projects_without_area: c.projects.filter((p) => !p.is_main && !p.parent_id).map((p) => ({ id: p.id, name: p.name, open_tasks: count(p.id), headings: c.headings.filter((h) => h.project_id === p.id).map((h) => ({ id: h.id, title: h.title })) })),
       };
     }
     case 'manage_project': {
-      const parent = a.parent === undefined ? undefined : a.parent ? resolveProject(c, a.parent) : null;
-      if (a.action === 'create') return T.createProject(env, { name: a.name, color: a.color, parent_id: parent, is_main: a.is_main, context: a.context }, { promote: true });
+      const area = a.area === undefined ? undefined : a.area ? resolveProject(c, a.area) : null;
+      if (a.action === 'create') return T.createProject(env, { name: a.name, kind: a.kind, area_id: area, notes: a.notes, color: a.color });
       const id = resolveProject(c, a.id || a.name);
-      if (a.action === 'update') return T.updateProject(env, id, { name: a.id ? a.name : undefined, color: a.color, parent_id: parent, is_main: a.is_main, context: a.context }, { promote: true });
+      if (a.action === 'update') return T.updateProject(env, id, { name: a.id ? a.name : undefined, notes: a.notes, color: a.color, area_id: area });
       if (a.action === 'delete') return T.deleteProject(env, id);
+      throw new T.InputError('Unbekannte action');
+    }
+    case 'manage_heading': {
+      if (a.action === 'create') return T.createHeading(env, { project_id: resolveProject(c, a.project), title: a.title });
+      const id = resolveHeading(c, a.id, a.project ? resolveProject(c, a.project) : undefined);
+      if (a.action === 'update') return T.updateHeading(env, id, { title: a.title });
+      if (a.action === 'delete') return T.deleteHeading(env, id);
       throw new T.InputError('Unbekannte action');
     }
     case 'list_calendar_events': {
       const from = a.from_date || c.today;
       const to = a.to_date || from;
       return { from, to, events: await calendar(env, from, to) };
-    }
-    case 'set_mode': {
-      if (a.holiday_clear) await setHoliday(env, { clear: true });
-      else if (a.holiday_from || a.holiday_to) await setHoliday(env, { from: a.holiday_from, to: a.holiday_to || a.holiday_from });
-      if (a.mode) return setMode(env, a.mode);
-      return computeMode(env);
     }
     case 'list_places':
       return { places: c.places.map((p) => ({ id: p.id, name: p.name })) };
@@ -439,20 +302,18 @@ async function handleRpc(env, msg) {
   const { id, method, params } = msg;
   const result = (r) => ({ jsonrpc: '2.0', id, result: r });
   switch (method) {
-    case 'initialize': {
-      const requested = params?.protocolVersion;
+    case 'initialize':
       return result({
-        protocolVersion: PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
+        protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'todo', title: 'NTD’s – Nic’s To-Do’s', version: '1.0.0' },
-        instructions: 'Persönliche To-Do-App des Nutzers (Zeitzone Europe/Berlin). Starte bei Fragen zum Tag mit get_overview. Prioritäten: 1 = dringend/rot … 4 = keine. Daten immer als YYYY-MM-DD, Uhrzeiten HH:MM. due_date = wann geplant; deadline = bis wann spätestens fertig (eigenes Feld, nicht in Notizen schreiben). Erinnerungen über das Feld reminders setzen; Antworten enthalten das gespeicherte Ergebnis – bei Fehlern kommt eine Meldung in failures.',
+        serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Eingang, Heute (inkl. Heute Abend), Geplant, Jederzeit, Irgendwann; Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
       });
-    }
     case 'ping':
       return result({});
     case 'tools/list':
       return result({ tools: TOOLS });
-    case 'tools/call': {
+    case 'tools/call':
       try {
         const data = await callTool(env, params?.name, params?.arguments || {});
         return result({ content: [{ type: 'text', text: JSON.stringify(data, null, 1) }], structuredContent: Array.isArray(data) ? { items: data } : data });
@@ -462,7 +323,6 @@ async function handleRpc(env, msg) {
         console.error(e);
         return result({ content: [{ type: 'text', text: 'Serverfehler: ' + e.message }], isError: true });
       }
-    }
     case 'resources/list':
       return result({ resources: [] });
     case 'prompts/list':
@@ -477,21 +337,12 @@ export async function handleMcp(request, env) {
   if (request.method === 'DELETE') return new Response(null, { status: 204 });
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
   let body;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400 });
-  }
+  try { body = await request.json(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, { status: 400 }); }
   const batch = Array.isArray(body);
-  const msgs = batch ? body : [body];
   const out = [];
-  for (const msg of msgs) {
-    if (msg.id === undefined || msg.id === null) continue; // notification
-    try {
-      out.push(await handleRpc(env, msg));
-    } catch (e) {
-      out.push({ jsonrpc: '2.0', id: msg.id, error: { code: e.code || -32603, message: e.message } });
-    }
+  for (const msg of batch ? body : [body]) {
+    if (msg.id === undefined || msg.id === null) continue;
+    try { out.push(await handleRpc(env, msg)); } catch (e) { out.push({ jsonrpc: '2.0', id: msg.id, error: { code: e.code || -32603, message: e.message } }); }
   }
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0]);

@@ -1,5 +1,5 @@
 // Service worker: offline app shell, push notifications, notification clicks.
-const CACHE = 'todo-shell-v43';
+const CACHE = 'ntd-shell-v50';
 const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/parse.js', '/manifest.webmanifest', '/icons/icon-v3.svg', '/icons/icon-v3-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -44,14 +44,36 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { title: event.data?.text() || 'Erinnerung' }; }
-  event.waitUntil(self.registration.showNotification(data.title || 'Erinnerung', {
-    body: data.body || '',
-    tag: data.tag,
-    renotify: !!data.tag,
-    icon: '/icons/icon-v3-192.png',
-    badge: '/icons/badge-72.png',
-    data: { url: data.url || '/' },
-  }));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(data.title || 'Erinnerung', {
+      body: data.body || '',
+      tag: data.tag,
+      renotify: !!data.tag,
+      icon: '/icons/icon-v3-192.png',
+      badge: '/icons/badge-72.png',
+      timestamp: Date.now(),
+      data: { url: data.url || '/' },
+    }),
+    typeof data.badge === 'number' && self.navigator.setAppBadge
+      ? (data.badge ? self.navigator.setAppBadge(data.badge) : self.navigator.clearAppBadge()).catch(() => {})
+      : null,
+  ]));
+});
+
+// The browser rotated the subscription (expired / key change): subscribe again and tell the server,
+// so reminders keep arriving even if the app is not opened.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const key = event.oldSubscription?.options?.applicationServerKey
+        || (await (await fetch('/api/push/key', { credentials: 'include' })).json()).key;
+      const sub = event.newSubscription || (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+      await fetch('/api/push/subscribe', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...sub.toJSON(), device: 'erneuert', replaces: event.oldSubscription?.endpoint || null }),
+      });
+    } catch { /* next app start re-subscribes */ }
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
