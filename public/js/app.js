@@ -1185,12 +1185,15 @@ async function viewSettings() {
   const s = S.settings;
   const perm = pushSupported() ? Notification.permission : 'unsupported';
   page(header('gear', 'var(--muted)', 'Einstellungen') + `
-  <div class="set"><h2>Push-Benachrichtigungen</h2>
-    <p>Jedes Gerät meldet sich bei jedem Öffnen der App selbst neu an. Fehlgeschlagene Nachrichten werden bis zu 5× neu versucht.</p>
+  <div class="set"><h2>Pushover <small style="font-weight:500;color:var(--muted)">empfohlen für iPhone & iPad</small></h2>
+    <div id="po-box"><small style="color:var(--muted)">Lädt …</small></div>
+  </div>
+  <div class="set"><h2>Web-Push</h2>
+    <p>Benachrichtigungen über Browser bzw. Home-Bildschirm-App. Jedes Gerät meldet sich bei jedem Öffnen selbst neu an; fehlgeschlagene Nachrichten werden bis zu 5× neu versucht. Stumm geschaltete Geräte bekommen nur dann etwas, wenn Pushover ausfällt.</p>
     ${isIos && !standalone ? '<p class="status warn">iPhone/iPad: Push gibt es nur, wenn NTD’s über „Zum Home-Bildschirm“ geöffnet wird.</p>' : ''}
     <div class="row"><label>Dieses Gerät (${esc(deviceName())})</label>${perm === 'unsupported' ? '<span class="status bad">nicht unterstützt</span>' : perm === 'denied' ? '<span class="status bad">blockiert – in den Systemeinstellungen erlauben</span>' : sub ? `<span class="status ok">aktiv</span><button class="btn sm" data-act="push-test-me">Test</button>` : `<button class="btn sm blue" data-act="push-on">Push aktivieren</button>`}</div>
     <div class="devlist" id="devlist"><div class="dev"><small>Lädt Gerätestatus …</small></div></div>
-    <div class="row"><label>Alle Geräte testen</label><button class="btn sm" data-act="push-test">Test an alle</button></div>
+    <div class="row"><label>Alle Kanäle testen</label><button class="btn sm" data-act="push-test">Test an alle</button></div>
     <details><summary>Zustellprotokoll</summary><div class="log" id="pushlog"></div></details>
   </div>
   <div class="set"><h2>Erinnerungen</h2>
@@ -1213,16 +1216,44 @@ async function viewSettings() {
   api('/location-token').then((d) => { if ($('#hook-url')) { $('#hook-url').textContent = d.url; $('#hook-token').textContent = d.token; } }).catch(() => {});
   loadPushStatus(sub?.endpoint);
 }
-async function loadPushStatus(myEndpoint) {
+let lastEndpoint;
+async function loadPushStatus(myEndpoint = lastEndpoint) {
+  lastEndpoint = myEndpoint;
   try {
     const st = await api('/push/status');
     const fmt = (iso) => (iso ? new Date(iso.slice(0, 24)).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–');
     $('#devlist') && ($('#devlist').innerHTML = st.devices.length ? st.devices.map((d) => {
       const health = d.last_ok && (!d.last_error || d.last_error < d.last_ok) ? '<span class="status ok">ok</span>' : d.fail_count ? `<span class="status bad">${d.fail_count}× Fehler</span>` : '<span class="status warn">noch nicht getestet</span>';
-      return `<div class="dev"><div class="d1">${esc(d.device || 'Gerät')}${d.endpoint === myEndpoint ? ' (dieses)' : ''} ${health}<small>zuletzt gesehen ${fmt(d.last_seen)} · zuletzt zugestellt ${fmt(d.last_ok)}${d.last_error ? ` · Fehler: ${esc(d.last_error.slice(25, 90))}` : ''}</small></div><button class="btn sm" data-pushtest="${esc(d.endpoint)}">Test</button></div>`;
+      return `<div class="dev"><div class="d1">${esc(d.device || 'Gerät')}${d.endpoint === myEndpoint ? ' (dieses)' : ''} ${d.muted ? '<span class="status warn">stumm</span>' : health}<small>${d.muted ? 'Pushover übernimmt, Web-Push nur als Ersatz · ' : ''}zuletzt gesehen ${fmt(d.last_seen)} · zuletzt zugestellt ${fmt(d.last_ok)}${d.last_error ? ` · Fehler: ${esc(d.last_error.slice(25, 90))}` : ''}</small></div><div style="display:flex;gap:6px"><button class="btn sm" data-mute="${esc(d.endpoint)}" data-muted="${d.muted ? 0 : 1}">${d.muted ? 'Aktivieren' : 'Stumm'}</button><button class="btn sm" data-pushtest="${esc(d.endpoint)}">Test</button></div></div>`;
     }).join('') : '<div class="dev"><small>Noch kein Gerät angemeldet.</small></div>');
+    renderPushover(st.pushover, fmt);
     $('#pushlog') && ($('#pushlog').innerHTML = st.log.map((l) => `<div><span class="t">${fmt(l.at)}</span><span>${l.ok ? '✅' : '⚠️'} ${esc(l.title)} · ${l.ok}/${l.devices}${l.detail ? ` · ${esc(l.detail)}` : ''}</span></div>`).join('') || '<div>Noch keine Nachrichten.</div>');
   } catch { /* offline */ }
+}
+
+function renderPushover(po, fmt) {
+  const box = $('#po-box');
+  if (!box || !po) return;
+  if (!po.connected) {
+    box.innerHTML = `<p>Eigene App für Erinnerungen – zuverlässiger als Web-Push, wichtige Aufgaben können Fokus und Lautlos durchbrechen. 30 Tage gratis, danach einmalig ca. 5 € (In-App-Kauf über deine Apple-ID).</p>
+      <ol>
+        <li><b>Pushover</b> aus dem App Store laden, Konto anlegen und auf iPhone und iPad anmelden.</li>
+        <li>Auf <a href="https://pushover.net" target="_blank" rel="noopener" style="color:var(--blue)">pushover.net</a> anmelden → oben rechts <b>Your User Key</b> kopieren.</li>
+        <li><a href="https://pushover.net/apps/build" target="_blank" rel="noopener" style="color:var(--blue)">Neue Application anlegen</a>: Name „NTD’s“, Bedingungen anhaken, <b>Create Application</b> → <b>API Token</b> kopieren.</li>
+        <li>Beides hier einfügen und verbinden.</li>
+      </ol>
+      <div class="row"><input class="field" id="po-user" placeholder="User Key (30 Zeichen)" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1"></div>
+      <div class="row"><input class="field" id="po-token" placeholder="API Token (30 Zeichen)" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1"></div>
+      <div class="row"><button class="btn sm blue" data-act="po-connect" style="margin-left:auto">Verbinden</button></div>`;
+    return;
+  }
+  const healthy = po.last_ok && (!po.last_error || po.last_error < po.last_ok);
+  const state = healthy ? '<span class="status ok">verbunden · zugestellt</span>' : po.fail_count ? `<span class="status bad">${po.fail_count}× Fehler</span>` : '<span class="status ok">verbunden</span>';
+  box.innerHTML = `<div class="row"><label>Status</label>${state}</div>
+    <div class="devlist"><div class="dev"><div class="d1">Pushover${po.devices?.length ? ' · ' + po.devices.map(esc).join(', ') : ''}<small>Benutzer ${esc(po.user)} · zuletzt zugestellt ${fmt(po.last_ok)}${po.last_error ? ` · Fehler: ${esc(po.last_error.slice(25, 120))}` : ''}</small></div><button class="btn sm" data-act="po-test">Test</button></div></div>
+    <div class="row"><label>Priorität 1 (❗️)</label><select class="field" data-setting="pushover_p1" style="width:auto">${[['normal', 'Normal'], ['high', 'Hoch – durchbricht Ruhezeiten'], ['emergency', 'Notfall – alle 2 Min. bis bestätigt']].map(([v, l]) => `<option value="${v}" ${S.settings.pushover_p1 === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <p>Deadlines und Standort-Erinnerungen kommen mit hoher Priorität. Ein Notfall-Alarm hört auf, sobald du ihn in Pushover bestätigst oder die Aufgabe in NTD’s abhakst (max. 1 Std.). Tipp: In der Pushover-App „Critical Alerts“ erlauben, dann klingelt der Notfall auch auf lautlos.</p>
+    <div class="row"><button class="btn sm red" data-act="po-off" style="margin-left:auto">Trennen</button></div>`;
 }
 
 // ================================================================ toasts & copy
@@ -1361,7 +1392,31 @@ function bindGlobal() {
         return viewSettings();
       }
       if (k === 'copy-token') return copy($('#hook-token').textContent);
+      if (k === 'po-connect') {
+        const user = $('#po-user').value.trim(), token = $('#po-token').value.trim();
+        if (!user || !token) return toast('Bitte User Key und API Token eingeben');
+        a.disabled = true;
+        try {
+          const r = await api('/pushover', { method: 'POST', body: { user, token } });
+          toast(`Pushover verbunden ✅${r.muted ? ` · Web-Push auf ${r.muted} iPhone/iPad stumm` : ''}`);
+          await api('/pushover/test', { method: 'POST' }).catch(() => {});
+        } catch (err) { toast(err.message); }
+        a.disabled = false;
+        return loadPushStatus();
+      }
+      if (k === 'po-test') {
+        const r = await api('/pushover/test', { method: 'POST' }).catch((err) => ({ error: err.message }));
+        toast(r.error || (r.ok ? 'An Pushover übergeben ✅' : r.errors?.[0] || 'Fehlgeschlagen'));
+        return loadPushStatus();
+      }
+      if (k === 'po-off') {
+        if (!confirm('Pushover trennen? Web-Push ist dann wieder auf allen Geräten aktiv.')) return;
+        await api('/pushover', { method: 'DELETE' }).catch((err) => toast(err.message));
+        return loadPushStatus();
+      }
     }
+    const mu = el.closest('[data-mute]');
+    if (mu) { await api('/push/mute', { method: 'POST', body: { endpoint: mu.dataset.mute, muted: mu.dataset.muted === '1' } }).catch((err) => toast(err.message)); return loadPushStatus(); }
     const pt = el.closest('[data-pushtest]');
     if (pt) { const r = await api('/push/test', { method: 'POST', body: { endpoint: pt.dataset.pushtest } }).catch((err) => ({ error: err.message })); toast(r.error || (r.ok ? 'Zugestellt ✅' : 'Nicht zugestellt – siehe Status')); return loadPushStatus(); }
     const uncb = el.closest('[data-uncb]');

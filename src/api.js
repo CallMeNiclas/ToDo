@@ -1,7 +1,8 @@
 // REST API for the web app. Every route requires the owner session (checked in index.js).
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
-import { getVapid, pushAll, pushDevices, pushLog, subscribe } from './notify.js';
+import { getVapid, pushDevices, pushLog, subscribe, sendTest } from './notify.js';
+import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } from './pushover.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 
@@ -102,15 +103,32 @@ export async function handleApi(request, env) {
       await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(body.endpoint || '').run();
       return json({ ok: true });
     }
-    if (path === '/push/status' && method === 'GET') return json({ devices: await pushDevices(env), log: await pushLog(env, 30) });
-    if (path === '/push/test' && method === 'POST') {
-      const res = await pushAll(env, { title: 'Test-Benachrichtigung', body: 'Push funktioniert ✅', tag: 'test', url: '/' }, { only: body.endpoint || undefined });
-      await env.DB.prepare('INSERT INTO push_log (title, devices, ok, detail) VALUES (?, ?, ?, ?)').bind('Test', res.devices, res.ok, res.errors.join(' · ').slice(0, 500)).run();
-      return json(res);
+    if (path === '/push/status' && method === 'GET') {
+      const [devices, log, pushover] = await Promise.all([pushDevices(env), pushLog(env, 30), pushoverStatus(env)]);
+      return json({ devices, log, pushover });
     }
+    if (path === '/push/test' && method === 'POST') return json(await sendTest(env, { endpoint: body.endpoint || undefined }));
+    if (path === '/push/mute' && method === 'POST') {
+      await env.DB.prepare('UPDATE push_subscriptions SET muted = ? WHERE endpoint = ?').bind(body.muted ? 1 : 0, body.endpoint || '').run();
+      return json({ ok: true });
+    }
+
+    // Pushover
+    if (path === '/pushover' && method === 'GET') return json(await pushoverStatus(env));
+    if (path === '/pushover' && method === 'POST') {
+      const status = await connectPushover(env, body);
+      // Pushover takes over on iPhone/iPad: mute their web push to avoid double notifications
+      const r = await env.DB.prepare("UPDATE push_subscriptions SET muted = 1 WHERE muted = 0 AND (device LIKE 'iPhone%' OR device LIKE 'iPad%')").run();
+      return json({ ...status, muted: r.meta.changes || 0 });
+    }
+    if (path === '/pushover' && method === 'DELETE') {
+      await env.DB.prepare('UPDATE push_subscriptions SET muted = 0').run();
+      return json(await disconnectPushover(env));
+    }
+    if (path === '/pushover/test' && method === 'POST') return json(await sendTest(env, { pushoverOnly: true }));
     return json({ error: 'not found' }, 404);
   } catch (e) {
-    if (e instanceof T.InputError) return json({ error: e.message }, 400);
+    if (e instanceof T.InputError || e instanceof PushoverError) return json({ error: e.message }, 400);
     console.error(e);
     return json({ error: 'Serverfehler: ' + e.message }, 500);
   }

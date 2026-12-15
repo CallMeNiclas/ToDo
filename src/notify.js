@@ -6,7 +6,10 @@
 //  - every device reports itself on each app start (see /api/push/subscribe), so expired
 //    subscriptions are replaced automatically
 //  - the cron runs every minute and also catches notifications that are up to 6 hours late
-import { ensureSetting, getTask, getSetting, listOpenTasks, InputError } from './tasks.js';
+//  - Pushover (native app) runs in parallel; web-push devices can be muted for it and still get a
+//    fallback web push whenever Pushover fails
+import { ensureSetting, getTask, getSetting, getUserSettings, listOpenTasks, InputError } from './tasks.js';
+import { sendPushover, cleanupReceipts } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
 
@@ -16,11 +19,11 @@ export async function getVapid(env) {
 
 const RETRYABLE = (status) => status === 0 || status === 408 || status === 429 || status >= 500;
 
-/** Sends to all devices. Returns {devices, ok, gone, errors[]} */
-export async function pushAll(env, payload, { only } = {}) {
-  const { results } = only
-    ? await env.DB.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?').bind(only).all()
-    : await env.DB.prepare('SELECT * FROM push_subscriptions').all();
+/** Web push to devices. muted: 'include' (all), 'exclude' (default) or 'only'. Returns {devices, ok, gone, retryable, errors[]} */
+export async function pushAll(env, payload, { only, muted = 'exclude' } = {}) {
+  const where = only ? 'WHERE endpoint = ?' : muted === 'include' ? '' : muted === 'only' ? 'WHERE muted = 1' : 'WHERE muted = 0';
+  const stmt = env.DB.prepare(`SELECT * FROM push_subscriptions ${where}`);
+  const { results } = await (only ? stmt.bind(only) : stmt).all();
   const out = { devices: results.length, ok: 0, gone: 0, retryable: 0, errors: [] };
   if (!results.length) return out;
   const vapid = await getVapid(env);
@@ -56,10 +59,11 @@ async function log(env, title, res) {
     .bind(String(title).slice(0, 200), res.devices, res.ok, res.errors.join(' · ').slice(0, 500)).run();
 }
 
-function dueText(task) {
+function dueText(task, today) {
   if (!task.due_date) return '';
-  const [y, m, d] = task.due_date.split('-');
-  return `${d}.${m}.${task.due_time ? ' · ' + task.due_time + ' Uhr' : ''}`;
+  const [, m, d] = task.due_date.split('-');
+  const day = task.due_date === today ? 'Heute' : task.due_date < today ? `Seit ${d}.${m}.` : `${d}.${m}.`;
+  return day + (task.due_time ? ` · ${task.due_time} Uhr` : '');
 }
 
 async function openTodayCount(env) {
@@ -68,13 +72,68 @@ async function openTodayCount(env) {
   return r.n;
 }
 
+const PO_PRIORITY = { normal: 0, high: 1, emergency: 2 };
+async function pushoverPriority(env, task, kind) {
+  if (kind === 'deadline' || kind === 'place') return 1;
+  if (task?.priority === 1) return PO_PRIORITY[(await getUserSettings(env)).pushover_p1] ?? 1;
+  return 0;
+}
+
+/** Delivers one message over all channels: Pushover + web push (+ web push fallback to muted devices). */
+export async function deliver(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
+  const origin = (await getSetting(env, 'origin')) || '';
+  const payload = { title, body, tag, url: path, badge };
+  const [po, web] = await Promise.all([
+    sendPushover(env, { title, message: body, url: origin ? origin + path : undefined, priority, taskId }),
+    pushAll(env, payload, { muted: 'exclude' }),
+  ]);
+  const res = web;
+  if (!po.sent) {
+    // Pushover not connected: muted devices must not miss anything
+    const rest = await pushAll(env, payload, { muted: 'only' });
+    merge(res, rest);
+    return res;
+  }
+  res.devices++;
+  if (po.ok) {
+    res.ok++;
+    res.pushover = true;
+  } else {
+    if (po.retryable) res.retryable++;
+    res.errors.unshift(`Pushover: ${po.error}`);
+    const fb = await pushAll(env, payload, { muted: 'only' });
+    if (fb.ok) res.errors.push(`Ersatz per Web-Push an ${fb.ok} Gerät(e)`);
+    merge(res, fb);
+  }
+  return res;
+}
+function merge(a, b) {
+  a.devices += b.devices; a.ok += b.ok; a.gone += b.gone; a.retryable += b.retryable; a.errors.push(...b.errors);
+}
+
 export async function notifyTask(env, task, { kind = 'reminder', reason } = {}) {
   const isDeadline = kind === 'deadline';
   const title = (isDeadline ? '🚩 ' : task.priority === 1 ? '❗️ ' : '') + task.title;
-  const body = [reason || (isDeadline ? 'Deadline heute' : ''), dueText(task), task.notes ? task.notes.split('\n')[0].slice(0, 100) : '']
+  const body = [reason || (isDeadline ? 'Deadline heute' : ''), dueText(task, localNow(env.TIMEZONE).date), task.notes ? task.notes.split('\n')[0].slice(0, 100) : '']
     .filter(Boolean).join(' · ') || 'Erinnerung';
-  const res = await pushAll(env, { title, body, tag: `${kind}-${task.id}`, url: '/#/task/' + task.id, badge: await openTodayCount(env) });
+  const res = await deliver(env, {
+    title, body, tag: `${kind}-${task.id}`, path: '/#/task/' + task.id, badge: await openTodayCount(env),
+    priority: await pushoverPriority(env, task, kind), taskId: task.id,
+  });
   await log(env, title, res);
+  return res;
+}
+
+/** Test message over all channels (or one web-push device). */
+export async function sendTest(env, { endpoint, pushoverOnly } = {}) {
+  let res;
+  if (endpoint) res = await pushAll(env, { title: 'Test-Benachrichtigung', body: 'Web-Push funktioniert ✅', tag: 'test', url: '/' }, { only: endpoint });
+  else if (pushoverOnly) {
+    const po = await sendPushover(env, { title: 'Test-Benachrichtigung', message: 'Pushover funktioniert ✅', url: ((await getSetting(env, 'origin')) || '') + '/#/settings' });
+    res = { devices: po.sent ? 1 : 0, ok: po.ok ? 1 : 0, gone: 0, retryable: po.retryable ? 1 : 0, errors: po.sent && !po.ok ? [`Pushover: ${po.error}`] : [] };
+    if (!po.sent) res.errors.push('Pushover ist nicht verbunden');
+  } else res = await deliver(env, { title: 'Test-Benachrichtigung', body: 'Benachrichtigungen funktionieren ✅', tag: 'test' });
+  await log(env, endpoint ? 'Test (ein Gerät)' : pushoverOnly ? 'Test (Pushover)' : 'Test', res);
   return res;
 }
 
@@ -110,6 +169,7 @@ export async function runDueNotifications(env) {
       env.DB.prepare('DELETE FROM notifications WHERE sent_at IS NOT NULL AND sent_at < ?').bind(cutoff),
       env.DB.prepare('DELETE FROM push_log WHERE at < ?').bind(new Date(now.getTime() - 14 * 86400000).toISOString()),
     ]);
+    await cleanupReceipts(env);
   }
 }
 
@@ -134,8 +194,8 @@ export async function handleLocationHook(request, env) {
 }
 
 export async function pushDevices(env) {
-  const { results } = await env.DB.prepare('SELECT endpoint, device, created_at, last_seen, last_ok, last_error, fail_count FROM push_subscriptions ORDER BY created_at').all();
-  return results.map((r) => ({ ...r, id: r.endpoint.slice(-24) }));
+  const { results } = await env.DB.prepare('SELECT endpoint, device, created_at, last_seen, last_ok, last_error, fail_count, muted FROM push_subscriptions ORDER BY created_at').all();
+  return results.map((r) => ({ ...r, muted: !!r.muted, id: r.endpoint.slice(-24) }));
 }
 export async function pushLog(env, limit = 30) {
   const { results } = await env.DB.prepare('SELECT * FROM push_log ORDER BY id DESC LIMIT ?').bind(limit).all();

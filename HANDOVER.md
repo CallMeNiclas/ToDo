@@ -19,6 +19,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 - **„Wann“:** `due_date` (+ `evening=1` für Heute Abend), `someday=1` für Irgendwann, kein Datum = Jederzeit. Deadline separat (`deadline`)
 - **Todoist-Funktionen:** Priorität 1–4, Tags, Schnelleingabe in natürlicher Sprache (+ „heute abend“, „irgendwann“), Wiederholungen, Erinnerungen, Dauer, gespeicherte Filter (`filters`), Suche
 - **Behalten aus alter Version:** Offline-Modus (Queue für Anlegen/Abhaken, idempotente Client-IDs), Spracheingabe, Google-Kalender in Heute/Geplant, Standort-Erinnerungen (iOS-Kurzbefehl → `/hooks/location`)
+- **Pushover (empfohlen für iPhone/iPad):** Nic trägt User Key + API Token in den Einstellungen ein (gespeichert in D1-Setting `pushover`, nie im Bootstrap). Läuft parallel zu Web-Push; beim Verbinden werden iPhone/iPad-Web-Push-Geräte stumm geschaltet (`push_subscriptions.muted`) und bekommen nur bei Pushover-Ausfall Ersatz. Priorität: Deadline/Standort = hoch, P1 = Einstellung `pushover_p1` (normal/hoch/Notfall – Notfall wiederholt alle 2 Min. bis bestätigt, wird beim Abhaken/Löschen über `pushover_receipts` abgebrochen). Lokal testen mit `PUSHOVER_API` in `.dev.vars` gegen einen Mock
 - **Push (zuverlässig):** Cron claimt fällige Einträge (`sent_at` als Lease), bis 5 Versuche mit Backoff 2/4/8/16 Min., Geräte werden nur bei 404/410 gelöscht, Gesundheit je Gerät (`last_ok`, `last_error`, `fail_count`), Protokoll `push_log`; App meldet das Gerät bei jedem Start neu an, Service Worker behandelt `pushsubscriptionchange` und setzt das App-Badge
 
 ## Dateien
@@ -28,7 +29,8 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `src/api.js` | REST-API (`/api/*`), Bootstrap |
 | `src/mcp.js` | MCP-Tools für Claude (Aufgaben, Bereiche/Projekte, Überschriften, Kalender, Orte) |
 | `src/tasks.js` | Datenlogik, Validierung, Wiederholungen, Erinnerungsplanung, Filter, Settings |
-| `src/notify.js` | Push-Versand mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
+| `src/notify.js` | Versand (Pushover + Web-Push, Ersatz bei Ausfall) mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
+| `src/pushover.js` | Pushover-API: verbinden/prüfen, senden, Notfall-Quittungen abbrechen |
 | `src/google.js` | Google Token, Kalender |
 | `src/push.js` | Web Push (VAPID + aes128gcm) |
 | `public/js/app.js` | gesamte Oberfläche (Things-Stil, Karten-Editor, Popover, Quick Entry) |

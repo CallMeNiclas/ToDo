@@ -2,6 +2,7 @@
 // Structure (Things 3): Areas (projects.is_main=1) → Projects → Headings → Tasks → Checklist (subtasks).
 // "When": due_date (+ evening for "Heute Abend"), someday=1 for "Irgendwann", nothing = "Jederzeit".
 import { zonedToUtc, localNow, nextOccurrence } from './time.js';
+import { cancelEmergency } from './pushover.js';
 
 export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 export class InputError extends Error {}
@@ -29,10 +30,12 @@ export const USER_SETTINGS = {
   default_reminder_min: 0,     // push X minutes before tasks with a time (0 = at the time)
   deadline_time: '08:00',      // push on the deadline day at
   evening_time: '18:00',       // "Heute Abend" starts at (used for display only)
+  pushover_p1: 'high',         // Pushover priority for P1 tasks: normal | high | emergency (repeat until acknowledged)
 };
 const SETTING_RULES = {
   deadline_time: (v) => TIME_RE.test(v),
   evening_time: (v) => TIME_RE.test(v),
+  pushover_p1: (v) => ['normal', 'high', 'emergency'].includes(v),
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();
@@ -321,7 +324,7 @@ export async function completeTask(env, id) {
       env.DB.prepare('UPDATE tasks SET completed_at = NULL WHERE parent_id = ?').bind(id), // checklist resets
     ]);
     const task = await getTask(env, id);
-    await scheduleNotifications(env, task);
+    await Promise.all([scheduleNotifications(env, task), cancelEmergency(env, id)]);
     return { task, recurred: true };
   }
   await env.DB.batch([
@@ -330,6 +333,7 @@ export async function completeTask(env, id) {
     env.DB.prepare('UPDATE tasks SET completed_at = ?, updated_at = ? WHERE parent_id = ? AND completed_at IS NULL').bind(now, now, id),
     env.DB.prepare('DELETE FROM notifications WHERE sent_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE id = ? OR parent_id = ?)').bind(id, id),
   ]);
+  await cancelEmergency(env, id);
   return { task: { ...t, completed_at: now, updated_at: now }, recurred: false };
 }
 
@@ -358,6 +362,7 @@ export async function deleteTask(env, id) {
     env.DB.prepare('DELETE FROM tasks WHERE parent_id = ?').bind(id),
     env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(id),
   ]);
+  await cancelEmergency(env, id);
   return { deleted: id };
 }
 
