@@ -7,6 +7,8 @@ import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } fr
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
+import { touchLiveTask, nativeRefreshWidgets } from './native.js';
+import { top3State, TOP_N } from '../public/js/top3.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -27,13 +29,15 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, top3, live] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
+        T.getSetting(env, 'top3'), T.getSetting(env, 'live_task'),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
+        top3: top3State(JSON.parse(top3 || 'null'), today), liveTask: JSON.parse(live || 'null')?.task_id || null,
       });
     }
 
@@ -43,16 +47,38 @@ export async function handleApi(request, env) {
     if (path === '/tasks' && method === 'POST') return json(await T.createTask(env, body), 201);
     if ((r = m(/^\/tasks\/([\w-]+)$/))) {
       if (method === 'GET') return json(await T.getTask(env, r[1]));
-      if (method === 'PATCH') return json(await T.updateTask(env, r[1], body));
-      if (method === 'DELETE') return json(await T.deleteTask(env, r[1]));
+      if (method === 'PATCH') return json(await withLive(env, r[1], T.updateTask(env, r[1], body)));
+      if (method === 'DELETE') return json(await withLive(env, r[1], T.deleteTask(env, r[1])));
     }
-    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await T.completeTask(env, r[1]));
+    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await withLive(env, r[1], T.completeTask(env, r[1])));
     if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await T.uncompleteTask(env, r[1], body));
     if ((r = m(/^\/tasks\/([\w-]+)\/check$/)) && method === 'POST') return json(await T.setChecked(env, r[1], !!body.checked));
     if (path === '/tasks/reorder' && method === 'POST') {
       const ids = Array.isArray(body.ids) ? body.ids.slice(0, 500) : [];
       await env.DB.batch(ids.map((id, i) => env.DB.prepare('UPDATE tasks SET sort = ? WHERE id = ?').bind(i + 1, id)));
       return json({ ok: true });
+    }
+
+    // top 3 of the day: pin / remove (skip for today) / reset
+    if (path === '/top3' && method === 'POST') {
+      const today = localNow(env.TIMEZONE).date;
+      const st = top3State(JSON.parse((await T.getSetting(env, 'top3')) || 'null'), today);
+      const id = typeof body.task_id === 'string' ? body.task_id : '';
+      if (body.action === 'pin') {
+        if (!st.pin.includes(id)) {
+          if (st.pin.length >= TOP_N) throw new T.InputError(`Höchstens ${TOP_N} Aufgaben anpinnen`);
+          st.pin.push(id);
+        }
+        st.skip = st.skip.filter((x) => x !== id);
+      } else if (body.action === 'remove') {
+        st.pin = st.pin.filter((x) => x !== id);
+        if (!st.skip.includes(id)) st.skip.push(id);
+      } else if (body.action === 'reset') {
+        st.pin = []; st.skip = [];
+      } else throw new T.InputError('Unbekannte Aktion');
+      await T.setSetting(env, 'top3', JSON.stringify(st));
+      await nativeRefreshWidgets(env).catch(() => {});
+      return json(st);
     }
 
     // areas & projects
@@ -139,4 +165,11 @@ export async function handleApi(request, env) {
     console.error(e);
     return json({ error: 'Serverfehler: ' + e.message }, 500);
   }
+}
+
+/** Runs the task change, then refreshes the lock-screen activity if it shows this task. */
+async function withLive(env, id, promise) {
+  const res = await promise;
+  await touchLiveTask(env, id);
+  return res;
 }

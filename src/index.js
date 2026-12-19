@@ -5,7 +5,7 @@ import { handleMcp } from './mcp.js';
 import { handleLocationHook, runDueNotifications, deliver } from './notify.js';
 import { maybeAnnounceWrapped } from './stats.js';
 import { focusCron } from './focus.js';
-import { handleNativeAuth, handleNativeApi, nativeDevice } from './native.js';
+import { handleNativeAuth, handleNativeApi, nativeDevice, liveTaskCron } from './native.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -154,6 +154,7 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runDueNotifications(env));
     ctx.waitUntil(maybeAnnounceWrapped(env, deliver).catch((e) => console.error('wrapped', e)));
+    ctx.waitUntil(liveTaskCron(env).catch((e) => console.error('live task', e)));
     ctx.waitUntil(focusCron(env, deliver).catch((e) => console.error('focus', e)));
   },
 };

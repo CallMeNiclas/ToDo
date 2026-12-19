@@ -8,6 +8,7 @@ import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
+import { top3 } from '../public/js/top3.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
@@ -82,6 +83,8 @@ export async function handleNativeApi(request, env) {
       const res = await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' });
       return json(res);
     }
+    if (path === '/live-task' && method === 'POST') return json(await setLiveTask(env, body.task_id || null));
+    if (path === '/live-task' && method === 'GET') return json({ live: JSON.parse((await T.getSetting(env, 'live_task')) || 'null') });
     if (path === '/probe' && method === 'GET') return json({ ...(await apnsProbe()), configured: apnsConfigured(env), auth: await apnsAuthCheck(env, BUNDLE(env)) });
     return json({ error: 'not found' }, 404);
   } catch (e) {
@@ -113,6 +116,7 @@ async function register(env, device, b) {
   if (HEX.test(b.apns_token || '')) c.apns_token = b.apns_token.toLowerCase();
   if (b.apns_env === 'sandbox' || b.apns_env === 'production') c.apns_env = b.apns_env;
   if (HEX.test(b.la_start_token || '')) c.la_start_token = b.la_start_token.toLowerCase();
+  if (HEX.test(b.la_task_token || '')) c.la_task_token = b.la_task_token.toLowerCase();
   if (typeof b.live_activities === 'boolean') c.la_enabled = b.live_activities ? 1 : 0;
   const keys = Object.keys(c);
   await env.DB.prepare(`UPDATE native_devices SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => c[k]), device.id).run();
@@ -132,7 +136,8 @@ async function activityToken(env, device, { session_id, push_token, ended }) {
   await env.DB.prepare(`INSERT INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(device_id, session_id) DO UPDATE SET push_token = excluded.push_token`).bind(device.id, session_id, push_token.toLowerCase(), nowIso()).run();
   // the activity may have missed changes while its token was unknown (or the session is already over)
-  await liveActivitySync(env, JSON.parse((await T.getSetting(env, 'focus')) || 'null'));
+  if (session_id.startsWith('task:')) await liveTaskSync(env);
+  else await liveActivitySync(env, JSON.parse((await T.getSetting(env, 'focus')) || 'null'));
   return { ok: true };
 }
 
@@ -205,7 +210,7 @@ export async function liveActivitySync(env, st) {
   if (!apnsConfigured(env)) return;
   const [{ results: devices }, { results: acts }] = await env.DB.batch([
     env.DB.prepare('SELECT id, la_start_token, la_enabled, apns_env FROM native_devices'),
-    env.DB.prepare('SELECT * FROM live_activities'),
+    env.DB.prepare("SELECT * FROM live_activities WHERE session_id NOT LIKE 'task:%'"),
   ]);
   if (!devices.length) return;
   const byId = new Map(devices.map((d) => [d.id, d]));
@@ -269,8 +274,10 @@ export async function widgetData(env) {
   const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
   const isEve = (t) => t.evening && t.due_date === today;
   const sort = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort;
-  const list = tasks.filter(isToday);
-  const ordered = [...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
+  const tops = top3(tasks, today, JSON.parse((await T.getSetting(env, 'top3')) || 'null')).map((x) => x.task);
+  const topIds = new Set(tops.map((t) => t.id));
+  const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
+  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
   const st = focusRaw ? JSON.parse(focusRaw) : null;
   let focus = null;
   if (st) {
@@ -281,7 +288,7 @@ export async function widgetData(env) {
     today, open: ordered.length, done, every: settings.long_every, focus,
     tasks: ordered.slice(0, 20).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
-      overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today),
+      overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
     })),
   };
 }
@@ -351,4 +358,97 @@ ${ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? xml(product) + ' · ' : '
     return new Response(profile, { headers: { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="NTD-Geraete-ID.mobileconfig"', 'Cache-Control': 'no-store' } });
   }
   return new Response('Not found', { status: 404 });
+}
+
+// ---------------------------------------------------------------- task pinned to the lock screen (Live Activity "TaskAttributes")
+// Setting live_task = { id (pin session), task_id, started_at }. Rows in live_activities use session_id "task:<id>".
+// iOS ends a Live Activity after 8 hours – the cron starts a fresh one (not at night) while the task stays pinned.
+const LIVE_MAX_MS = (7 * 60 + 45) * 60e3;
+
+export async function setLiveTask(env, taskId) {
+  if (taskId) {
+    const t = await T.getTask(env, taskId);
+    if (!t || t.completed_at) throw new T.InputError('Aufgabe nicht gefunden');
+    await T.setSetting(env, 'live_task', JSON.stringify({ id: T.uid(), task_id: taskId, started_at: Date.now() }));
+  } else {
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
+  }
+  await liveTaskSync(env);
+  return { live: JSON.parse((await T.getSetting(env, 'live_task')) || 'null') };
+}
+
+/** After a task changed: refresh (or end) the lock-screen activity if it shows this task. */
+export async function touchLiveTask(env, taskId) {
+  const raw = await T.getSetting(env, 'live_task');
+  if (raw && JSON.parse(raw).task_id === taskId) await liveTaskSync(env).catch((e) => console.error('live task', e));
+}
+
+/** Cron: task done elsewhere (e.g. Claude) → end; after ~8 h → start a fresh activity (07:00–23:00 only). */
+export async function liveTaskCron(env) {
+  const raw = await T.getSetting(env, 'live_task');
+  if (!raw) return;
+  const st = JSON.parse(raw);
+  const hour = +localNow(env.TIMEZONE).time.slice(0, 2);
+  if (Date.now() - st.started_at > LIVE_MAX_MS && hour >= 7 && hour < 23) {
+    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, id: T.uid(), started_at: Date.now() }));
+    await liveTaskSync(env);
+    return;
+  }
+  const t = await env.DB.prepare('SELECT completed_at FROM tasks WHERE id = ?').bind(st.task_id).first();
+  if (!t || t.completed_at) await liveTaskSync(env);
+}
+
+export async function liveTaskSync(env) {
+  let st = JSON.parse((await T.getSetting(env, 'live_task')) || 'null');
+  const task = st ? await T.getTask(env, st.task_id) : null;
+  if (st && (!task || task.completed_at)) {
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
+    st = null;
+  }
+  if (!apnsConfigured(env)) return;
+  const [{ results: devices }, { results: acts }] = await env.DB.batch([
+    env.DB.prepare('SELECT id, la_task_token, la_enabled, apns_env FROM native_devices'),
+    env.DB.prepare("SELECT * FROM live_activities WHERE session_id LIKE 'task:%'"),
+  ]);
+  const ts = Math.floor(Date.now() / 1000);
+  const topic = BUNDLE(env) + '.push-type.liveactivity';
+  let content = null;
+  if (st) {
+    const today = localNow(env.TIMEZONE).date;
+    const p = task.project_id && task.project_id !== 'inbox' ? await env.DB.prepare('SELECT name FROM projects WHERE id = ?').bind(task.project_id).first() : null;
+    const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : task.due_date.slice(8, 10) + '.' + task.due_date.slice(5, 7) + '.') : '';
+    const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + task.deadline.slice(8, 10) + '.' + task.deadline.slice(5, 7) + '.' : ''].filter(Boolean).join(' · ');
+    content = { title: task.title, sub, priority: task.priority, done: false };
+  }
+  const sid = st ? 'task:' + st.id : null;
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const stmts = [];
+  const jobs = [];
+  for (const a of acts) {
+    const d = byId.get(a.device_id);
+    const del = () => stmts.push(env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id));
+    if (!d) { del(); continue; }
+    const sandbox = d.apns_env === 'sandbox';
+    if (a.session_id !== sid) {
+      if (a.push_token) jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'end', 'content-state': content || { title: '', sub: '', priority: 4, done: true }, 'dismissal-date': ts } } }));
+      del();
+    } else if (a.push_token) {
+      jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'update', 'content-state': content } } }).then((r) => {
+        if (r.gone) return env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id).run();
+      }));
+    }
+  }
+  if (st) {
+    const has = new Set(acts.filter((a) => a.session_id === sid).map((a) => a.device_id));
+    for (const d of devices) {
+      if (!d.la_task_token || !d.la_enabled || has.has(d.id)) continue;
+      const aps = { timestamp: ts, event: 'start', 'attributes-type': 'TaskAttributes', attributes: { pinId: st.id, taskId: task.id }, 'content-state': content, alert: { title: '📌 Angepinnt', body: task.title } };
+      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, NULL, ?)').bind(d.id, sid, nowIso()));
+      jobs.push(apnsSend(env, d.la_task_token, { type: 'liveactivity', topic, sandbox: d.apns_env === 'sandbox', payload: { aps } }).then((r) => {
+        if (r.gone) return env.DB.prepare('UPDATE native_devices SET la_task_token = NULL WHERE id = ?').bind(d.id).run();
+      }));
+    }
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  await Promise.all(jobs.map((j) => j.catch((e) => console.error('live task', e))));
 }

@@ -2,7 +2,7 @@
 
 Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 
-- **Aufbau wie Things 3:** Eingang, Heute (mit „Heute Abend“ und Google-Terminen), Geplant, Jederzeit, Irgendwann, Logbuch; Bereiche → Projekte → Überschriften; Checklisten
+- **Aufbau wie Things 3:** Eingang, Heute (mit Top 3, „Heute Abend“ und Google-Terminen), Geplant, Jederzeit, Irgendwann, Logbuch; Bereiche → Projekte → Überschriften; Checklisten
 - **Funktionen wie Todoist:** Priorität 1–4, Tags, Filter, Suche, Deadlines, Dauer, Wiederholungen, Erinnerungen
 - **Eine Leiste für Suche und Neu:** unten tippen, um zu suchen – nichts gefunden? ↵ legt die Aufgabe an
 - **Schnelleingabe:** „Zahnarzt morgen 15 Uhr p1 #Privat @telefon 15min“, „heute abend“, „irgendwann“, „jeden Montag“ – auch per Sprache
@@ -10,7 +10,7 @@ Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 - **Statistik:** erledigte Aufgaben pro Tag, Woche, Monat, Jahr und Projekt, dazu Fokuszeit; monatliches „NTD’s Wrapped“ (inkl. Fokuszeit) am 1. um 9 Uhr
 - **Fokus-Modus:** Pomodoro-Timer mit Aufgabe, eigener Fokus-Screen, Pushover am Ende jeder Phase
 - **Offline:** Anlegen und Abhaken ohne Netz, Abgleich danach
-- **iOS-App (TestFlight):** native Hülle mit echter Live Activity / Dynamic Island für den Fokus-Timer, Mitteilungen mit „Erledigt“/„Später“, Widgets „Heute“ und „Fokus“; gebaut auf GitHub Actions ohne Mac (`ios/`)
+- **iOS-App (TestFlight):** native Hülle mit echter Live Activity / Dynamic Island für den Fokus-Timer, Mitteilungen mit „Erledigt“/„Später“, Widgets „Heute“ und „Fokus“, Aufgabe auf dem Sperrbildschirm anpinnen; gebaut auf GitHub Actions ohne Mac (`ios/`)
 - **Claude:** MCP-Server unter `/mcp` mit OAuth (Google-Login des Besitzers)
 
 Einrichtung: siehe [SETUP.md](SETUP.md).

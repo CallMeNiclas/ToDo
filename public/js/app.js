@@ -1,5 +1,6 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
+import { top3 as pickTop3, TOP_N } from './top3.js';
 
 // ================================================================ state & helpers
 const S = {
@@ -56,6 +57,8 @@ const P = {
   down: '<path d="m6 9 6 6 6-6"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
+  pushpin: '<path d="M9 3h6l-1 6 4 4H6l4-4-1-6zM12 13v8"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/>',
 };
 // „Heute“: Kalenderblatt mit dem heutigen Tag
 Object.defineProperty(P, 'today', {
@@ -122,6 +125,7 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
+    top3: b.top3 || null, liveTask: b.liveTask || null,
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
   for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
@@ -437,9 +441,12 @@ function viewInbox() {
     (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Eingang ist leer')) + addRow({}));
 }
 
+const topList = () => pickTop3(S.tasks, S.today, S.top3);
 function viewToday() {
+  const tops = topList().map((x) => x.task);
+  const topIds = new Set(tops.map((t) => t.id));
   const all = top().filter(isToday);
-  const list = tagFiltered(all);
+  const list = tagFiltered(all).filter((t) => !topIds.has(t.id));
   const day = sortTasks(list.filter((t) => !isEvening(t)));
   const eve = sortTasks(list.filter(isEvening));
   const draw = (data) => {
@@ -448,7 +455,8 @@ function viewToday() {
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += eventsHtml(data?.events, S.today);
     html += tagBar(all);
-    html += day.length || eve.length ? rows(day, { inToday: true }) : emptyState('today', 'var(--red)', 'Nichts mehr für heute');
+    if (tops.length) html += `<div class="sec top3"><div class="sec-h">${ic('pushpin', 'color:var(--orange)')}Top ${TOP_N}<span class="meta">für heute</span></div>${rows(tops, { inToday: true })}</div>`;
+    html += day.length || eve.length || tops.length ? rows(day, { inToday: true }) : emptyState('today', 'var(--red)', 'Nichts mehr für heute');
     html += addRow({ when: 'today' });
     if (eve.length) html += `<div class="sec"><div class="sec-h">${ic('moon', 'color:var(--moon)')}Heute Abend</div>${rows(eve, { inToday: true })}${addRow({ when: 'evening' })}</div>`;
     page(html);
@@ -656,7 +664,7 @@ function cardHtml(t) {
 }
 // ---------------------------------------------------------------- task details: fields, order (setting detail_order)
 const DETAILS = {
-  prio: ['flag', 'Priorität'], when: ['cal', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
+  prio: ['flag', 'Priorität'], top: ['pushpin', 'Top 3'], lock: ['phone', 'iPhone'], when: ['cal', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
   duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['list', 'Checkliste'], place: ['pin', 'Ort'],
   list: ['move', 'Liste'], focus: ['timer', 'Fokus'],
 };
@@ -1066,6 +1074,8 @@ function openMore(t) {
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist">${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Eingang'}${h ? ' › ' + h.title : ''}`, 'Eingang')); },
+    top: () => { const e = topList().find((x) => x.task.id === t.id); return row('top', `<button class="ts-val${e ? '' : ' empty'}" data-sub="top">${e ? (e.pinned ? 'Angepinnt – entfernen' : 'Automatisch drin – entfernen') : 'Für heute anpinnen'}${ic(e ? 'x' : 'plus', 'width:15px;height:15px')}</button>`); },
+    lock: () => row('lock', `<button class="ts-val${S.liveTask === t.id ? '' : ' empty'}" data-sub="lock">${S.liveTask === t.id ? 'Angepinnt – lösen' : 'Auf Sperrbildschirm anpinnen'}${ic(S.liveTask === t.id ? 'x' : 'plus', 'width:15px;height:15px')}</button>`),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus">${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Fokus starten'}${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
@@ -1108,6 +1118,18 @@ function openMore(t) {
     if (sub === 'tags') return openTags(t);
     if (sub === 'list') return openMove(t);
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
+    if (sub === 'top') {
+      const inTop = topList().some((x) => x.task.id === t.id);
+      try { S.top3 = await api('/top3', { method: 'POST', body: { action: inTop ? 'remove' : 'pin', task_id: t.id } }); } catch (err) { return toast(err.message); }
+      toast(inTop ? 'Aus den Top 3 genommen' : '📌 In den Top 3');
+      render(); return redraw();
+    }
+    if (sub === 'lock') {
+      const on = S.liveTask === t.id;
+      try { S.liveTask = (await api('/native/live-task', { method: 'POST', body: { task_id: on ? null : t.id } })).live?.task_id || null; } catch (err) { return toast(err.message); }
+      toast(on ? 'Vom Sperrbildschirm gelöst' : '📌 Kommt gleich auf den Sperrbildschirm');
+      return redraw();
+    }
     if (sub === 'checklist') { closePop(); return $('.c-acts [data-act="add-checklist"]') ? $('.c-acts [data-act="add-checklist"]').click() : $(`[data-card="${t.id}"] [data-clnew]`)?.focus(); }
     const a = e.target.closest('[data-act2]');
     if (a?.dataset.act2 === 'del') {

@@ -109,6 +109,8 @@ input, textarea, select { background: transparent; border: 0; outline: none; min
 .sec-h.blue { color: var(--blue); }
 .sec-h .hx { opacity: 0; }
 .sec-h:hover .hx { opacity: 1; }
+.sec.top3 { margin: 10px 0 26px; padding: 10px 8px 2px; border-radius: 14px; background: color-mix(in srgb, var(--orange) 7%, transparent); }
+.sec.top3 .sec-h { border-bottom-color: color-mix(in srgb, var(--orange) 22%, transparent); }
 .day-h { display: flex; align-items: baseline; gap: 10px; padding: 0 0 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .day-h .dn { font-size: 26px; font-weight: 750; letter-spacing: -.02em; }
 .day-h .wd { font-weight: 650; color: var(--fg); }

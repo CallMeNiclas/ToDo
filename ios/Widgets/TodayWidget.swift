@@ -12,6 +12,7 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var evening: Bool
     var overdue: Bool
     var deadline: Bool
+    var top: Bool? = nil   // in today's top 3
 }
 
 struct WidgetFocus: Codable, Hashable {
@@ -179,6 +180,9 @@ struct TaskRow: View {
 
     private var label: some View {
         HStack(spacing: 6) {
+            if task.top == true {
+                Image(systemName: "pin.fill").font(.system(size: compact ? 8 : 10)).foregroundStyle(prioOrange)
+            }
             Text(task.title)
                 .font(compact ? .caption : .subheadline)
                 .lineLimit(1)

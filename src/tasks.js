@@ -52,7 +52,7 @@ const SETTING_RULES = {
   auto_break: (v) => v === '0' || v === '1',
   focus_shortcut: (v) => v.length <= 60,
   push_channel: (v) => ['auto', 'both', 'pushover'].includes(v),
-  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus'].includes(k))),
+  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'top', 'lock', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus'].includes(k))),
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();

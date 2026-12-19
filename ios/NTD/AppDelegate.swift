@@ -77,6 +77,7 @@ final class Registration {
     private let queue = DispatchQueue(label: "ntd.registration")
     private var apnsToken: String?
     private var startToken: String?
+    private var taskToken: String?
 
     func update(apnsToken token: String) {
         queue.sync { apnsToken = token }
@@ -85,6 +86,11 @@ final class Registration {
 
     func update(startToken token: String) {
         queue.sync { startToken = token }
+        sync()
+    }
+
+    func update(taskToken token: String) {
+        queue.sync { taskToken = token }
         sync()
     }
 
@@ -99,6 +105,7 @@ final class Registration {
         queue.sync {
             if let apnsToken { body["apns_token"] = apnsToken }
             if let startToken { body["la_start_token"] = startToken }
+            if let taskToken { body["la_task_token"] = taskToken }
         }
         #if DEBUG
         body["apns_env"] = "sandbox"
@@ -132,6 +139,36 @@ final class LiveActivityManager {
             }
         }
         for activity in Activity<FocusAttributes>.activities { observe(activity) }
+        // task pinned to the lock screen
+        Task {
+            for await data in Activity<TaskAttributes>.pushToStartTokenUpdates {
+                Registration.shared.update(taskToken: data.hexString)
+            }
+        }
+        Task {
+            for await activity in Activity<TaskAttributes>.activityUpdates {
+                self.observeTask(activity)
+            }
+        }
+        for activity in Activity<TaskAttributes>.activities { observeTask(activity) }
+    }
+
+    private func observeTask(_ activity: Activity<TaskAttributes>) {
+        lock.lock()
+        let isNew = observed.insert(activity.id).inserted
+        lock.unlock()
+        guard isNew else { return }
+        let sid = "task:" + activity.attributes.pinId
+        Task {
+            for await token in activity.pushTokenUpdates {
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "push_token": token.hexString])
+            }
+        }
+        Task {
+            for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "ended": true])
+            }
+        }
     }
 
     private func observe(_ activity: Activity<FocusAttributes>) {
