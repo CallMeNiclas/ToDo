@@ -83,3 +83,14 @@ export async function apnsProbe() {
     return { status: 0, reason: e.message, http2_ok: false };
   }
 }
+
+/** With the key configured: sends to a dummy device token. Valid key + team → Apple answers 400 BadDeviceToken; wrong → 403. */
+export async function apnsAuthCheck(env, topic) {
+  if (!apnsConfigured(env)) return null;
+  try {
+    const r = await apnsSend(env, '0'.repeat(64), { type: 'alert', topic, payload: { aps: { alert: 'probe' } } });
+    return { status: r.status, reason: r.reason, key_ok: r.status === 400 || r.status === 200 };
+  } catch (e) {
+    return { status: 0, reason: e.message, key_ok: false };
+  }
+}

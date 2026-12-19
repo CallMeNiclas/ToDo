@@ -5,7 +5,7 @@
 //   app's web view → GET /auth/native/web (Authorization: Bearer token) → normal session cookie
 import * as T from './tasks.js';
 import { getSession, sessionCookie } from './auth.js';
-import { apnsConfigured, apnsSend, apnsProbe } from './apns.js';
+import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 
@@ -81,7 +81,7 @@ export async function handleNativeApi(request, env) {
       const res = await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' });
       return json(res);
     }
-    if (path === '/probe' && method === 'GET') return json({ ...(await apnsProbe()), configured: apnsConfigured(env) });
+    if (path === '/probe' && method === 'GET') return json({ ...(await apnsProbe()), configured: apnsConfigured(env), auth: await apnsAuthCheck(env, BUNDLE(env)) });
     return json({ error: 'not found' }, 404);
   } catch (e) {
     if (e instanceof T.InputError) return json({ error: e.message }, 400);
