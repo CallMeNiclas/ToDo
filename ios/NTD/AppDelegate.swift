@@ -189,3 +189,11 @@ final class LiveActivityManager {
         }
     }
 }
+
+/// Number on the app icon = open tasks for today (the server also pushes it whenever it changes).
+enum AppBadge {
+    static func refresh() async {
+        guard let r = try? await API.json("/native/badge"), let n = r["badge"] as? Int else { return }
+        try? await UNUserNotificationCenter.current().setBadgeCount(n)
+    }
+}

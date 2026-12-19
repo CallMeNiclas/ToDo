@@ -7,7 +7,7 @@ import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } fr
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
-import { touchLiveTask, nativeRefreshWidgets } from './native.js';
+import { touchLiveTask, nativeRefreshWidgets, badgeSync } from './native.js';
 import { top3State, TOP_N } from '../public/js/top3.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -171,5 +171,6 @@ export async function handleApi(request, env) {
 async function withLive(env, id, promise) {
   const res = await promise;
   await touchLiveTask(env, id);
+  await badgeSync(env).catch((e) => console.error('badge', e));
   return res;
 }

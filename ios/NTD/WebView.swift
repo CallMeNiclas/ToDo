@@ -146,7 +146,10 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             widgetReload?.cancel()
             widgetReload = Task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if !Task.isCancelled { WidgetCenter.shared.reloadAllTimelines() }
+                if !Task.isCancelled {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    await AppBadge.refresh()
+                }
             }
         case "reauth":
             reauth()

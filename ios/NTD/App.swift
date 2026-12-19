@@ -53,6 +53,7 @@ struct RootView: View {
                 if session.token != nil {
                     // bring Live Activities in line with the server (missed pushes, ended sessions)
                     Task { if let r = try? await API.json("/focus") { await FocusSync.apply(r) } }
+                    Task { await AppBadge.refresh() }
                 }
             case .background:
                 WidgetCenter.shared.reloadAllTimelines()

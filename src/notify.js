@@ -12,7 +12,7 @@ import { ensureSetting, getTask, getSetting, getUserSettings, listOpenTasks, Inp
 import { sendPushover, cleanupReceipts, getPushover } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
-import { nativeAlert } from './native.js';
+import { nativeAlert, badgeCount } from './native.js';
 
 export async function getVapid(env) {
   return JSON.parse(await ensureSetting(env, 'vapid', async () => JSON.stringify(await generateVapidKeys())));
@@ -67,11 +67,7 @@ function dueText(task, today) {
   return day + (task.due_time ? ` · ${task.due_time} Uhr` : '');
 }
 
-async function openTodayCount(env) {
-  const today = localNow(env.TIMEZONE).date;
-  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE completed_at IS NULL AND parent_id IS NULL AND someday = 0 AND (due_date <= ? OR deadline <= ?)").bind(today, today).first();
-  return r.n;
-}
+const openTodayCount = (env) => badgeCount(env);
 
 const PO_PRIORITY = { normal: 0, high: 1, emergency: 2 };
 async function pushoverPriority(env, task, kind) {

@@ -70,6 +70,7 @@ export async function handleNativeApi(request, env) {
       return json({ ok: true });
     }
     if (path === '/widget' && method === 'GET') return json(await widgetData(env));
+    if (path === '/badge' && method === 'GET') return json({ badge: await badgeCount(env) });
     if (path === '/snooze' && method === 'POST') return json(await snooze(env, body));
     if (path === '/devices' && method === 'GET') {
       const { results } = await env.DB.prepare('SELECT id, name, model, app_version, apns_token IS NOT NULL AS push, la_start_token IS NOT NULL AS live, la_enabled, created_at, last_seen, last_ok, last_error FROM native_devices ORDER BY created_at').all();
@@ -148,6 +149,25 @@ async function removeDevice(env, id) {
   ]);
 }
 
+// ---------------------------------------------------------------- app icon badge
+/** Number on the app icon: open tasks for today, overdue included (same rule as „Heute“). */
+export async function badgeCount(env) {
+  const today = localNow(env.TIMEZONE).date;
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM tasks WHERE completed_at IS NULL AND parent_id IS NULL AND someday = 0 AND (due_date <= ? OR deadline <= ?)').bind(today, today).first();
+  return r.n;
+}
+
+/** Keeps the badge right: a silent badge-only push whenever the count changed (after edits, from the cron, at midnight). */
+export async function badgeSync(env) {
+  if (!apnsConfigured(env)) return;
+  const n = await badgeCount(env);
+  const last = await T.getSetting(env, 'badge_last');
+  if (last != null && Number(last) === n) return;
+  await T.setSetting(env, 'badge_last', String(n));
+  const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
+  await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'alert', topic: BUNDLE(env), priority: 5, collapseId: 'badge', sandbox: d.apns_env === 'sandbox', payload: { aps: { badge: n } } }).catch(() => null)));
+}
+
 // ---------------------------------------------------------------- alerts
 /** Sends a notification to every device with the app. Returns {devices, ok, gone, retryable, errors[]}. */
 export async function nativeAlert(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
@@ -157,7 +177,7 @@ export async function nativeAlert(env, { title, body, tag, path = '/', badge, pr
   out.devices = results.length;
   if (!results.length) return out;
   const aps = { alert: { title, body }, sound: 'default', 'interruption-level': priority >= 1 ? 'time-sensitive' : 'active' };
-  if (Number.isFinite(badge)) aps.badge = badge;
+  if (Number.isFinite(badge)) { aps.badge = badge; await T.setSetting(env, 'badge_last', String(badge)); }
   if (taskId) aps.category = 'TASK';
   if (tag) aps['thread-id'] = String(tag).split('-')[0];
   const payload = { aps, path, ...(taskId ? { task_id: taskId } : {}) };
