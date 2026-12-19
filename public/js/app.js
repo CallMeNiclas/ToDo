@@ -46,6 +46,7 @@ const P = {
   note: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   heading: '<path d="M4 6h16M4 12h10"/>',
+  chart: '<path d="M5 20v-7M12 20V5M19 20v-11M3 20h18"/>',
 };
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
 const LISTS = {
@@ -55,6 +56,7 @@ const LISTS = {
   anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
   someday: { label: 'Irgendwann', icon: 'box', color: 'var(--tan)' },
   logbook: { label: 'Logbuch', icon: 'book', color: 'var(--green)' },
+  stats: { label: 'Statistik', icon: 'chart', color: 'var(--purple)' },
 };
 function pie(color, done, total, size = 18) {
   const r = 7, c = 2 * Math.PI * r, pct = total ? done / total : 0;
@@ -147,7 +149,7 @@ async function refresh() {
     markSynced(b);
     if (dayChanged) S.cal.clear();
     const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
-    if (!typing && !$('.scrim')) render(); else renderSide();
+    if (!typing && !$('.scrim') && !$('.wrapped') && S.route.name !== 'stats') render(); else renderSide();
   } catch { /* offline */ } finally { refreshing = false; }
 }
 
@@ -318,7 +320,8 @@ function parseRoute() {
   const arg = rest.join('/');
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
-  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'search', 'settings'].includes(name)) return { name, arg };
+  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'search', 'settings'].includes(name)) return { name, arg };
+  if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
 }
@@ -343,8 +346,9 @@ function render() {
   renderSide();
   const r = S.route;
   $('#app').classList.toggle('in-list', r.name !== 'home');
-  $('#magic').style.display = ['settings', 'logbook'].includes(r.name) ? 'none' : '';
-  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), search: viewSearch, settings: viewSettings };
+  $('#magic').style.display = ['settings', 'logbook', 'stats', 'wrapped'].includes(r.name) ? 'none' : '';
+  if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
+  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), search: viewSearch, settings: viewSettings, stats: viewStats, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span><span data-sync></span>`;
   (views[r.name] || viewToday)();
   renderSync();
@@ -367,7 +371,7 @@ function renderSide() {
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s</div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
-    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}</div>
+    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}</div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
     html += `<div class="nav-group"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${ic('cube', 'color:var(--muted)')}<span class="name">${esc(a.name)}</span></a>${projectsIn(a.id).map((p) => projItem(p, true)).join('')}</div>`;
@@ -747,8 +751,7 @@ async function complete(id) {
   toast(recurring ? `Erledigt · nächstes Mal ${relShort(byId(id).due_date)}` : 'Erledigt', 'Rückgängig', async () => {
     S.tasks = snapshot; S.doneToday = Math.max(0, S.doneToday - 1); render();
     await pending?.catch(() => {});
-    if (recurring) await saveTask(id, { due_date: before.due_date }, { silent: true }).catch(() => {});
-    else await api(`/tasks/${id}/uncomplete`, { method: 'POST' }).catch((e) => toast(e.message));
+    await api(`/tasks/${id}/uncomplete`, { method: 'POST', body: recurring ? { due_date: before.due_date } : undefined }).then((t) => { if (recurring) upsert(t); }).catch((e) => toast(e.message));
   });
   try {
     pending = api(`/tasks/${id}/complete`, { method: 'POST' });
@@ -1176,6 +1179,316 @@ function editFilter(id) {
   });
 }
 
+// ================================================================ statistics
+let statsData = store.get('stats', null);
+let statsRange = store.get('statsRange', 'days');
+let statsProj = 'month';
+const nf = (n) => Number(n).toLocaleString('de-DE');
+const MON_S = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const ymPrev = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
+const ymNext = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+const ymName = (ym) => MON[+ym.slice(5, 7) - 1];
+function isoWeek(d) {
+  const t = new Date(d + 'T12:00:00Z');
+  const day = (t.getUTCDay() + 6) % 7;
+  t.setUTCDate(t.getUTCDate() - day + 3);
+  const y = t.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  return 1 + Math.round(((t - jan4) / 86400000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+}
+
+function statTotals(st) {
+  const t = st.today;
+  const sum = (pred) => Object.entries(st.days).reduce((a, [d, n]) => a + (pred(d) ? n : 0), 0);
+  const ws = addDays(t, -(isoWeekday(t) - 1));
+  const ym = t.slice(0, 7), y = t.slice(0, 4);
+  return {
+    today: sum((d) => d === t), yesterday: sum((d) => d === addDays(t, -1)),
+    week: sum((d) => d >= ws && d <= t), prevWeek: sum((d) => d >= addDays(ws, -7) && d < ws),
+    month: sum((d) => d.startsWith(ym)), prevMonth: sum((d) => d.startsWith(ymPrev(ym))),
+    year: sum((d) => d.startsWith(y)), prevYear: sum((d) => d.startsWith(String(+y - 1))),
+    all: sum(() => true), first: Object.keys(st.days)[0] || null,
+  };
+}
+
+/** [{label, tip, n, current}] for the selected range */
+function statSeries(st, range) {
+  const t = st.today, out = [];
+  if (range === 'days') {
+    for (let i = 29; i >= 0; i--) { const d = addDays(t, -i); out.push({ label: String(+d.slice(8)), tip: fmtDate(d), n: st.days[d] || 0, current: i === 0 }); }
+  } else if (range === 'weeks') {
+    const ws = addDays(t, -(isoWeekday(t) - 1));
+    for (let i = 11; i >= 0; i--) {
+      const s = addDays(ws, -7 * i), e = addDays(s, 6);
+      let n = 0; for (let k = 0; k < 7; k++) n += st.days[addDays(s, k)] || 0;
+      out.push({ label: 'KW' + isoWeek(s), tip: `KW ${isoWeek(s)} · ${+s.slice(8)}.${+s.slice(5, 7)}.–${+e.slice(8)}.${+e.slice(5, 7)}.`, n, current: i === 0 });
+    }
+  } else if (range === 'months') {
+    let ym = t.slice(0, 7); const list = [];
+    for (let i = 0; i < 12; i++) { list.unshift(ym); ym = ymPrev(ym); }
+    for (const m of list) out.push({ label: MON_S[+m.slice(5) - 1], tip: `${ymName(m)} ${m.slice(0, 4)}`, n: st.months[m]?.n || 0, current: m === t.slice(0, 7) });
+  } else {
+    const first = +(Object.keys(st.days)[0] || t).slice(0, 4);
+    for (let y = Math.min(first, +t.slice(0, 4)); y <= +t.slice(0, 4); y++) {
+      const n = Object.entries(st.days).reduce((a, [d, v]) => a + (d.startsWith(String(y)) ? v : 0), 0);
+      out.push({ label: String(y), tip: String(y), n, current: y === +t.slice(0, 4) });
+    }
+  }
+  return out;
+}
+
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+/** Single-series bar chart (SVG). The last bar can be highlighted as the running period. */
+function barChart(series, width, { height = 190, highlight = true, avg = true } = {}) {
+  const L = 30, R = 8, T = 12, B = 24;
+  const pw = Math.max(60, width - L - R), ph = height - T - B;
+  const max = niceMax(Math.max(1, ...series.map((s) => s.n)));
+  const band = pw / series.length;
+  const bw = Math.max(3, Math.min(30, band * 0.64));
+  const y = (v) => T + ph - (v / max) * ph;
+  const every = Math.max(1, Math.ceil(series.length / Math.max(1, Math.floor(pw / 34))));
+  let g = '';
+  for (const v of [0, max / 2, max]) g += `<line x1="${L}" x2="${L + pw}" y1="${y(v)}" y2="${y(v)}" class="grid${v ? '' : ' base'}"/><text x="${L - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${nf(Math.round(v))}</text>`;
+  let bars = '', hits = '', labels = '';
+  series.forEach((s, i) => {
+    const cx = L + band * i + band / 2;
+    if (s.n > 0) {
+      const top = y(s.n), h = T + ph - top, r = Math.min(4, bw / 2, h);
+      const x0 = cx - bw / 2, x1 = cx + bw / 2, yb = T + ph;
+      bars += `<path class="bar${highlight && s.current ? ' cur' : ''}" d="M${x0} ${yb} V${top + r} Q${x0} ${top} ${x0 + r} ${top} H${x1 - r} Q${x1} ${top} ${x1} ${top + r} V${yb} Z"/>`;
+    }
+    if ((series.length - 1 - i) % every === 0) labels += `<text x="${cx}" y="${height - 6}" class="ax" text-anchor="middle">${esc(s.label)}</text>`;
+    hits += `<rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${ph}" data-i="${i}"><title>${esc(s.tip)}: ${s.n}</title></rect>`;
+  });
+  let avgLine = '';
+  const full = series.filter((s) => !s.current);
+  if (avg && full.length > 1) {
+    const a = full.reduce((x, s) => x + s.n, 0) / full.length;
+    if (a > 0) avgLine = `<line x1="${L}" x2="${L + pw}" y1="${y(a)}" y2="${y(a)}" class="avg"/><text x="${L + pw}" y="${y(a) - 5}" class="ax avg-t" text-anchor="end">Ø ${nf(Math.round(a * 10) / 10)}</text>`;
+  }
+  return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Balkendiagramm erledigter Aufgaben">${g}${bars}${avgLine}${labels}${hits}</svg>`;
+}
+function mountChart(el, series, opts) {
+  if (!el) return;
+  const draw = () => { el.innerHTML = barChart(series, el.clientWidth || 600, opts) + '<div class="chart-tip" hidden></div>'; };
+  draw();
+  el._series = series;
+  el._redraw = draw;
+}
+function chartTip(e) {
+  const hit = e.target.closest?.('.hit');
+  const chart = e.target.closest?.('.chart');
+  $$('.chart-tip').forEach((t) => { if (!chart || !t.parentElement.isSameNode(chart)) t.hidden = true; });
+  if (!hit || !chart?._series) return;
+  const s = chart._series[+hit.dataset.i];
+  const tip = $('.chart-tip', chart);
+  tip.innerHTML = `<b>${nf(s.n)}</b> erledigt<br><span>${esc(s.tip)}${s.current ? ' · läuft' : ''}</span>`;
+  tip.hidden = false;
+  const box = chart.getBoundingClientRect(), hb = hit.getBoundingClientRect();
+  const x = Math.min(Math.max(hb.left + hb.width / 2 - box.left, 60), box.width - 60);
+  tip.style.left = x + 'px';
+}
+
+function statsHtml(st) {
+  let html = header('chart', 'var(--purple)', 'Statistik');
+  if (!st) return html + '<div class="empty">Lädt …</div>';
+  const t = statTotals(st);
+  const ym = st.today.slice(0, 7), y = st.today.slice(0, 4);
+  const kpi = (label, n, ref) => `<div class="kpi"><div class="k-n">${nf(n)}</div><div class="k-l">${label}</div><div class="k-r">${ref}</div></div>`;
+  html += `<div class="kpis">${kpi('Heute', t.today, `Gestern ${nf(t.yesterday)}`)}${kpi('Diese Woche', t.week, `Vorwoche ${nf(t.prevWeek)}`)}${kpi(ymName(ym), t.month, `${ymName(ymPrev(ym))} ${nf(t.prevMonth)}`)}${kpi(y, t.year, `${+y - 1}: ${nf(t.prevYear)}`)}</div>`;
+  html += `<div class="kpi-foot">${t.all ? `Insgesamt <b>${nf(t.all)}</b> erledigt${t.first ? ` seit ${fmtDate(t.first)}` : ''}` : 'Noch nichts erledigt – der erste Haken zählt!'}</div>`;
+  // trend
+  const series = statSeries(st, statsRange);
+  const best = series.reduce((b, s) => (s.n > (b?.n || 0) ? s : b), null);
+  const unit = { days: 'Tag', weeks: 'Woche', months: 'Monat', years: 'Jahr' }[statsRange];
+  const full = series.filter((s) => !s.current);
+  const avg = full.length ? full.reduce((a, s) => a + s.n, 0) / full.length : 0;
+  html += `<div class="sec"><div class="sec-h">Verlauf</div>
+    <div class="seg" role="tablist">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate'], ['years', 'Jahre']].map(([k, l]) => `<button role="tab" class="${statsRange === k ? 'on' : ''}" data-srange="${k}" aria-selected="${statsRange === k}">${l}</button>`).join('')}</div>
+    <div class="chart" id="chart-main"></div>
+    <div class="chart-note"><span class="sw cur"></span> laufend · Ø ${nf(Math.round(avg * 10) / 10)} pro ${unit}${best?.n ? ` · Spitze: ${esc(best.tip)} (${nf(best.n)})` : ''}</div></div>`;
+  // projects
+  const pm = {};
+  const add = (p) => { for (const [k, v] of Object.entries(p)) pm[k] = (pm[k] || 0) + v; };
+  for (const [m, v] of Object.entries(st.months)) {
+    if (statsProj === 'month' ? m === ym : statsProj === 'year' ? m.startsWith(y) : true) add(v.p);
+  }
+  const plist = Object.entries(pm).sort((a, b) => b[1] - a[1]);
+  const ptotal = plist.reduce((a, [, n]) => a + n, 0);
+  const shown = plist.slice(0, 7);
+  const rest = plist.slice(7).reduce((a, [, n]) => a + n, 0);
+  const pmax = Math.max(1, ...shown.map(([, n]) => n), rest);
+  const prow = (name, color, n) => `<div class="hbar"><span class="hb-name"><i style="background:${esc(color)}"></i>${esc(name)}</span><span class="hb-track"><b style="width:${Math.max(2, (n / pmax) * 100)}%"></b></span><span class="hb-n">${nf(n)}<small>${ptotal ? Math.round((n / ptotal) * 100) : 0} %</small></span></div>`;
+  html += `<div class="sec"><div class="sec-h">Nach Projekt</div>
+    <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsProj === k ? 'on' : ''}" data-sproj="${k}">${l}</button>`).join('')}</div>
+    ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#c7c7cc', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`;
+  // rhythm
+  html += `<div class="sec"><div class="sec-h">Rhythmus</div><div class="rhythm">
+    <div><div class="r-h">Wochentage</div><div class="chart" id="chart-wd"></div></div>
+    <div><div class="r-h">Tageszeit</div><div class="chart" id="chart-hr"></div></div></div></div>`;
+  // wrapped
+  const months = Object.keys(st.months).filter((m) => m < ym).sort().reverse().slice(0, 12);
+  html += `<div class="sec"><div class="sec-h">Monatsrückblick</div><div class="wr-list">
+    <a class="wr-card running" href="#/wrapped/${ym}"><span class="wr-m">${ymName(ym)}</span><span class="wr-n">${nf(t.month)} bisher</span><span class="wr-s">Wrapped kommt am 1. ${ymName(ymNext(ym))} · Vorschau</span></a>
+    ${months.map((m, i) => `<a class="wr-card g${i % 4}" href="#/wrapped/${m}"><span class="wr-m">${ymName(m)} ${m.slice(0, 4) !== y ? m.slice(0, 4) : ''}</span><span class="wr-n">${nf(st.months[m].n)} erledigt</span><span class="wr-s">Rückblick ansehen ›</span></a>`).join('')}
+  </div></div>`;
+  return html;
+}
+
+function wdSeries(st) {
+  const c = Array(7).fill(0);
+  for (const [d, n] of Object.entries(st.days)) c[isoWeekday(d) - 1] += n;
+  return WD.slice(1).map((l, i) => ({ label: l, tip: WDL[i + 1], n: c[i] }));
+}
+function hrSeries(st) { return st.hours.map((n, h) => ({ label: String(h), tip: `${h}–${h + 1} Uhr`, n })); }
+
+async function viewStats() {
+  const draw = () => {
+    if (!['stats', 'wrapped'].includes(S.route.name)) return;
+    page(statsHtml(statsData));
+    if (!statsData) return;
+    mountChart($('#chart-main'), statSeries(statsData, statsRange), { height: 200 });
+    mountChart($('#chart-wd'), wdSeries(statsData), { height: 150, highlight: false, avg: false });
+    mountChart($('#chart-hr'), hrSeries(statsData), { height: 150, highlight: false, avg: false });
+  };
+  draw();
+  try { statsData = await api('/stats'); store.set('stats', statsData); draw(); } catch (e) {
+    if (!statsData) page(header('chart', 'var(--purple)', 'Statistik') + `<div class="empty">${e instanceof OfflineError ? 'Statistik ist offline nicht verfügbar' : esc(e.message)}</div>`);
+  }
+}
+
+// ---------------------------------------------------------------- monthly Wrapped (story slides)
+const N_LOGO = '<svg viewBox="0 0 512 512" class="w-logo"><path d="M141 372 V150 L291 330 L371 146" fill="none" stroke="#ff9a1a" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function wrappedSlides(w) {
+  const S2 = [];
+  const mName = w.name + (w.year !== +S.today.slice(0, 4) ? ' ' + w.year : '');
+  const fmtD = (d) => `${+d.slice(8)}. ${MON[+d.slice(5, 7) - 1]}`;
+  S2.push({ bg: 'blue', html: `${N_LOGO}<div class="w-kicker">NTD’s Wrapped</div><div class="w-huge">${esc(w.name)}</div><div class="w-sub">${w.year}${w.partial ? ' · Vorschau, der Monat läuft noch' : ''}</div><div class="w-hint">Tippe, um weiterzublättern</div>` });
+  if (!w.total) {
+    S2.push({ bg: 'navy', html: `<div class="w-kicker">${esc(mName)}</div><div class="w-big">Noch keine Haken</div><div class="w-sub">Sobald du Aufgaben erledigst, füllt sich dein Rückblick.</div>` });
+    return S2;
+  }
+  const diff = w.total - w.prev.total;
+  const pct = w.prev.total ? Math.round((diff / w.prev.total) * 100) : null;
+  const cmp = !w.prev.total ? 'Dein erster Monat in der Statistik 🎉' : w.partial ? `${w.prev.name}: ${nf(w.prev.total)} insgesamt`
+    : diff > 0 ? `${pct} % mehr als im ${w.prev.name} 🚀` : diff < 0 ? `${Math.abs(diff)} weniger als im ${w.prev.name} (${nf(w.prev.total)})` : `Genau so viele wie im ${w.prev.name}`;
+  S2.push({ bg: 'orange', html: `<div class="w-kicker">Im ${esc(w.name)} hast du</div><div class="w-num" data-count="${w.total}">0</div><div class="w-sub">Aufgabe${w.total === 1 ? '' : 'n'} erledigt</div><div class="w-pill">${esc(cmp)}</div>` });
+  // calendar + best day
+  const first = `${w.month}-01`;
+  const offset = isoWeekday(first) - 1;
+  const max = Math.max(1, ...Object.values(w.days));
+  let cells = WD.slice(1).map((d) => `<i class="wd">${d[0]}</i>`).join('') + '<i></i>'.repeat(offset);
+  for (let d = 1; d <= w.days_in_month; d++) {
+    const ds = `${w.month}-${String(d).padStart(2, '0')}`;
+    const n = w.days[ds] || 0;
+    cells += `<i class="c${ds === w.best_day?.date ? ' best' : ''}" style="--a:${n ? 0.25 + 0.75 * (n / max) : 0.08}" title="${fmtD(ds)}: ${n}">${d}</i>`;
+  }
+  S2.push({ bg: 'navy', html: `<div class="w-kicker">Dein stärkster Tag</div><div class="w-big">${esc(w.best_day.weekday)},<br>${fmtD(w.best_day.date)}</div><div class="w-sub"><b data-count="${w.best_day.n}">0</b> Aufgaben an einem Tag</div>
+    <div class="w-cal">${cells}</div><div class="w-foot">An ${w.active_days} von ${w.elapsed_days} Tagen aktiv · Ø ${nf(w.avg_per_day)} pro Tag${w.longest_run > 2 ? ` · ${w.longest_run} Tage am Stück` : ''}</div>` });
+  // projects
+  if (w.projects.length) {
+    const p = w.projects[0];
+    const pm = Math.max(...w.projects.map((x) => x.n));
+    S2.push({ bg: 'indigo', html: `<div class="w-kicker">Dein Fokus</div><div class="w-big">${esc(p.name)}</div><div class="w-sub">${nf(p.n)} erledigt · ${p.share} % deines Monats</div>
+      <div class="w-bars">${w.projects.slice(0, 4).map((x, i) => `<div class="w-bar"><span>${i + 1}. ${esc(x.name)}</span><b style="--w:${(x.n / pm) * 100}%"></b><em>${nf(x.n)}</em></div>`).join('')}</div>` });
+  }
+  // rhythm
+  if (w.type) {
+    const hmax = Math.max(1, ...w.hours);
+    S2.push({ bg: 'teal', html: `<div class="w-kicker">Dein Rhythmus</div><div class="w-emoji">${w.type.emoji}</div><div class="w-big">Du bist ${w.type.label === 'Nachteule' ? 'eine' : 'ein'} ${esc(w.type.label)}</div>
+      <div class="w-sub">Die meisten Haken setzt du zwischen ${w.peak_hours.from} und ${w.peak_hours.to} Uhr – am liebsten ${esc(w.top_weekday)}s.</div>
+      <div class="w-hours">${w.hours.map((n, h) => `<i style="--h:${Math.max(4, (n / hmax) * 100)}%" class="${h >= w.peak_hours.from && h < w.peak_hours.from + 2 ? 'pk' : ''}"></i>`).join('')}</div><div class="w-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>` });
+  }
+  // focus facts
+  const facts = [];
+  if (w.p1) facts.push(['❗️', `<b data-count="${w.p1}">0</b> Prio-1-Aufgabe${w.p1 === 1 ? '' : 'n'} erledigt`]);
+  if (w.deadlines.total) facts.push(['🚩', `<b>${w.deadlines.met} von ${w.deadlines.total}</b> Deadlines eingehalten`]);
+  if (w.recurring) facts.push(['🔁', `<b data-count="${w.recurring}">0</b>× Routinen durchgezogen`]);
+  if (facts.length) S2.push({ bg: 'blue', html: `<div class="w-kicker">Was zählt</div><div class="w-facts">${facts.map(([e, t]) => `<div><span>${e}</span><p>${t}</p></div>`).join('')}</div>` });
+  if (w.longest_wait) S2.push({ bg: 'orange', html: `<div class="w-kicker">Endlich erledigt</div><div class="w-quote">„${esc(w.longest_wait.title)}“</div><div class="w-sub">lag <b data-count="${w.longest_wait.age}">0</b> Tage auf deiner Liste. Weg damit! 💪</div>` });
+  // summary
+  S2.push({ bg: 'navy', html: `${N_LOGO}<div class="w-kicker">${esc(mName)} in Zahlen</div>
+    <div class="w-grid"><div><b>${nf(w.total)}</b><span>erledigt</span></div><div><b>${w.active_days}</b><span>aktive Tage</span></div>
+      <div><b>${w.best_day.n}</b><span>Rekord-Tag</span></div><div><b>${w.p1}</b><span>Prio 1</span></div></div>
+    ${w.projects[0] ? `<div class="w-foot">Top-Projekt: ${esc(w.projects[0].name)}${w.type ? ` · ${esc(w.type.label)} ${w.type.emoji}` : ''}</div>` : ''}
+    <div class="w-actions"><button class="w-btn ghost" data-w="restart">Nochmal</button><button class="w-btn" data-w="close">Fertig</button></div>` });
+  return S2;
+}
+
+function closeWrapped() {
+  const ov = $('.wrapped');
+  if (!ov) return;
+  ov._cleanup?.();
+  ov.remove();
+  document.body.classList.remove('no-scroll');
+  if (location.hash.startsWith('#/wrapped')) { history.replaceState(null, '', '#/stats'); route(); }
+}
+async function openWrapped(ym) {
+  let ov = $('.wrapped');
+  if (ov && ov.dataset.month === ym) return;
+  ov?.remove();
+  ov = document.createElement('div');
+  ov.className = 'wrapped';
+  ov.dataset.month = ym;
+  ov.innerHTML = `<div class="w-slide w-bg-blue on"><div class="w-inner">${N_LOGO}<div class="w-sub">Lädt …</div></div></div><button class="w-close" aria-label="Schließen">${ic('x')}</button>`;
+  document.body.appendChild(ov);
+  document.body.classList.add('no-scroll');
+  $('.w-close', ov).addEventListener('click', (e) => { e.stopPropagation(); closeWrapped(); });
+  let w;
+  try { w = await api('/wrapped/' + ym); } catch (e) {
+    $('.w-inner', ov).innerHTML = `<div class="w-big">Hoppla</div><div class="w-sub">${esc(e instanceof OfflineError ? 'Der Rückblick braucht eine Internetverbindung.' : e.message)}</div>`;
+    return;
+  }
+  if (!ov.isConnected) return;
+  const slides = wrappedSlides(w);
+  ov.innerHTML = `<div class="w-prog">${slides.map(() => '<i><b></b></i>').join('')}</div>
+    ${slides.map((s) => `<div class="w-slide w-bg-${s.bg}"><div class="w-inner">${s.html}</div></div>`).join('')}
+    <button class="w-close" aria-label="Schließen">${ic('x')}</button>`;
+  let cur = -1;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const show = (i) => {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    if (i === cur) return;
+    cur = i;
+    $$('.w-slide', ov).forEach((el, k) => el.classList.toggle('on', k === i));
+    $$('.w-prog i', ov).forEach((el, k) => el.classList.toggle('done', k <= i));
+    for (const el of $$('.w-slide.on [data-count]', ov)) {
+      const target = +el.dataset.count;
+      if (reduce || target < 2) { el.textContent = nf(target); continue; }
+      const t0 = performance.now(), dur = Math.min(1200, 300 + target * 25);
+      const step = (now) => { const p = Math.min(1, (now - t0) / dur); el.textContent = nf(Math.round(target * (1 - (1 - p) ** 3))); if (p < 1 && el.isConnected) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    }
+  };
+  ov.addEventListener('click', (e) => {
+    if (e.target.closest('.w-close')) return closeWrapped();
+    const b = e.target.closest('[data-w]');
+    if (b) { e.stopPropagation(); return b.dataset.w === 'close' ? closeWrapped() : show(0); }
+    if (e.clientX < window.innerWidth / 3) show(cur - 1); else if (cur === slides.length - 1) closeWrapped(); else show(cur + 1);
+  });
+  let sx = null, sy = null;
+  ov.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  ov.addEventListener('touchend', (e) => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (dy > 90 && Math.abs(dy) > Math.abs(dx)) { e.preventDefault(); closeWrapped(); }
+    sx = null;
+  });
+  const key = (e) => {
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); closeWrapped(); }
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); show(cur + 1); }
+    if (e.key === 'ArrowLeft') show(cur - 1);
+  };
+  document.addEventListener('keydown', key, true);
+  ov._cleanup = () => document.removeEventListener('keydown', key, true);
+  show(0);
+}
+
 // ================================================================ settings
 async function viewSettings() {
   const isIos = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1270,6 +1583,9 @@ const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast('Ko
 // ================================================================ events
 function bindGlobal() {
   window.addEventListener('hashchange', route);
+  document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') chartTip(e); });
+  let rz;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => $$('.chart').forEach((c) => c._redraw?.()), 150); });
   $('#magic').addEventListener('click', () => quickEntry());
   window.addEventListener('resize', () => { const r = parseRoute(); if (!location.hash && r.name !== S.route.name) route(); });
 
@@ -1333,6 +1649,11 @@ function bindGlobal() {
     }
     const cld = el.closest('[data-cldel]');
     if (cld) return delChecklist(cld.dataset.cldel);
+    const sr = el.closest('[data-srange]');
+    if (sr) { statsRange = sr.dataset.srange; store.set('statsRange', statsRange); return viewStats(); }
+    const sp = el.closest('[data-sproj]');
+    if (sp) { statsProj = sp.dataset.sproj; return viewStats(); }
+    if (el.closest('.chart')) return chartTip(e);
     const tf = el.closest('[data-tagf]');
     if (tf) { S.tagFilter = tf.dataset.tagf || null; return render(); }
     const nav = el.closest('[data-nav]');

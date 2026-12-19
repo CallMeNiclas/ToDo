@@ -310,6 +310,10 @@ export async function updateTask(env, id, input) {
   return task;
 }
 
+const logCompletion = (env, t) => env.DB.prepare(
+  'INSERT INTO completions (task_id, title, project_id, priority, deadline, task_created_at, recurring) VALUES (?, ?, ?, ?, ?, ?, ?)',
+).bind(t.id, t.title, t.project_id, t.priority, t.deadline || null, t.created_at || null, t.recurrence ? 1 : 0);
+
 /** Completes a task. Recurring tasks move to their next date instead. */
 export async function completeTask(env, id) {
   const t = await getTask(env, id);
@@ -319,7 +323,7 @@ export async function completeTask(env, id) {
   if (t.recurrence && t.due_date) {
     const next = nextOccurrence(t.recurrence, t.due_date, localNow(env.TIMEZONE).date);
     await env.DB.batch([
-      env.DB.prepare('INSERT INTO completions (task_id, title) VALUES (?, ?)').bind(t.id, t.title),
+      logCompletion(env, t),
       env.DB.prepare('UPDATE tasks SET due_date = ?, evening = 0, updated_at = ? WHERE id = ?').bind(next, now, id),
       env.DB.prepare('UPDATE tasks SET completed_at = NULL WHERE parent_id = ?').bind(id), // checklist resets
     ]);
@@ -328,7 +332,7 @@ export async function completeTask(env, id) {
     return { task, recurred: true };
   }
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO completions (task_id, title) VALUES (?, ?)').bind(t.id, t.title),
+    logCompletion(env, t),
     env.DB.prepare('UPDATE tasks SET completed_at = ?, updated_at = ? WHERE id = ?').bind(now, now, id),
     env.DB.prepare('UPDATE tasks SET completed_at = ?, updated_at = ? WHERE parent_id = ? AND completed_at IS NULL').bind(now, now, id),
     env.DB.prepare('DELETE FROM notifications WHERE sent_at IS NULL AND task_id IN (SELECT id FROM tasks WHERE id = ? OR parent_id = ?)').bind(id, id),
@@ -344,10 +348,19 @@ export async function setChecked(env, id, checked) {
   return getTask(env, id);
 }
 
-export async function uncompleteTask(env, id) {
+/** Reopens a task and removes its last completion from the statistics.
+ *  For recurring tasks (never marked completed) pass the previous due_date to undo the jump. */
+export async function uncompleteTask(env, id, { due_date } = {}) {
   const t = await getTask(env, id);
   if (!t) throw new InputError('Aufgabe nicht gefunden: ' + id);
-  await env.DB.prepare('UPDATE tasks SET completed_at = NULL, updated_at = ? WHERE id = ?').bind(new Date().toISOString(), id).run();
+  const undoRecurring = !t.completed_at && t.recurrence && due_date && DATE_RE.test(due_date);
+  const now = new Date().toISOString();
+  const stmts = [env.DB.prepare('UPDATE tasks SET completed_at = NULL, updated_at = ? WHERE id = ?').bind(now, id)];
+  if (undoRecurring) stmts.push(env.DB.prepare('UPDATE tasks SET due_date = ? WHERE id = ?').bind(due_date, id));
+  if (t.completed_at || undoRecurring) {
+    stmts.push(env.DB.prepare('DELETE FROM completions WHERE id = (SELECT id FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1)').bind(id));
+  }
+  await env.DB.batch(stmts);
   if (t.parent_id) await env.DB.prepare('UPDATE tasks SET completed_at = NULL WHERE id = ?').bind(t.parent_id).run();
   const task = await getTask(env, id);
   await scheduleNotifications(env, task);

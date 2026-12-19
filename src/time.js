@@ -17,7 +17,7 @@ function parts(date, tz) {
   return out;
 }
 
-function offsetMin(date, tz) {
+export function offsetMin(date, tz) {
   const p = parts(date, tz);
   const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
   return Math.round((asUtc - Math.floor(date.getTime() / 1000) * 1000) / 60000);

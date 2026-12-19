@@ -9,7 +9,7 @@
 //  - Pushover (native app) runs in parallel; web-push devices can be muted for it and still get a
 //    fallback web push whenever Pushover fails
 import { ensureSetting, getTask, getSetting, getUserSettings, listOpenTasks, InputError } from './tasks.js';
-import { sendPushover, cleanupReceipts } from './pushover.js';
+import { sendPushover, cleanupReceipts, getPushover } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
 
@@ -205,14 +205,17 @@ export async function subscribe(env, { endpoint, keys, device, replaces }) {
   if (!endpoint || !keys?.p256dh || !keys?.auth) throw new InputError('Ungültiges Abo');
   const now = new Date().toISOString();
   let name = String(device || '').slice(0, 80);
+  let old = null;
   if (replaces && replaces !== endpoint) {
     // rotated by the browser: keep the old device name and drop the dead endpoint
-    const old = await env.DB.prepare('SELECT device FROM push_subscriptions WHERE endpoint = ?').bind(replaces).first();
+    old = await env.DB.prepare('SELECT device, muted FROM push_subscriptions WHERE endpoint = ?').bind(replaces).first();
     if (old?.device) name = old.device;
     await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(replaces).run();
   }
-  await env.DB.prepare(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, device, last_seen) VALUES (?, ?, ?, ?, ?)
+  // a new iPhone/iPad starts muted while Pushover is connected (Pushover delivers there; web push stays the fallback)
+  const muted = old ? old.muted || 0 : /^(iPhone|iPad)/.test(name) && (await getPushover(env)) ? 1 : 0;
+  await env.DB.prepare(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, device, last_seen, muted) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, device = excluded.device, last_seen = excluded.last_seen`)
-    .bind(endpoint, keys.p256dh, keys.auth, name, now).run();
+    .bind(endpoint, keys.p256dh, keys.auth, name, now, muted).run();
   return { ok: true };
 }

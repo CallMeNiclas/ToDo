@@ -5,6 +5,7 @@ import { getVapid, pushDevices, pushLog, subscribe, sendTest } from './notify.js
 import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } from './pushover.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
+import { getStats, getWrapped } from './stats.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -45,7 +46,7 @@ export async function handleApi(request, env) {
       if (method === 'DELETE') return json(await T.deleteTask(env, r[1]));
     }
     if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await T.completeTask(env, r[1]));
-    if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await T.uncompleteTask(env, r[1]));
+    if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await T.uncompleteTask(env, r[1], body));
     if ((r = m(/^\/tasks\/([\w-]+)\/check$/)) && method === 'POST') return json(await T.setChecked(env, r[1], !!body.checked));
     if (path === '/tasks/reorder' && method === 'POST') {
       const ids = Array.isArray(body.ids) ? body.ids.slice(0, 500) : [];
@@ -80,6 +81,9 @@ export async function handleApi(request, env) {
         : await T.ensureSetting(env, 'location_token', () => b64url(crypto.getRandomValues(new Uint8Array(24))));
       return json({ token, url: url.origin + '/hooks/location' });
     }
+
+    if (path === '/stats' && method === 'GET') return json(await getStats(env));
+    if ((r = m(/^\/wrapped\/(\d{4}-\d{2})$/)) && method === 'GET') return json(await getWrapped(env, r[1]));
 
     if (path === '/settings' && method === 'PATCH') return json(await T.updateUserSettings(env, body));
 

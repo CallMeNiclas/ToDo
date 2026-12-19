@@ -2,7 +2,8 @@ import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/w
 import { handleApi } from './api.js';
 import { handleAuth, getSession, devLogin } from './auth.js';
 import { handleMcp } from './mcp.js';
-import { handleLocationHook, runDueNotifications } from './notify.js';
+import { handleLocationHook, runDueNotifications, deliver } from './notify.js';
+import { maybeAnnounceWrapped } from './stats.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -146,5 +147,6 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runDueNotifications(env));
+    ctx.waitUntil(maybeAnnounceWrapped(env, deliver).catch((e) => console.error('wrapped', e)));
   },
 };

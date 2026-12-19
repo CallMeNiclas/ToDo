@@ -20,16 +20,18 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 - **Todoist-Funktionen:** Priorität 1–4, Tags, Schnelleingabe in natürlicher Sprache (+ „heute abend“, „irgendwann“), Wiederholungen, Erinnerungen, Dauer, gespeicherte Filter (`filters`), Suche
 - **Behalten aus alter Version:** Offline-Modus (Queue für Anlegen/Abhaken, idempotente Client-IDs), Spracheingabe, Google-Kalender in Heute/Geplant, Standort-Erinnerungen (iOS-Kurzbefehl → `/hooks/location`)
 - **Pushover (empfohlen für iPhone/iPad):** Nic trägt User Key + API Token in den Einstellungen ein (gespeichert in D1-Setting `pushover`, nie im Bootstrap). Läuft parallel zu Web-Push; beim Verbinden werden iPhone/iPad-Web-Push-Geräte stumm geschaltet (`push_subscriptions.muted`) und bekommen nur bei Pushover-Ausfall Ersatz. Priorität: Deadline/Standort = hoch, P1 = Einstellung `pushover_p1` (normal/hoch/Notfall – Notfall wiederholt alle 2 Min. bis bestätigt, wird beim Abhaken/Löschen über `pushover_receipts` abgebrochen). Lokal testen mit `PUSHOVER_API` in `.dev.vars` gegen einen Mock
+- **Statistik & Wrapped:** Seite „Statistik“ (`#/stats`): erledigt heute/Woche/Monat/Jahr, Verlauf (Tage/Wochen/Monate/Jahre), nach Projekt, Wochentag/Tageszeit. Grundlage ist die Tabelle `completions` (ein Eintrag je Abhaken, auch je Wiederholung; Rückgängig löscht den letzten Eintrag). Aggregation per SQL in D1 (CPU-Limit), lokale Zeit über Zeitzonen-Segmente (`src/stats.js`). Monatsrückblick „NTD’s Wrapped“ als Story (`#/wrapped/YYYY-MM`); der Cron schickt am 1. um 09:00 (Berlin) einmalig eine Push/Pushover-Nachricht für den Vormonat (Setting `wrapped_announced`), nur wenn etwas erledigt wurde
 - **Push (zuverlässig):** Cron claimt fällige Einträge (`sent_at` als Lease), bis 5 Versuche mit Backoff 2/4/8/16 Min., Geräte werden nur bei 404/410 gelöscht, Gesundheit je Gerät (`last_ok`, `last_error`, `fail_count`), Protokoll `push_log`; App meldet das Gerät bei jedem Start neu an, Service Worker behandelt `pushsubscriptionchange` und setzt das App-Badge
 
 ## Dateien
 | Datei | Inhalt |
 |---|---|
-| `src/index.js` | Routing, OAuth-Provider für Claude (`/authorize`, `/oauth/*`), Cron |
+| `src/index.js` | Routing, OAuth-Provider für Claude (`/authorize`, `/oauth/*`), Cron (Erinnerungen + Wrapped) |
 | `src/api.js` | REST-API (`/api/*`), Bootstrap |
-| `src/mcp.js` | MCP-Tools für Claude (Aufgaben, Bereiche/Projekte, Überschriften, Kalender, Orte) |
+| `src/mcp.js` | MCP-Tools für Claude (Aufgaben, Bereiche/Projekte, Überschriften, Kalender, Orte, Statistik `get_stats`) |
 | `src/tasks.js` | Datenlogik, Validierung, Wiederholungen, Erinnerungsplanung, Filter, Settings |
 | `src/notify.js` | Versand (Pushover + Web-Push, Ersatz bei Ausfall) mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
+| `src/stats.js` | Statistik, Wrapped-Daten, Wrapped-Ankündigung am Monatsersten |
 | `src/pushover.js` | Pushover-API: verbinden/prüfen, senden, Notfall-Quittungen abbrechen |
 | `src/google.js` | Google Token, Kalender |
 | `src/push.js` | Web Push (VAPID + aes128gcm) |
@@ -38,7 +40,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `public/css/app.css` | Styles, hell/dunkel nach System, Mobil: Listen-Startseite + Zurück |
 | `public/sw.js` | Service Worker (App-Shell-Cache, Push, Badge, Abo-Erneuerung). Bei UI-Änderungen `ntd-shell-vNN` hochzählen |
 | `public/icons/icon-v4.svg` | App-Icon (oranges N-Haken auf Blau); PNGs neu erzeugen mit `node scripts/icons.cjs` |
-| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau) |
+| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik) |
 
 ## Nics Daten
 - Bereich `🛋️fundus7` mit Projekten; `🫡Nic` (Privat)
