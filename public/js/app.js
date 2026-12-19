@@ -48,10 +48,14 @@ const P = {
   heading: '<path d="M4 6h16M4 12h10"/>',
   chart: '<path d="M5 20v-7M12 20V5M19 20v-11M3 20h18"/>',
 };
+// „Heute“: Kalenderblatt mit dem heutigen Tag
+Object.defineProperty(P, 'today', {
+  get: () => `<rect x="2.5" y="2.8" width="19" height="18.7" rx="4" fill="#fff" stroke="rgba(0,0,0,.16)" stroke-width="1"/><path d="M2.5 6.8a4 4 0 0 1 4-4h11a4 4 0 0 1 4 4V8.8h-19z" style="fill:var(--red)" stroke="none"/><text x="12" y="19.1" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1c1c1e" stroke="none" font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">${Number(S.today.slice(8, 10)) || new Date().getDate()}</text>`,
+});
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
 const LISTS = {
   inbox: { label: 'Eingang', icon: 'inbox', color: 'var(--blue)' },
-  today: { label: 'Heute', icon: 'star', color: 'var(--yellow)' },
+  today: { label: 'Heute', icon: 'today', color: 'var(--red)' },
   upcoming: { label: 'Geplant', icon: 'cal', color: 'var(--red)' },
   anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
   someday: { label: 'Irgendwann', icon: 'box', color: 'var(--tan)' },
@@ -413,11 +417,11 @@ function viewToday() {
   const eve = sortTasks(list.filter(isEvening));
   const draw = (data) => {
     if (S.route.name !== 'today') return;
-    let html = header('star', 'var(--yellow)', 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
+    let html = header('today', 'var(--red)', 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += eventsHtml(data?.events, S.today);
     html += tagBar(all);
-    html += day.length || eve.length ? rows(day, { inToday: true }) : emptyState('star', 'var(--yellow)', 'Nichts mehr für heute');
+    html += day.length || eve.length ? rows(day, { inToday: true }) : emptyState('today', 'var(--red)', 'Nichts mehr für heute');
     html += addRow({ when: 'today' });
     if (eve.length) html += `<div class="sec"><div class="sec-h">${ic('moon', 'color:var(--moon)')}Heute Abend</div>${rows(eve, { inToday: true })}${addRow({ when: 'evening' })}</div>`;
     page(html);
@@ -586,7 +590,7 @@ function whenLabel(t) {
   if (t.someday) return { cls: 'someday', icon: 'box', text: 'Irgendwann' };
   if (!t.due_date) return null;
   if (t.due_date <= S.today && t.evening && t.due_date === S.today) return { cls: 'evening', icon: 'moon', text: 'Heute Abend' };
-  if (t.due_date === S.today) return { cls: '', icon: 'star', text: 'Heute' };
+  if (t.due_date === S.today) return { cls: '', icon: 'today', text: 'Heute' };
   if (t.due_date < S.today) return { cls: 'date', icon: 'cal', text: relShort(t.due_date) };
   return { cls: 'date', icon: 'cal', text: relShort(t.due_date) };
 }
@@ -608,7 +612,7 @@ function rowHtml(t, opts = {}) {
   if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); right.push(`<span class="dl ${d.cls}">${ic('flag')} ${d.t}</span>`); }
   for (const l of t.labels) right.push(`<span class="tag">${esc(l)}</span>`);
   if (t.priority < 4) right.unshift(`<span class="pflag p${t.priority}" title="Priorität ${t.priority}">${ic('flag', 'width:13px;height:13px')}</span>`);
-  const star = opts.star && isToday(t) ? `<span class="star">${ic('star', 'width:13px;height:13px;vertical-align:-1px')}</span>` : '';
+  const star = opts.star && isToday(t) ? `<span class="star">${ic('today', 'width:14px;height:14px;vertical-align:-2px')}</span>` : '';
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
   return `<div class="task${t._pending ? ' pending' : ''}" data-open="${t.id}">
     <button class="cb p${t.priority}${opts.done ? ' checked' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
@@ -856,7 +860,7 @@ function monthCal(selected, onPick, start) {
 
 function openWhen(t) {
   const el = pop(`<h3>Wann?</h3>
-    <button class="pop-item${isToday(t) && !isEvening(t) ? ' on' : ''}" data-w="today">${ic('star', 'color:var(--yellow)')}Heute</button>
+    <button class="pop-item${isToday(t) && !isEvening(t) ? ' on' : ''}" data-w="today">${ic('today')}Heute</button>
     <button class="pop-item${isEvening(t) ? ' on' : ''}" data-w="evening">${ic('moon', 'color:var(--moon)')}Heute Abend</button>
     <div id="wcal"></div>
     <button class="pop-item${t.someday ? ' on' : ''}" data-w="someday">${ic('box', 'color:var(--tan)')}Irgendwann</button>
