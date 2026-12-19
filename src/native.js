@@ -26,6 +26,7 @@ export async function nativeDevice(request, env) {
 // ---------------------------------------------------------------- /auth/native/*
 export async function handleNativeAuth(request, env) {
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/auth/native/udid')) return udid(request, url);
   if (url.pathname === '/auth/native/start') {
     const challenge = url.searchParams.get('challenge') || '';
     if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return new Response('Ungültige Anfrage', { status: 400 });
@@ -295,4 +296,59 @@ async function snooze(env, { task_id, until }) {
   const at = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3);
   const { date, time } = localNow(env.TIMEZONE, at);
   return T.updateTask(env, task_id, { due_date: date, due_time: time });
+}
+
+// ---------------------------------------------------------------- UDID of an iPhone (for developer.apple.com → Devices)
+// iOS "Profile Service": Safari loads the profile, Settings asks once, the device POSTs its UDID here
+// (signed plist), we answer 301 → Safari shows it. Nothing is installed or stored.
+const xml = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+
+async function udid(request, url) {
+  const base = url.origin + '/auth/native/udid';
+  if (request.method === 'POST' && url.pathname === '/auth/native/udid') {
+    const text = new TextDecoder('latin1').decode(await request.arrayBuffer());
+    const pick = (k) => (text.match(new RegExp(`<key>${k}</key>\\s*<string>([^<]{1,80})</string>`)) || [])[1] || '';
+    const q = new URLSearchParams({ udid: pick('UDID'), product: pick('PRODUCT'), version: pick('VERSION') });
+    return new Response(null, { status: 301, headers: { Location: `${base}/result?${q}`, 'Cache-Control': 'no-store' } });
+  }
+  if (url.pathname === '/auth/native/udid/result') {
+    const id = url.searchParams.get('udid') || '';
+    const ok = /^[0-9A-Fa-f-]{24,40}$/.test(id);
+    const product = (url.searchParams.get('product') || '').replace(/[^\w,]/g, '');
+    const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Geräte-ID</title><style>
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--tx:#111;--mut:#6b7280;--blue:#2f63e0}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--tx:#f5f5f7;--mut:#9ca3af;--blue:#5b8cff}}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.45 -apple-system,system-ui,sans-serif;padding:24px 16px}
+.c{max-width:480px;margin:0 auto;background:var(--card);border-radius:18px;padding:22px}
+h1{font-size:22px;margin:0 0 6px}p{color:var(--mut);margin:0 0 16px}
+code{display:block;font:600 19px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;background:var(--bg);border-radius:12px;padding:14px;margin:0 0 14px;user-select:all;-webkit-user-select:all}
+button,a.b{display:block;width:100%;box-sizing:border-box;text-align:center;border:0;border-radius:12px;padding:15px;font:600 17px -apple-system,system-ui,sans-serif;background:var(--blue);color:#fff;text-decoration:none;margin-bottom:10px}
+a.b.s{background:var(--bg);color:var(--blue)}</style></head><body><div class="c">
+${ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? xml(product) + ' · ' : ''}bei Apple unter Devices eintragen.</p>
+<code id="u">${xml(id)}</code><button id="cp">Kopieren</button>
+<a class="b s" href="https://developer.apple.com/account/resources/devices/add">Bei Apple eintragen</a>
+<p>Das Profil wurde nicht installiert – du musst nichts löschen.</p>` : `<h1>Keine Geräte-ID erhalten</h1><p>Bitte nochmal versuchen: Profil laden → Einstellungen → „Profil geladen“ → Installieren.</p><a class="b" href="${base}">Nochmal</a>`}
+</div><script>document.getElementById('cp')?.addEventListener('click',async(e)=>{try{await navigator.clipboard.writeText(document.getElementById('u').textContent);e.target.textContent='Kopiert ✓'}catch{getSelection().selectAllChildren(document.getElementById('u'))}})</script></body></html>`;
+    return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
+  if (request.method === 'GET' && url.pathname === '/auth/native/udid') {
+    const profile = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><dict>
+<key>URL</key><string>${xml(base)}</string>
+<key>DeviceAttributes</key><array><string>UDID</string><string>PRODUCT</string><string>VERSION</string></array>
+</dict>
+<key>PayloadOrganization</key><string>NTD's</string>
+<key>PayloadDisplayName</key><string>NTD's – Geräte-ID anzeigen</string>
+<key>PayloadDescription</key><string>Liest einmalig die Geräte-ID (UDID) aus und zeigt sie dir an. Es wird nichts installiert.</string>
+<key>PayloadIdentifier</key><string>de.callmeniclas.ntd.udid</string>
+<key>PayloadUUID</key><string>${crypto.randomUUID().toUpperCase()}</string>
+<key>PayloadType</key><string>Profile Service</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>`;
+    return new Response(profile, { headers: { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="NTD-Geraete-ID.mobileconfig"', 'Cache-Control': 'no-store' } });
+  }
+  return new Response('Not found', { status: 404 });
 }
