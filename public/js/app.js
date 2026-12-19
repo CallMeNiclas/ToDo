@@ -19,6 +19,7 @@ const P = {
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   star: '<path d="m12 2.6 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor" stroke="none"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   cal: '<rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   layers: '<path d="m12 2.5 9.5 5-9.5 5-9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16.5l9.5 5 9.5-5"/>',
   box: '<rect x="2.5" y="3.5" width="19" height="5" rx="1.2"/><path d="M4.5 8.5v11a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-11M10 12.5h4"/>',
@@ -67,6 +68,7 @@ Object.defineProperty(P, 'today', {
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
 const LISTS = {
   inbox: { label: 'Eingang', icon: 'inbox', color: 'var(--blue)' },
+  overview: { label: 'Übersicht', icon: 'sun', color: 'var(--yellow)' },
   today: { label: 'Heute', icon: 'today', color: 'var(--red)' },
   upcoming: { label: 'Geplant', icon: 'cal', color: 'var(--red)' },
   anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
@@ -157,7 +159,12 @@ async function boot() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   for (const [k, v] of Object.entries(store.get('cal', {}))) S.cal.set(k, { at: 0, data: v });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // a new version takes over open tabs → reload at the next quiet moment (no open sheet, nothing typed)
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('/sw.js').then((reg) => { swReg = reg; }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) { updateReady = true; reloadIfQuiet(); } });
+  }
   bindGlobal();
   route();
   ensurePush();
@@ -167,8 +174,16 @@ async function boot() {
   window.addEventListener('online', () => refresh());
 }
 
+let swReg = null, updateReady = false, swChecked = Date.now();
+function reloadIfQuiet() {
+  if (!updateReady || queue.length) return;
+  const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+  if (document.visibilityState === 'hidden' || (!typing && !$('.scrim') && !$('.wrapped') && !S.expanded)) location.reload();
+}
 let refreshing = false;
 async function refresh() {
+  if (swReg && Date.now() - swChecked > 15 * 60000) { swChecked = Date.now(); swReg.update().catch(() => {}); }
+  reloadIfQuiet();
   if (refreshing) return;
   refreshing = true;
   try {
@@ -350,7 +365,7 @@ function parseRoute() {
   const arg = rest.join('/');
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
-  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
+  if (['home', 'overview', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
   if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
@@ -380,7 +395,8 @@ function render() {
   $('#app').classList.toggle('in-list', r.name !== 'home');
   $('#omni').hidden = r.name === 'wrapped' || r.name === 'focus';
   if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
-  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
+  $('#page').classList.toggle('ov-page', r.name === 'overview');
+  const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   const fst = S.focus;
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
   (views[r.name] || viewToday)();
@@ -406,7 +422,7 @@ function renderSide() {
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
-    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
+    <div class="nav-group">${item('overview')}${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
     html += `<div class="nav-group"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${ic('cube', 'color:var(--muted)')}<span class="name">${esc(a.name)}</span></a>${projectsIn(a.id).map((p) => projItem(p, true)).join('')}</div>`;
@@ -463,6 +479,86 @@ function viewToday() {
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
   events(S.today, addDays(S.today, 1)).then(draw);
+}
+
+// ---------------------------------------------------------------- overview („Today“)
+const nowHM = () => new Date().toTimeString().slice(0, 5);
+const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht'; };
+function inMinutes(hm) {
+  const [h, m] = hm.split(':').map(Number), d = new Date();
+  const diff = h * 60 + m - (d.getHours() * 60 + d.getMinutes());
+  return diff < 1 ? 'jetzt' : diff < 60 ? `in ${diff} Min.` : `in ${Math.floor(diff / 60)} Std.${diff % 60 ? ` ${diff % 60} Min.` : ''}`;
+}
+function ring(done, total) {
+  const r = 24, c = 2 * Math.PI * r, pct = total ? done / total : 0;
+  return `<svg class="ov-ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--line)" stroke-width="7"/>${pct ? `<circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--green)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${Math.max(0.01, pct * c - (pct < 1 ? 4 : 0))} ${c}" transform="rotate(-90 30 30)"/>` : ''}</svg>`;
+}
+function agendaItems(evs) {
+  const now = nowHM();
+  const items = [
+    ...eventsOn(evs, S.today).map((e) => ({ ev: e, all: e.allDay, start: e.allDay ? '' : timeOf(e.start), end: e.allDay ? '' : timeOf(e.end) })),
+    ...top().filter((t) => !t.someday && t.due_date === S.today && t.due_time).map((t) => ({ task: t, start: t.due_time, end: t.due_time })),
+  ].sort((a, b) => (a.all ? -1 : b.all ? 1 : a.start.localeCompare(b.start)));
+  for (const it of items) {
+    it.past = !it.all && (it.ev ? it.end <= now : it.start < now);
+    it.live = !!it.ev && !it.all && it.start <= now && it.end > now;
+  }
+  return items;
+}
+function viewOverview() {
+  const tomorrow = addDays(S.today, 1);
+  const draw = (data) => {
+    if (S.route.name !== 'overview') return;
+    const evs = data?.events || [];
+    const todayAll = top().filter(isToday);
+    const overdue = todayAll.filter((t) => (t.due_date && t.due_date < S.today) || (t.deadline && t.deadline < S.today)).length;
+    const total = S.doneToday + todayAll.length;
+    const shown = new Set();
+    const take = (list) => list.filter((t) => !shown.has(t.id) && shown.add(t.id));
+    const tops = take(topList().map((x) => x.task));
+    const restAll = take(sortTasks(todayAll.filter((t) => !tops.includes(t))));
+    const rest = restAll.slice(0, 6);
+    const week = addDays(S.today, 7);
+    const dls = take(top().filter((t) => t.deadline && t.deadline > S.today && t.deadline <= week).sort((a, b) => a.deadline.localeCompare(b.deadline))).slice(0, 5);
+    const items = agendaItems(evs);
+    const next = items.find((it) => !it.all && !it.past);
+    const fi = S.focusInfo;
+    if (!fi || Date.now() - fi.at > 60000) loadFocusInfo();
+    const fst = S.focus;
+    const now = nowHM();
+
+    let html = header('sun', 'var(--yellow)', greeting(), { sub: fmtDate(S.today) });
+    // tiles
+    html += `<div class="ov-tiles">
+      <a class="ov-tile ov-prog" href="#/today">${ring(S.doneToday, total)}<div><div class="ov-big">${S.doneToday}<span>/${total}</span></div><div class="ov-sub">${total ? (todayAll.length ? `erledigt · noch ${todayAll.length} offen` : 'alles erledigt 🎉') : 'nichts geplant'}${overdue ? ` · <b class="red">${overdue} überfällig</b>` : ''}</div></div></a>
+      <div class="ov-tile ov-next">${next ? `<div class="ov-lbl">${next.live ? 'Läuft gerade' : 'Als Nächstes'}</div><div class="ov-title">${esc(next.ev ? next.ev.title : next.task.title)}</div><div class="ov-sub">${next.live ? `bis ${next.end}` : `${next.start} · ${inMinutes(next.start)}`}</div>` : `<div class="ov-lbl">Als Nächstes</div><div class="ov-title muted">Keine Termine mehr</div><div class="ov-sub">${todayAll.length ? 'Zeit für die Top 3' : 'Feierabend'}</div>`}</div>
+      <a class="ov-tile ov-focus" href="#/focus"><div class="ov-lbl">${ic('timer', 'color:var(--orange)')}Fokus</div>${fst ? `<div class="ov-big" data-ftime>${clock(fLeft(fst))}</div><div class="ov-sub">${fst.status === 'running' ? (fst.phase === 'focus' ? 'läuft' : 'Pause') : 'pausiert'}</div>` : `<div class="ov-big">${fi?.today?.seconds ? fmtFocus(fi.today.seconds) : '–'}</div><div class="ov-sub">${fi?.today?.rounds ? `${fi.today.rounds} ${fi.today.rounds === 1 ? 'Runde' : 'Runden'} heute` : 'heute noch keine Runde · starten'}</div>`}</a>
+    </div>`;
+    // cards
+    const card = (cls, icon, color, title, body, meta = '') => `<section class="ov-card ${cls}"><div class="ov-h">${ic(icon, `color:${color}`)}${title}${meta ? `<span class="meta">${meta}</span>` : ''}</div>${body}</section>`;
+    const topCard = card('c-top', 'pushpin', 'var(--orange)', `Top ${TOP_N}`, tops.length ? rows(tops, { inToday: true }) : '<div class="ov-empty">Nichts Dringendes – stark.</div>');
+    const ag = items.map((it, i) => {
+      const nowLine = !it.all && !it.past && (i === 0 || items[i - 1].all || items[i - 1].past) && items.some((x) => !x.all && x.past) ? `<div class="ov-now"><span>${now}</span></div>` : '';
+      if (it.ev) {
+        const e = it.ev;
+        return `${nowLine}<a class="ag${it.past ? ' past' : ''}${it.live ? ' live' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="t${it.all ? ' all' : ''}">${it.all ? 'ganztägig' : `${it.start}<small>${it.end}</small>`}</span><span class="bar" style="background:${esc(e.color)}"></span><span class="n">${esc(e.title)}</span></a>`;
+      }
+      const t = it.task;
+      return `${nowLine}<div class="ag task${it.past ? ' past' : ''}"><span class="t">${it.start}</span><button class="cb p${t.priority}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><a class="n" href="#/task/${t.id}">${esc(t.title)}</a></div>`;
+    }).join('');
+    const tail = items.length && items.every((x) => x.all || x.past) ? `<div class="ov-now"><span>${now}</span></div>` : '';
+    const calNote = data && !data.connected ? `<div class="ov-empty">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/overview">verbinden</a></div>` : '';
+    const planCard = card('c-plan', 'cal', 'var(--red)', 'Tagesplan', calNote + (items.length ? `<div class="agenda">${ag}${tail}</div>` : data ? '<div class="ov-empty">Keine Termine und keine Aufgaben mit Uhrzeit.</div>' : '<div class="ov-empty">Lade Kalender …</div>'));
+    const restCard = card('c-rest', 'today', 'var(--red)', 'Weitere für heute', rest.length ? rows(rest, { inToday: true }) + (restAll.length > rest.length ? `<a class="ov-more" href="#/today">+ ${restAll.length - rest.length} weitere in Heute ${ic('right', 'width:14px;height:14px')}</a>` : '') : `<div class="ov-empty">${tops.length ? 'Nur noch die Top 3.' : 'Nichts mehr für heute.'}</div>`, restAll.length ? String(restAll.length) : '');
+    const dlCard = dls.length ? card('c-dl', 'target', 'var(--red)', 'Deadlines', rows(dls), 'nächste 7 Tage') : '';
+    const tmTasks = top().filter((t) => !t.someday && t.due_date === tomorrow);
+    const tmEvs = eventsOn(evs, tomorrow).filter((e) => e.allDay || localDateOf(e.start) === tomorrow).sort((a, b) => (a.allDay ? -1 : b.allDay ? 1 : a.start.localeCompare(b.start)));
+    const tmCard = card('c-tm', 'cal', 'var(--muted)', 'Morgen', (tmEvs.length ? `<div class="events">${tmEvs.slice(0, 4).map((e) => `<div class="ev"><span class="bar" style="background:${esc(e.color)}"></span><span class="t">${e.allDay ? 'ganztägig' : timeOf(e.start)}</span><span class="n">${esc(e.title)}</span></div>`).join('')}${tmEvs.length > 4 ? `<div class="ov-sub">+ ${tmEvs.length - 4} weitere Termine</div>` : ''}</div>` : '') + `<a class="ov-more" href="#/upcoming">${tmTasks.length ? `${tmTasks.length} ${tmTasks.length === 1 ? 'Aufgabe' : 'Aufgaben'} geplant` : 'Keine Aufgaben geplant'} ${ic('right', 'width:14px;height:14px')}</a>`, fmtDate(tomorrow));
+    html += `<div class="ov-cols"><div class="ov-col">${topCard}${restCard}</div><div class="ov-col">${planCard}${dlCard}${tmCard}</div></div>`;
+    page(html);
+  };
+  draw(cachedEvents(S.today, addDays(S.today, 2)));
+  events(S.today, addDays(S.today, 2)).then(draw);
 }
 
 function viewUpcoming() {
@@ -1295,7 +1391,7 @@ async function loadFocusInfo() {
     const r = await api('/focus');
     S.focus = r.state; S.focusSkew = r.now - Date.now();
     S.focusInfo = { today: r.today, task: r.task, at: Date.now() };
-    if (S.route.name === 'focus' && !$('.scrim')) render();
+    if (['focus', 'overview'].includes(S.route.name) && !$('.scrim')) render();
   } catch { /* offline */ }
 }
 function applyFocus(r) {
