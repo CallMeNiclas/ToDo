@@ -55,6 +55,7 @@ const P = {
   skip: '<path d="M5.5 6.6v10.8a.8.8 0 0 0 1.25.66l7.6-5.4a.8.8 0 0 0 0-1.32l-7.6-5.4a.8.8 0 0 0-1.25.66z" fill="currentColor"/><path d="M18 6v12"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
+  grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
 };
 // „Heute“: Kalenderblatt mit dem heutigen Tag
 Object.defineProperty(P, 'today', {
@@ -853,7 +854,35 @@ function pop(html, { wide = false, onClose } = {}) {
   document.body.appendChild(wrap);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) closePop(); });
   wrap._onClose = onClose;
+  sheetSwipe(wrap.firstElementChild);
   return wrap.firstElementChild;
+}
+/** Phones: pull the sheet down (from its top / when scrolled to the top) to close it. */
+function sheetSwipe(el) {
+  let y0 = null, dy = 0, t0 = 0;
+  el.addEventListener('touchstart', (e) => {
+    if (!isMobile() || el.scrollTop > 0 || e.touches.length > 1 || e.target.closest('input, select, textarea, .ts-grip')) return;
+    y0 = e.touches[0].clientY; t0 = Date.now(); dy = 0;
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0) { el.style.transform = ''; return; }
+    if (el.scrollTop > 0) { y0 = null; el.style.transform = ''; return; }
+    e.preventDefault();
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${dy}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (y0 === null) return;
+    const v = dy / Math.max(1, Date.now() - t0);
+    y0 = null;
+    el.style.transition = 'transform .2s ease';
+    if (dy > 110 || (dy > 30 && v > 0.6)) { el.style.transform = 'translateY(105%)'; setTimeout(closePop, 190); }
+    else el.style.transform = '';
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
 }
 function closePop() { const s = $('.scrim'); if (s) { s.remove(); s._onClose?.(); } }
 
@@ -966,7 +995,8 @@ function openMove(t, onPick) {
 }
 const REM = [[0, 'Zur Uhrzeit'], [5, '5 Min. vorher'], [15, '15 Min. vorher'], [30, '30 Min. vorher'], [60, '1 Std. vorher'], [1440, '1 Tag vorher']];
 const remLabel = (r) => (r.at ? `${relShort(r.at.slice(0, 10))} ${r.at.slice(11, 16)}` : REM.find((x) => x[0] === r.before)?.[1] || `${r.before} Min. vorher`);
-const DUR = [15, 30, 45, 60, 90, 120, 180];
+const DUR = [30, 60];
+const DUR_ALL = [5, 10, 15, 20, 25, 30, 40, 45, 50, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300, 360, 420, 480];
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const localIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${hhmm(d)}`;
 /** Reminder presets: relative to the task time (if any) plus fixed times. */
@@ -981,6 +1011,43 @@ function remPresets(t) {
   const has = (r) => t.reminders.some((x) => (r.at ? x.at === r.at : x.before === r.before && !x.at));
   return out.filter((p) => !has(p.r));
 }
+/** Drag rows (.ts-ord, handle .ts-grip) inside `el`; calls done(order) after each drop. */
+function dragOrder(el, done) {
+  el.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.ts-grip');
+    if (!grip) return;
+    e.preventDefault();
+    const row = grip.closest('.ts-ord');
+    const list = row.parentElement;
+    row.classList.add('dragging');
+    grip.setPointerCapture(e.pointerId);
+    let raf = 0, lastY = e.clientY;
+    const scroll = () => {
+      const r = el.getBoundingClientRect();
+      if (lastY < r.top + 70) el.scrollTop -= 8; else if (lastY > r.bottom - 70) el.scrollTop += 8;
+      raf = requestAnimationFrame(scroll);
+    };
+    raf = requestAnimationFrame(scroll);
+    const move = (ev) => {
+      lastY = ev.clientY;
+      const prev = row.previousElementSibling, next = row.nextElementSibling;
+      // always move the neighbour, never the dragged row – moving it would drop the pointer capture
+      if (prev && lastY < prev.getBoundingClientRect().top + prev.offsetHeight / 2) list.insertBefore(prev, row.nextSibling);
+      else if (next && lastY > next.getBoundingClientRect().top + next.offsetHeight / 2) list.insertBefore(next, row);
+    };
+    const up = () => {
+      cancelAnimationFrame(raf);
+      row.classList.remove('dragging');
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      done([...list.querySelectorAll('.ts-ord')].map((r) => r.dataset.k));
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  });
+}
 function openMore(t) {
   const row = (k, body) => `<div class="ts-row${['prio', 'reminders', 'duration', 'place'].includes(k) ? ' stack' : ''}"><div class="ts-l">${ic(DETAILS[k][0])}${DETAILS[k][1]}</div><div class="ts-c">${body}</div></div>`;
   const val = (k, text, empty) => `<button class="ts-val${text ? '' : ' empty'}" data-sub="${k}">${text ? esc(text) : empty}${ic('right', 'width:15px;height:15px')}</button>`;
@@ -992,7 +1059,9 @@ function openMore(t) {
       ${!t.reminders.length && t.due_time ? '<span class="ts-hint">Standard: zur Uhrzeit</span>' : ''}</div>
       <div class="ts-chips">${remPresets(t).map((p) => `<button class="c-chip add" data-remadd='${JSON.stringify(p.r)}'>+ ${p.l}</button>`).join('')}<button class="c-chip add" data-remcustom>+ Eigene Zeit</button></div>
       <input type="datetime-local" class="field" id="m-at" hidden>`),
-    duration: () => row('duration', `<div class="ts-chips">${DUR.map((m) => `<button class="c-chip${t.duration_min === m ? ' on' : ''}" data-dur="${m}">${fmtDuration(m)}</button>`).join('')}${t.duration_min && !DUR.includes(t.duration_min) ? `<button class="c-chip on" data-dur="${t.duration_min}">${fmtDuration(t.duration_min)}</button>` : ''}${t.duration_min ? `<button class="c-chip" data-dur="">Keine</button>` : ''}</div>`),
+    duration: () => row('duration', `<div class="ts-chips">${DUR.map((m) => `<button class="c-chip${t.duration_min === m ? ' on' : ''}" data-dur="${m}">${fmtDuration(m)}</button>`).join('')}${t.duration_min && !DUR.includes(t.duration_min) ? `<button class="c-chip on" data-dur="${t.duration_min}">${fmtDuration(t.duration_min)}</button>` : ''}
+      <label class="c-chip add ts-pick">Andere …<select id="m-dur" aria-label="Dauer wählen"><option value="">Dauer wählen</option>${DUR_ALL.map((m) => `<option value="${m}" ${t.duration_min === m ? 'selected' : ''}>${fmtDuration(m)}</option>`).join('')}</select></label>
+      ${t.duration_min ? `<button class="c-chip" data-dur="">Keine</button>` : ''}</div>`),
     tags: () => row('tags', val('tags', t.labels.join(', '), 'Keine')),
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist">${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
@@ -1000,19 +1069,26 @@ function openMore(t) {
     focus: () => row('focus', `<button class="ts-val" data-sub="focus">${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Fokus starten'}${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
-  const draw = () => `<div class="ts-head"><span class="cb p${t.priority}"></span><div class="ts-ht"><div class="ts-title">${esc(t.title || 'Neue Aufgabe')}</div><div class="ts-sub">${esc(p ? projectPath(p.id) : 'Eingang')}</div></div></div>
-    ${detailOrder().map((k) => fields[k]()).join('')}
-    <div class="ts-foot"><button class="btn" data-act2="dup">${ic('copy')}Duplizieren</button><button class="btn danger" data-act2="del">${ic('trash')}Löschen</button><button class="btn blue" data-close>Fertig</button></div>`;
+  let arrange = false;
+  const draw = () => `<div class="ts-head"><span class="cb p${t.priority}"></span><div class="ts-ht"><div class="ts-title">${esc(t.title || 'Neue Aufgabe')}</div><div class="ts-sub">${esc(p ? projectPath(p.id) : 'Eingang')}</div></div><button class="ts-arr${arrange ? ' on' : ''}" data-arrange>${arrange ? 'Fertig' : 'Anpassen'}</button></div>
+    ${arrange ? `<div class="ts-hint ts-arrhint">Felder am Griff ≡ ziehen – gilt für alle Aufgaben.</div><div class="ts-list">${detailOrder().map((k) => `<div class="ts-row ts-ord" data-k="${k}"><div class="ts-l">${ic(DETAILS[k][0])}${DETAILS[k][1]}</div><span class="ts-grip" aria-label="${DETAILS[k][1]} verschieben">${ic('grip')}</span></div>`).join('')}</div>` : detailOrder().map((k) => fields[k]()).join('')}
+    ${arrange ? '' : `<div class="ts-foot"><button class="btn" data-act2="dup">${ic('copy')}Duplizieren</button><button class="btn danger" data-act2="del">${ic('trash')}Löschen</button><button class="btn blue" data-close>Fertig</button></div>`}`;
   const el = pop(draw(), { wide: true });
   el.classList.add('ts');
+  dragOrder(el, (order) => {
+    S.settings.detail_order = order.join(',');
+    api('/settings', { method: 'PATCH', body: { detail_order: S.settings.detail_order } }).catch((err) => toast(err.message));
+  });
   const redraw = () => { const y = el.scrollTop; el.innerHTML = draw(); bind(); el.scrollTop = y; };
   const bind = () => {
+    $('#m-dur', el)?.addEventListener('change', (e) => { if (e.target.value) saveTask(t.id, { duration_min: +e.target.value }).then(redraw); });
     $('#m-at', el)?.addEventListener('change', (e) => { if (e.target.value) saveTask(t.id, { reminders: [...t.reminders, { at: e.target.value.slice(0, 16) }] }).then(redraw); });
     $('#m-place', el)?.addEventListener('change', (e) => saveTask(t.id, { place_id: e.target.value || null, place_event: 'arrive' }).then(redraw));
     $('#m-pev', el)?.addEventListener('change', (e) => saveTask(t.id, { place_event: e.target.value }));
   };
   bind();
   el.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-arrange]')) { arrange = !arrange; el.innerHTML = draw(); bind(); if (!arrange) render(); return; }
     const pr = e.target.closest('[data-prio]');
     if (pr) return saveTask(t.id, { priority: +pr.dataset.prio }).then(redraw);
     const du = e.target.closest('[data-dur]');

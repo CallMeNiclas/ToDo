@@ -213,6 +213,15 @@ input, textarea, select { background: transparent; border: 0; outline: none; min
 .ts-foot .btn svg.i { width: 15px; height: 15px; }
 .ts-foot .btn.blue { margin-left: auto; }
 .btn.danger { color: var(--red); }
+.ts-arr { margin-left: auto; flex: none; border: 0; background: var(--hover); color: var(--blue); font-weight: 600; font-size: 14px; border-radius: 8px; padding: 7px 12px; }
+.ts-arr.on { background: var(--blue); color: #fff; }
+.ts-arrhint { padding: 10px 16px 4px; }
+.ts-ord { align-items: center; background: var(--card); touch-action: none; }
+.ts-ord .ts-l { width: auto; flex: 1; color: var(--fg); }
+.ts-grip { display: flex; align-items: center; justify-content: center; width: 44px; height: 40px; margin: -6px -8px -6px 0; color: var(--muted); cursor: grab; touch-action: none; }
+.ts-ord.dragging { position: relative; z-index: 2; box-shadow: var(--shadow-lg); border-radius: 10px; background: var(--card); transform: scale(1.02); }
+.ts-pick { position: relative; overflow: hidden; }
+.ts-pick select { position: absolute; inset: 0; opacity: 0; font-size: 16px; }
 .ord { display: flex; flex-direction: column; gap: 2px; }
 .ord-row { display: flex; align-items: center; gap: 10px; padding: 2px 0; }
 .ord-row > svg.i { width: 17px; height: 17px; color: var(--muted); }
@@ -361,6 +370,8 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
   .side { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .scrim { align-items: flex-end; padding: 0; }
   .pop { width: 100%; border-radius: 14px 14px 0 0; max-height: 88vh; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .pop::before { content: ''; display: block; width: 38px; height: 5px; border-radius: 3px; background: var(--faint); margin: 0 auto 8px; opacity: .7; }
+  .pop.ts::before { position: sticky; top: 0; z-index: 2; margin: 0 auto -11px; transform: translateY(6px); }
   .ev .t { width: 56px; }
 }
 @media (pointer: coarse) {
