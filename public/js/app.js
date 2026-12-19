@@ -20,6 +20,7 @@ const P = {
   star: '<path d="m12 2.6 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor" stroke="none"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  planned: '<path d="M21 11.5V7.5a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3V18a3 3 0 0 0 3 3h6.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M15 18h6.2M18.7 15.3l2.7 2.7-2.7 2.7"/>',
   cal: '<rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   layers: '<path d="m12 2.5 9.5 5-9.5 5-9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16.5l9.5 5 9.5-5"/>',
   box: '<rect x="2.5" y="3.5" width="19" height="5" rx="1.2"/><path d="M4.5 8.5v11a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-11M10 12.5h4"/>',
@@ -70,7 +71,7 @@ const LISTS = {
   inbox: { label: 'Eingang', icon: 'inbox', color: 'var(--blue)' },
   overview: { label: 'Übersicht', icon: 'sun', color: 'var(--yellow)' },
   today: { label: 'Heute', icon: 'today', color: 'var(--red)' },
-  upcoming: { label: 'Geplant', icon: 'cal', color: 'var(--red)' },
+  upcoming: { label: 'Geplant', icon: 'planned', color: 'var(--red)' },
   anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
   logbook: { label: 'Logbuch', icon: 'book', color: 'var(--green)' },
   stats: { label: 'Statistik', icon: 'chart', color: 'var(--purple)' },
@@ -568,7 +569,7 @@ function viewUpcoming() {
   const from = addDays(S.today, 1), to = addDays(S.today, 8);
   const draw = (data) => {
     if (S.route.name !== 'upcoming') return;
-    let html = header('cal', 'var(--red)', 'Geplant') + tagBar(fut);
+    let html = header('planned', 'var(--red)', 'Geplant') + tagBar(fut);
     for (let i = 0; i < 7; i++) {
       const d = addDays(from, i);
       const ts = sortTasks(list.filter((t) => t.due_date === d));
