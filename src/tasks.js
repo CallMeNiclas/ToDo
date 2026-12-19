@@ -31,11 +31,24 @@ export const USER_SETTINGS = {
   deadline_time: '08:00',      // push on the deadline day at
   evening_time: '18:00',       // "Heute Abend" starts at (used for display only)
   pushover_p1: 'high',         // Pushover priority for P1 tasks: normal | high | emergency (repeat until acknowledged)
+  focus_min: 25,               // Fokus-Modus: length of a focus round
+  short_min: 5,                // short break
+  long_min: 15,                // long break …
+  long_every: 4,               // … after every N focus rounds
+  auto_break: 1,               // 1 = breaks start by themselves when a focus round ends
+  focus_shortcut: '',          // iOS shortcut run when a focus round starts (Clock timer = Live Activity), '' = off
 };
+const intIn = (lo, hi) => (v) => /^\d+$/.test(v) && +v >= lo && +v <= hi;
 const SETTING_RULES = {
   deadline_time: (v) => TIME_RE.test(v),
   evening_time: (v) => TIME_RE.test(v),
   pushover_p1: (v) => ['normal', 'high', 'emergency'].includes(v),
+  focus_min: intIn(1, 180),
+  short_min: intIn(1, 60),
+  long_min: intIn(1, 90),
+  long_every: intIn(1, 12),
+  auto_break: (v) => v === '0' || v === '1',
+  focus_shortcut: (v) => v.length <= 60,
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();

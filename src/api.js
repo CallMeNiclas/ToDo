@@ -1,7 +1,8 @@
 // REST API for the web app. Every route requires the owner session (checked in index.js).
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
-import { getVapid, pushDevices, pushLog, subscribe, sendTest } from './notify.js';
+import { getVapid, pushDevices, pushLog, subscribe, sendTest, deliver } from './notify.js';
+import { getFocus, focusState, focusAction } from './focus.js';
 import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } from './pushover.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
@@ -26,13 +27,13 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
-        T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'),
+        T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
-        doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google,
+        doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
       });
     }
 
@@ -83,6 +84,8 @@ export async function handleApi(request, env) {
     }
 
     if (path === '/stats' && method === 'GET') return json(await getStats(env));
+    if (path === '/focus' && method === 'GET') return json(await focusState(env));
+    if (path === '/focus' && method === 'POST') return json(await focusAction(env, body, deliver));
     if ((r = m(/^\/wrapped\/(\d{4}-\d{2})$/)) && method === 'GET') return json(await getWrapped(env, r[1]));
 
     if (path === '/settings' && method === 'PATCH') return json(await T.updateUserSettings(env, body));

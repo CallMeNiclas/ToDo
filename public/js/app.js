@@ -47,6 +47,11 @@ const P = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   heading: '<path d="M4 6h16M4 12h10"/>',
   chart: '<path d="M5 20v-7M12 20V5M19 20v-11M3 20h18"/>',
+  play: '<path d="M8 5.8v12.4a1 1 0 0 0 1.5.86l10-6.2a1 1 0 0 0 0-1.72l-10-6.2A1 1 0 0 0 8 5.8z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="5" width="4" height="14" rx="1.3" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.3" fill="currentColor" stroke="none"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',
+  skip: '<path d="M5.5 6.6v10.8a.8.8 0 0 0 1.25.66l7.6-5.4a.8.8 0 0 0 0-1.32l-7.6-5.4a.8.8 0 0 0-1.25.66z" fill="currentColor"/><path d="M18 6v12"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
 };
 // „Heute“: Kalenderblatt mit dem heutigen Tag
 Object.defineProperty(P, 'today', {
@@ -61,6 +66,7 @@ const LISTS = {
   someday: { label: 'Irgendwann', icon: 'box', color: 'var(--tan)' },
   logbook: { label: 'Logbuch', icon: 'book', color: 'var(--green)' },
   stats: { label: 'Statistik', icon: 'chart', color: 'var(--purple)' },
+  focus: { label: 'Fokus', icon: 'timer', color: 'var(--orange)' },
 };
 function pie(color, done, total, size = 18) {
   const r = 7, c = 2 * Math.PI * r, pct = total ? done / total : 0;
@@ -100,6 +106,7 @@ function applyBootstrap(b) {
   Object.assign(S, {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
+    focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
   for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
@@ -153,7 +160,7 @@ async function refresh() {
     markSynced(b);
     if (dayChanged) S.cal.clear();
     const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
-    if (!typing && !$('.scrim') && !$('.wrapped') && S.route.name !== 'stats') render(); else renderSide();
+    if (!typing && !$('.scrim') && !$('.wrapped') && S.route.name !== 'stats') render(); else { renderSide(); focusTicker(); }
   } catch { /* offline */ } finally { refreshing = false; }
 }
 
@@ -324,7 +331,7 @@ function parseRoute() {
   const arg = rest.join('/');
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
-  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings'].includes(name)) return { name, arg };
+  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
   if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
@@ -338,6 +345,7 @@ function route() {
     history.replaceState(null, '', '#/' + S.route.name + (S.route.name === 'project' ? '/' + S.route.arg : ''));
   } else {
     if (S.route.name !== r.name || S.route.arg !== r.arg) { S.expanded = null; S.tagFilter = null; }
+    if (r.name === 'focus' && S.route.name && S.route.name !== 'focus') S.focusReturn = '#/' + S.route.name + (S.route.arg ? '/' + S.route.arg : '');
     S.route = r;
   }
   render();
@@ -351,14 +359,16 @@ function render() {
   renderSide();
   const r = S.route;
   $('#app').classList.toggle('in-list', r.name !== 'home');
-  $('#omni').hidden = r.name === 'wrapped';
+  $('#omni').hidden = r.name === 'wrapped' || r.name === 'focus';
   if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
-  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, wrapped: () => { viewStats(); openWrapped(r.arg); } };
-  $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span><span data-sync></span>`;
+  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
+  const fst = S.focus;
+  $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
   (views[r.name] || viewToday)();
   renderSync();
   document.title = (LISTS[r.name]?.label || (r.name === 'project' ? project(r.arg)?.name : '') || "NTD’s") + " · NTD’s";
   if (document.activeElement?.id === 'omni-in') omniRender();
+  focusTicker();
   const c = counts();
   if ('setAppBadge' in navigator) (c.today ? navigator.setAppBadge(c.today) : navigator.clearAppBadge()).catch?.(() => {});
 }
@@ -377,7 +387,7 @@ function renderSide() {
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
-    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}</div>
+    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
     html += `<div class="nav-group"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${ic('cube', 'color:var(--muted)')}<span class="name">${esc(a.name)}</span></a>${projectsIn(a.id).map((p) => projItem(p, true)).join('')}</div>`;
@@ -582,6 +592,7 @@ function rowHtml(t, opts = {}) {
   const meta = [];
   const right = [];
   const p = project(t.project_id);
+  if (S.focus && S.focus.task_id === t.id) meta.push(`<span class="fmark">${ic('timer')}Fokus</span>`);
   if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) meta.push(`<span>${esc(projectPath(p.id))}</span>`);
   if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) meta.push(`<span class="${t.due_date < S.today ? 'overdue' : ''}">${ic('cal')}${relShort(t.due_date)}${t.due_time ? ' ' + t.due_time : ''}</span>`);
   else if (opts.inToday && t.due_date && t.due_date < S.today) meta.push(`<span class="overdue">${ic('cal')}${relShort(t.due_date)}</span>`);
@@ -626,6 +637,7 @@ function cardHtml(t) {
     ${cl.length ? `<div class="checklist">${cl.map((c) => `<div class="cl-item${c.completed_at ? ' done' : ''}"><button class="cb${c.completed_at ? ' checked' : ''}" data-clcb="${c.id}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><input value="${esc(c.title)}" data-clinput="${c.id}"><button class="iconbtn x" data-cldel="${c.id}" aria-label="Entfernen">${ic('x', 'width:14px;height:14px')}</button></div>`).join('')}<div class="cl-item"><span style="width:15px"></span><input placeholder="+ Punkt hinzufügen" data-clnew="${t.id}"></div></div>` : ''}
     <div class="c-bottom"><div class="c-chips">${chips.join('')}</div>
       <div class="c-icons">
+        <button class="iconbtn" data-act="focus-task" data-id="${t.id}" aria-label="Fokus starten">${ic('timer')}</button>
         ${!w ? `<button class="iconbtn" data-pop="when" aria-label="Wann">${ic('cal')}</button>` : ''}
         <button class="iconbtn" data-pop="tags" aria-label="Tags">${ic('tag')}</button>
         ${!cl.length ? `<button class="iconbtn" data-act="add-checklist" aria-label="Checkliste">${ic('list')}</button>` : ''}
@@ -1055,6 +1067,209 @@ function bindMic(btn, inp, onChange) {
   });
 }
 
+// ---------------------------------------------------------------- focus mode (Pomodoro). The server owns the timer (one session,
+// all devices); the app only counts down, and asks the server to move on when the countdown hits zero.
+const FOCUS_PHASE = { focus: 'Fokus', short: 'Kurze Pause', long: 'Lange Pause' };
+const RING_C = 2 * Math.PI * 120;
+const fNow = () => Date.now() + (S.focusSkew || 0);
+const fLeft = (st) => (!st ? 0 : st.status === 'running' ? Math.max(0, Math.ceil((st.ends_at - fNow()) / 1000)) : st.remaining);
+function clock(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+}
+function fmtFocus(sec) {
+  const m = Math.round(sec / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}` : `${m} Min.`;
+}
+function viewFocus() {
+  const st = S.focus, s = S.settings;
+  const status = st?.status || 'idle';
+  const phase = st?.phase || 'focus';
+  const work = phase === 'focus';
+  if (S.focusLen == null) S.focusLen = store.get('focusLen', null);
+  const len = S.focusLen || +s.focus_min;
+  const taskId = st ? st.task_id : S.focusTask;
+  const t = taskId ? byId(taskId) : null;
+  const info = S.focusInfo;
+  if (!info || Date.now() - info.at > 60000) loadFocusInfo();
+  const every = +s.long_every || 4, round = st?.round || 1;
+  const done = work ? round - 1 : round;
+  const dots = Array.from({ length: every }, (_, i) => `<i class="${i < done ? 'on' : i === round - 1 && work && status !== 'idle' ? 'cur' : ''}"></i>`).join('');
+  const label = status === 'idle' ? 'Bereit' : status === 'paused' ? 'Pausiert' : status === 'ready' ? (work ? 'Nächste Runde' : `${FOCUS_PHASE[phase]} bereit`) : FOCUS_PHASE[phase];
+  const sec = st ? fLeft(st) : len * 60;
+  const prog = !st || status === 'ready' ? 0 : 1 - sec / st.duration;
+  const meta = (x) => esc(x.project_id && x.project_id !== 'inbox' ? projectPath(x.project_id) : 'Eingang');
+  let task;
+  if (!work && st) task = t ? `<div class="f-next">Danach weiter mit <b>${esc(t.title)}</b></div>` : '<div class="f-next">Kurz durchatmen 🌿</div>';
+  else if (t) task = `<div class="f-task"><button class="f-done" data-fact="done" aria-label="Aufgabe erledigt">${ic('check')}</button><button class="f-task-t" data-fact="pick"><span class="t">${esc(t.title)}</span><span class="m">${meta(t)}${info?.task?.seconds ? ` · bisher ${fmtFocus(info.task.seconds)}` : ''}</span></button></div>`;
+  else if (taskId) task = `<button class="f-pick" data-fact="pick">✓ Erledigt – nächste Aufgabe wählen</button>`;
+  else task = `<button class="f-pick" data-fact="pick">${ic('plus')}Woran arbeitest du?</button>`;
+  const btn = (act, icon, text, cls = '') => `<div class="f-ctl ${cls}"><button data-fact="${act}" aria-label="${text}">${ic(icon)}</button><span>${text}</span></div>`;
+  let ctrls;
+  if (status === 'idle') {
+    const lens = [...new Set([15, 25, 45, 60, +s.focus_min])].sort((a, b) => a - b);
+    ctrls = `<div class="f-lens">${lens.map((m) => `<button class="${m === len ? 'on' : ''}" data-flen="${m}">${m}<small> Min.</small></button>`).join('')}</div>
+      <div class="f-ctrls">${btn('start', 'play', 'Fokus starten', 'primary')}</div>`;
+  } else {
+    const main = status === 'running' ? btn('pause', 'pause', 'Pause', 'primary') : status === 'paused' ? btn('resume', 'play', 'Weiter', 'primary') : btn('start', 'play', work ? 'Runde starten' : 'Pause starten', 'primary');
+    const skip = status === 'ready' && work ? '<div class="f-ctl ghost"></div>' : btn('skip', 'skip', work ? 'Runde beenden' : 'Pause überspringen');
+    ctrls = `<div class="f-ctrls">${btn('stop', 'stop', 'Stopp')}${main}${skip}</div>`;
+  }
+  const today = info?.today;
+  page(`<div class="focus ${work ? 'f-work' : 'f-break'} f-${status}" id="focus">
+    <div class="f-top"><button class="f-icon" data-fact="close" aria-label="Schließen">${ic('down')}</button><span class="f-title">${work ? `Runde ${round} von ${every}` : FOCUS_PHASE[phase]}</span><button class="f-icon" data-nav="#/settings" aria-label="Fokus-Einstellungen">${ic('gear')}</button></div>
+    <div class="f-mid">
+      ${task}
+      <div class="f-ring"><svg viewBox="0 0 260 260"><defs><linearGradient id="f-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc24a"/><stop offset="1" stop-color="#ff6a00"/></linearGradient></defs>
+        <circle class="f-track" cx="130" cy="130" r="120"/><circle class="f-prog" id="f-prog" cx="130" cy="130" r="120" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C * (1 - prog)}" transform="rotate(-90 130 130)"/></svg>
+        <div class="f-center"><div class="f-label">${label}</div><div class="f-time" data-ftime>${clock(sec)}</div><div class="f-dots">${dots}</div></div></div>
+      ${ctrls}
+    </div>
+    <div class="f-sum">${today ? `Heute: ${today.rounds} ${today.rounds === 1 ? 'Runde' : 'Runden'} · ${fmtFocus(today.seconds)} Fokus` : '&nbsp;'}</div>
+  </div>`);
+}
+async function loadFocusInfo() {
+  S.focusInfo = { ...(S.focusInfo || {}), at: Date.now() };
+  try {
+    const r = await api('/focus');
+    S.focus = r.state; S.focusSkew = r.now - Date.now();
+    S.focusInfo = { today: r.today, task: r.task, at: Date.now() };
+    if (S.route.name === 'focus' && !$('.scrim')) render();
+  } catch { /* offline */ }
+}
+function applyFocus(r) {
+  S.focus = r.state;
+  S.focusSkew = r.now - Date.now();
+  S.focusInfo = { today: r.today, task: r.task, at: Date.now() };
+  if (S.focus) S.focusTask = null;
+  render();
+}
+let fTimer = null, fBusy = false, actx = null, wakeLock = null;
+function focusTick() {
+  const st = S.focus;
+  const sec = fLeft(st);
+  $$('[data-ftime]').forEach((el) => { el.textContent = clock(st ? sec : (S.focusLen || +S.settings.focus_min) * 60); });
+  const ring = $('#f-prog');
+  if (ring && st && st.status !== 'ready') ring.style.strokeDashoffset = RING_C * (sec / st.duration);
+  if (st?.status === 'running') {
+    document.title = `${clock(sec)} · ${FOCUS_PHASE[st.phase]}`;
+    if (sec <= 0 && !fBusy) focusDue();
+  }
+}
+function focusTicker() {
+  clearInterval(fTimer);
+  fTimer = null;
+  focusTick();
+  if (S.focus?.status === 'running') fTimer = setInterval(focusTick, 1000);
+  syncWakeLock();
+}
+async function focusDue() {
+  fBusy = true;
+  if (S.focusChimed !== S.focus.ends_at) { S.focusChimed = S.focus.ends_at; if (document.visibilityState === 'visible') chime(); }
+  try { applyFocus(await api('/focus', { method: 'POST', body: { action: 'tick' } })); } catch { /* offline: the server notifies anyway */ }
+  setTimeout(() => { fBusy = false; }, 3000);
+}
+function ensureAudio() {
+  try { actx ||= new (window.AudioContext || window.webkitAudioContext)(); actx.resume?.(); } catch { actx = null; }
+}
+function chime() {
+  if (!actx) return;
+  const t0 = actx.currentTime;
+  [880, 1175, 1568].forEach((f, i) => {
+    const o = actx.createOscillator(), g = actx.createGain(), t = t0 + i * 0.18;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(g).connect(actx.destination);
+    o.start(t); o.stop(t + 0.75);
+  });
+}
+async function syncWakeLock() {
+  const want = S.route.name === 'focus' && S.focus?.status === 'running' && document.visibilityState === 'visible';
+  try {
+    if (want && !wakeLock && navigator.wakeLock) {
+      wakeLock = 'pending';
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!want && wakeLock && wakeLock !== 'pending') { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch { wakeLock = null; }
+}
+async function focusDo(action, extra = {}) {
+  ensureAudio();
+  try {
+    const r = await api('/focus', { method: 'POST', body: { action, ...extra } });
+    applyFocus(r);
+    if (action === 'start' && r.state?.status === 'running') runFocusShortcut(r.state);
+    return r;
+  } catch (e) { toast(e.message); }
+}
+function runFocusShortcut(st) {
+  const name = (S.settings.focus_shortcut || '').trim();
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (name && ios) location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${Math.max(1, Math.round(fLeft(st) / 60))}`;
+}
+async function focusWith(id) {
+  if (S.focus && S.focus.status !== 'ready') await focusDo('task', { task_id: id });
+  else await focusDo('start', { task_id: id, ...(S.focus ? {} : { minutes: S.focusLen || undefined }) });
+  go('#/focus');
+}
+function setFocusTask(id) {
+  if (S.focus) return focusDo('task', { task_id: id });
+  S.focusTask = id;
+  render();
+}
+async function focusClick(k) {
+  const st = S.focus;
+  if (k === 'close') return go(S.focusReturn || (isMobile() ? '#/home' : '#/today'));
+  if (k === 'pick') return focusPicker();
+  if (k === 'done') { const id = st ? st.task_id : S.focusTask; return id && complete(id); }
+  if (k === 'start') {
+    if (st?.status === 'ready') return focusDo('start');
+    return focusDo('start', { task_id: S.focusTask || undefined, minutes: S.focusLen || undefined });
+  }
+  if (k === 'stop') {
+    const r = await focusDo('stop');
+    if (r) { const m = st?.phase === 'focus' ? Math.floor((st.duration - fLeft(st)) / 60) : 0; toast(m ? `Fokus beendet · ${m} Min. gezählt` : 'Fokus beendet'); }
+    return;
+  }
+  return focusDo(k);
+}
+function focusPicker() {
+  const cur = S.focus ? S.focus.task_id : S.focusTask;
+  const el = pop(`<h3>Woran arbeitest du?</h3><div class="fp-search">${ic('search')}<input id="fp-q" placeholder="Aufgabe suchen oder neu anlegen" autocomplete="off" enterkeyhint="done"></div><div class="fp-list" id="fp-list"></div>`, { wide: true });
+  const inp = $('#fp-q', el), box = $('#fp-list', el);
+  let items = [], active = 0;
+  const draw = () => {
+    const q = inp.value.trim();
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const has = (str) => words.every((w) => str.toLowerCase().includes(w));
+    const list = q
+      ? sortTasks(top().filter((t) => has(`${t.title} ${t.notes || ''} ${t.labels.join(' ')} ${projectPath(t.project_id)}`))).slice(0, 30)
+      : [...sortTasks(top().filter(isToday)), ...sortTasks(top().filter((t) => !isToday(t) && !t.someday))].slice(0, 30);
+    items = [...(q ? [{ create: q }] : []), ...list.map((t) => ({ id: t.id })), ...(cur ? [{ none: true }] : [])];
+    active = q && list.length ? 1 : 0;
+    box.innerHTML = items.map((it, i) => {
+      if (it.create) return `<button class="omni-item omni-new" data-fi="${i}"><span class="plus">${ic('plus')}</span><span class="tx"><span class="t">„${esc(parseEntry(q).title || q)}“ anlegen</span><span class="m">neue Aufgabe für heute</span></span></button>`;
+      if (it.none) return `<button class="omni-item" data-fi="${i}"><span class="ocb"></span><span class="tx"><span class="t">Ohne Aufgabe fokussieren</span></span></button>`;
+      const t = byId(it.id), w = whenLabel(t);
+      return `<button class="omni-item${it.id === cur ? ' cur' : ''}" data-fi="${i}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${esc(t.project_id && t.project_id !== 'inbox' ? projectPath(t.project_id) : 'Eingang')}${w ? `<span class="dot">·</span>${ic(w.icon)}${esc(w.text)}` : ''}</span></span></button>`;
+    }).join('') || '<div class="empty">Keine offenen Aufgaben</div>';
+    $$('[data-fi]', box).forEach((b, i) => b.classList.toggle('on', i === active && !!q));
+  };
+  const pick = async (it) => {
+    if (!it) return;
+    closePop();
+    if (it.create) { const t = await createFromText(it.create, { when: 'today' }); if (t) setFocusTask(t.id); return; }
+    setFocusTask(it.none ? null : it.id);
+  };
+  inp.addEventListener('input', draw);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (inp.value.trim()) pick(items[active]); } });
+  box.addEventListener('click', (e) => { const b = e.target.closest('[data-fi]'); if (b) pick(items[Number(b.dataset.fi)]); });
+  draw();
+  if (!isMobile()) setTimeout(() => inp.focus(), 30);
+}
+
 // ---------------------------------------------------------------- omnibar: search and add in one bar at the bottom
 const OMNI = { items: [], active: -1 };
 function omniInit() {
@@ -1066,7 +1281,7 @@ function omniInit() {
   const omni = $('#omni'), inp = $('#omni-in'), panel = $('#omni-panel');
   const mark = () => $$('[data-oi]', panel).forEach((b, i) => b.classList.toggle('on', i === OMNI.active));
   inp.addEventListener('input', () => { OMNI.active = -1; omniRender(); });
-  const setOpen = (on) => { omni.classList.toggle('focus', on); document.documentElement.classList.toggle('omni-open', on); };
+  const setOpen = (on) => { omni.classList.toggle('open', on); document.documentElement.classList.toggle('omni-open', on); };
   inp.addEventListener('focus', () => { setOpen(true); omniRender(); });
   inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) { setOpen(false); omniRender(); } }, 120));
   inp.addEventListener('keydown', (e) => {
@@ -1608,6 +1823,11 @@ async function openWrapped(ym) {
 }
 
 // ================================================================ settings
+function minSelect(key, opts) {
+  const cur = +S.settings[key];
+  const list = [...new Set([...opts, cur])].sort((a, b) => a - b);
+  return `<select class="field" data-setting="${key}" style="width:auto">${list.map((m) => `<option value="${m}" ${m === cur ? 'selected' : ''}>${m} Min.</option>`).join('')}</select>`;
+}
 async function viewSettings() {
   const isIos = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -1630,6 +1850,20 @@ async function viewSettings() {
   <div class="set"><h2>Erinnerungen</h2>
     <div class="row"><label>Aufgaben mit Uhrzeit</label><select class="field" data-setting="default_reminder_min" style="width:auto">${[0, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${+s.default_reminder_min === m ? 'selected' : ''}>${m ? m + ' Min. vorher' : 'zur Uhrzeit'}</option>`).join('')}</select></div>
     <div class="row"><label>Deadline-Hinweis am Tag um</label><input type="time" class="field" data-setting="deadline_time" value="${esc(s.deadline_time)}" style="width:auto"></div>
+  </div>
+  <div class="set"><h2>Fokus-Modus</h2>
+    <div class="row"><label>Fokus-Runde</label>${minSelect('focus_min', [15, 20, 25, 30, 45, 50, 60, 90])}</div>
+    <div class="row"><label>Kurze Pause</label>${minSelect('short_min', [3, 5, 10, 15])}</div>
+    <div class="row"><label>Lange Pause</label>${minSelect('long_min', [10, 15, 20, 30])}</div>
+    <div class="row"><label>Lange Pause nach</label><select class="field" data-setting="long_every" style="width:auto">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+s.long_every === n ? 'selected' : ''}>${n} Runden</option>`).join('')}</select></div>
+    <div class="row"><label>Pausen automatisch starten</label><select class="field" data-setting="auto_break" style="width:auto"><option value="1" ${+s.auto_break ? 'selected' : ''}>Ja</option><option value="0" ${+s.auto_break ? '' : 'selected'}>Nein</option></select></div>
+    <div class="row"><label>Kurzbefehl beim Start</label><input class="field" data-setting="focus_shortcut" value="${esc(s.focus_shortcut || '')}" placeholder="aus – z. B. NTD Fokus" maxlength="60" style="flex:1;min-width:0"></div>
+    <details><summary>Live-Aktivität auf Sperrbildschirm & Dynamic Island (iPhone)</summary><ol>
+      <li>App <b>Kurzbefehle</b> → <b>+</b> → Name <b>NTD Fokus</b>.</li>
+      <li>Aktion <b>„Timer starten“</b> hinzufügen → Einheit <b>Minuten</b> → als Wert <b>„Kurzbefehleingabe“</b> wählen.</li>
+      <li>Optional: Aktion <b>„Fokus festlegen“</b> → z. B. <b>Arbeiten</b> einschalten.</li>
+      <li>Oben <b>NTD Fokus</b> eintragen.</li></ol>
+      <p>Beim Start springt iOS kurz in die Kurzbefehle-App, danach läuft der Uhr-Timer als Live-Aktivität. Pausieren oder Beenden in NTD’s stoppt diesen Timer nicht – das geht direkt in der Live-Aktivität.</p></details>
   </div>
   <div class="set"><h2>Google Kalender</h2>
     <div class="row"><label>${S.google ? '<span class="status ok">verbunden</span>' : '<span class="status bad">nicht verbunden</span>'}</label><a class="btn sm" href="/auth/login?reconnect=1&next=/%23/settings">${S.google ? 'Neu verbinden' : 'Verbinden'}</a></div>
@@ -1744,6 +1978,8 @@ function bindGlobal() {
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
     if (typing || e.metaKey || e.ctrlKey || e.altKey || $('.scrim')) return;
     if (e.key === 'n' || e.key === 'q' || e.key === '/') { e.preventDefault(); $('#omni-in').focus(); }
+    if (e.key === 'f') { e.preventDefault(); go('#/focus'); }
+    if (e.key === ' ' && S.route.name === 'focus') { e.preventDefault(); focusClick(!S.focus || S.focus.status === 'ready' ? 'start' : S.focus.status === 'running' ? 'pause' : 'resume'); }
   });
 
   document.addEventListener('click', async (e) => {
@@ -1775,6 +2011,10 @@ function bindGlobal() {
     if (tf) { S.tagFilter = tf.dataset.tagf || null; return render(); }
     const nav = el.closest('[data-nav]');
     if (nav) { e.preventDefault(); return go(nav.dataset.nav); }
+    const fa = el.closest('[data-fact]');
+    if (fa) { e.preventDefault(); return focusClick(fa.dataset.fact); }
+    const fl = el.closest('[data-flen]');
+    if (fl) { S.focusLen = Number(fl.dataset.flen); store.set('focusLen', S.focusLen); return render(); }
     const add = el.closest('[data-add]');
     if (add) return quickEntry({ ...JSON.parse(add.dataset.add) });
     const popBtn = el.closest('[data-pop]');
@@ -1797,6 +2037,7 @@ function bindGlobal() {
         return $('[data-clnew]', card).focus();
       }
       if (k === 'new-list') return openNewList();
+      if (k === 'focus-task') return focusWith(id);
       if (k === 'project-menu') return projectMenu(id);
       if (k === 'heading-menu') return headingMenu(id);
       if (k === 'add-heading') return addHeading(id);

@@ -8,6 +8,7 @@ Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 - **Schnelleingabe:** „Zahnarzt morgen 15 Uhr p1 #Privat @telefon 15min“, „heute abend“, „irgendwann“, „jeden Montag“ – auch per Sprache
 - **Erinnerungen:** Pushover (native App, optional mit Notfall-Alarm bis zur Bestätigung) und Web-Push mit Wiederholversuchen und Geräte-Status (iPhone/iPad als Home-Bildschirm-App, PC), Standort per iOS-Kurzbefehl
 - **Statistik:** erledigte Aufgaben pro Tag, Woche, Monat, Jahr und Projekt; monatliches „NTD’s Wrapped“ am 1. um 9 Uhr
+- **Fokus-Modus:** Pomodoro-Timer mit Aufgabe, eigener Fokus-Screen, Pushover am Ende jeder Phase
 - **Offline:** Anlegen und Abhaken ohne Netz, Abgleich danach
 - **Claude:** MCP-Server unter `/mcp` mit OAuth (Google-Login des Besitzers)
 
@@ -25,6 +26,7 @@ Einrichtung: siehe [SETUP.md](SETUP.md).
 | `src/push.js` | Web Push (VAPID + Verschlüsselung) |
 | `src/pushover.js` | Pushover-Anbindung |
 | `src/stats.js` | Statistik und Monatsrückblick |
+| `src/focus.js` | Fokus-Modus (Pomodoro) |
 | `src/google.js` | Google Login, Kalender |
 | `public/` | Oberfläche (PWA) |
 | `migrations/` | D1-Datenbankschema |
