@@ -1516,6 +1516,8 @@ function editFilter(id) {
 let statsData = store.get('stats', null);
 let statsRange = store.get('statsRange', 'days');
 let statsProj = 'month';
+let statsFRange = store.get('statsFRange', 'days');
+let statsFP = 'month';
 const nf = (n) => Number(n).toLocaleString('de-DE');
 const MON_S = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const ymPrev = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
@@ -1577,7 +1579,7 @@ function niceMax(v) {
   return 10 * p;
 }
 /** Single-series bar chart (SVG). The last bar can be highlighted as the running period. */
-function barChart(series, width, { height = 190, highlight = true, avg = true } = {}) {
+function barChart(series, width, { height = 190, highlight = true, avg = true, aria = 'Balkendiagramm erledigter Aufgaben' } = {}) {
   const L = 30, R = 8, T = 12, B = 24;
   const pw = Math.max(60, width - L - R), ph = height - T - B;
   const max = niceMax(Math.max(1, ...series.map((s) => s.n)));
@@ -1604,7 +1606,7 @@ function barChart(series, width, { height = 190, highlight = true, avg = true } 
     const a = full.reduce((x, s) => x + s.n, 0) / full.length;
     if (a > 0) avgLine = `<line x1="${L}" x2="${L + pw}" y1="${y(a)}" y2="${y(a)}" class="avg"/><text x="${L + pw}" y="${y(a) - 5}" class="ax avg-t" text-anchor="end">Ø ${nf(Math.round(a * 10) / 10)}</text>`;
   }
-  return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Balkendiagramm erledigter Aufgaben">${g}${bars}${avgLine}${labels}${hits}</svg>`;
+  return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(aria)}">${g}${bars}${avgLine}${labels}${hits}</svg>`;
 }
 function mountChart(el, series, opts) {
   if (!el) return;
@@ -1620,7 +1622,7 @@ function chartTip(e) {
   if (!hit || !chart?._series) return;
   const s = chart._series[+hit.dataset.i];
   const tip = $('.chart-tip', chart);
-  tip.innerHTML = `<b>${nf(s.n)}</b> erledigt<br><span>${esc(s.tip)}${s.current ? ' · läuft' : ''}</span>`;
+  tip.innerHTML = `${s.lbl || `<b>${nf(s.n)}</b> erledigt`}<br><span>${esc(s.tip)}${s.current ? ' · läuft' : ''}</span>`;
   tip.hidden = false;
   const box = chart.getBoundingClientRect(), hb = hit.getBoundingClientRect();
   const x = Math.min(Math.max(hb.left + hb.width / 2 - box.left, 60), box.width - 60);
@@ -1660,6 +1662,7 @@ function statsHtml(st) {
   html += `<div class="sec"><div class="sec-h">Nach Projekt</div>
     <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsProj === k ? 'on' : ''}" data-sproj="${k}">${l}</button>`).join('')}</div>
     ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#c7c7cc', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`;
+  html += focusStatsHtml(st);
   // rhythm
   html += `<div class="sec"><div class="sec-h">Rhythmus</div><div class="rhythm">
     <div><div class="r-h">Wochentage</div><div class="chart" id="chart-wd"></div></div>
@@ -1670,6 +1673,49 @@ function statsHtml(st) {
     <a class="wr-card running" href="#/wrapped/${ym}"><span class="wr-m">${ymName(ym)}</span><span class="wr-n">${nf(t.month)} bisher</span><span class="wr-s">Wrapped kommt am 1. ${ymName(ymNext(ym))} · Vorschau</span></a>
     ${months.map((m, i) => `<a class="wr-card g${i % 4}" href="#/wrapped/${m}"><span class="wr-m">${ymName(m)} ${m.slice(0, 4) !== y ? m.slice(0, 4) : ''}</span><span class="wr-n">${nf(st.months[m].n)} erledigt</span><span class="wr-s">Rückblick ansehen ›</span></a>`).join('')}
   </div></div>`;
+  return html;
+}
+
+// ---- focus time on the statistics page
+const fUnit = (sec) => (sec < 3600 ? `${nf(Math.round(sec / 60))}<small> Min.</small>` : `${nf(Math.round(sec / 360) / 10)}<small> Std.</small>`);
+/** Focus series for the chart: minutes per day, hours per week/month. */
+function focusSeries(st, range) {
+  const days = {}, months = {};
+  for (const [d, [sec]] of Object.entries(st.focus?.days || {})) { days[d] = sec; (months[d.slice(0, 7)] ||= { n: 0 }).n += sec; }
+  return statSeries({ today: st.today, days, months }, range).map((x) => {
+    const n = range === 'days' ? Math.round(x.n / 60) : Math.round(x.n / 360) / 10;
+    return { ...x, n, lbl: `<b>${nf(n)}</b> ${range === 'days' ? 'Min.' : 'Std.'} Fokus` };
+  });
+}
+function focusStatsHtml(st) {
+  const f = st.focus;
+  let html = '<div class="sec"><div class="sec-h">Fokuszeit</div>';
+  if (!f || !Object.keys(f.days).length) return html + `<div class="kpi-foot">Noch keine Fokuszeit. <a href="#/focus">Fokus-Modus starten ›</a></div></div>`;
+  const t = st.today, ws = addDays(t, -(isoWeekday(t) - 1)), ym = t.slice(0, 7), y = t.slice(0, 4);
+  const sum = (pred, i = 0) => Object.entries(f.days).reduce((a, [d, v]) => a + (pred(d) ? v[i] : 0), 0);
+  const rounds = (n) => `${nf(n)} Runde${n === 1 ? '' : 'n'}`;
+  const kpi = (label, sec, ref) => `<div class="kpi"><div class="k-n">${fUnit(sec)}</div><div class="k-l">${label}</div><div class="k-r">${ref}</div></div>`;
+  html += `<div class="kpis">${kpi('Heute', sum((d) => d === t), rounds(sum((d) => d === t, 1)))}${kpi('Diese Woche', sum((d) => d >= ws && d <= t), `Vorwoche ${fmtFocus(sum((d) => d >= addDays(ws, -7) && d < ws))}`)}${kpi(ymName(ym), sum((d) => d.startsWith(ym)), `${ymName(ymPrev(ym))} ${fmtFocus(sum((d) => d.startsWith(ymPrev(ym))))}`)}${kpi('Gesamt', sum(() => true), rounds(sum(() => true, 1)))}</div>`;
+  const series = focusSeries(st, statsFRange);
+  const full = series.filter((x) => !x.current);
+  const avg = full.length ? full.reduce((a, x) => a + x.n, 0) / full.length : 0;
+  const unit = { days: 'Min. pro Tag', weeks: 'Std. pro Woche', months: 'Std. pro Monat' }[statsFRange];
+  html += `<div class="seg">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate']].map(([k, l]) => `<button class="${statsFRange === k ? 'on' : ''}" data-sfrange="${k}">${l}</button>`).join('')}</div>
+    <div class="chart" id="chart-focus"></div>
+    <div class="chart-note"><span class="sw cur"></span> laufend · Ø ${nf(Math.round(avg * 10) / 10)} ${unit}</div>`;
+  // tasks with the most focus time
+  const tm = new Map();
+  for (const r of f.tasks) {
+    if (statsFP === 'month' ? r.m !== ym : statsFP === 'year' ? !r.m.startsWith(y) : false) continue;
+    const e = tm.get(r.id || '') || { id: r.id, title: r.title, s: 0, r: 0 };
+    e.s += r.s; e.r += r.r; tm.set(r.id || '', e);
+  }
+  const list = [...tm.values()].sort((a, b) => b.s - a.s).slice(0, 6);
+  const max = Math.max(1, ...list.map((x) => x.s));
+  html += `<div class="r-h fp-h">Meiste Fokuszeit</div>
+    <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsFP === k ? 'on' : ''}" data-sfp="${k}">${l}</button>`).join('')}</div>
+    ${list.length ? list.map((x) => `<div class="hbar"><span class="hb-name"><i style="background:${x.id ? 'var(--orange)' : '#c7c7cc'}"></i>${esc(x.title)}</span><span class="hb-track"><b style="width:${Math.max(2, (x.s / max) * 100)}%"></b></span><span class="hb-n">${fmtFocus(x.s)}${x.r ? `<small>${x.r} 🍅</small>` : ''}</span></div>`).join('')
+      : '<div class="empty" style="padding:20px">Keine Fokuszeit in diesem Zeitraum</div>'}</div>`;
   return html;
 }
 
@@ -1688,6 +1734,7 @@ async function viewStats() {
     mountChart($('#chart-main'), statSeries(statsData, statsRange), { height: 200 });
     mountChart($('#chart-wd'), wdSeries(statsData), { height: 150, highlight: false, avg: false });
     mountChart($('#chart-hr'), hrSeries(statsData), { height: 150, highlight: false, avg: false });
+    mountChart($('#chart-focus'), focusSeries(statsData, statsFRange), { height: 170, aria: 'Balkendiagramm Fokuszeit' });
   };
   draw();
   try { statsData = await api('/stats'); store.set('stats', statsData); draw(); } catch (e) {
@@ -1697,6 +1744,31 @@ async function viewStats() {
 
 // ---------------------------------------------------------------- monthly Wrapped (story slides)
 const N_LOGO = '<svg viewBox="0 0 512 512" class="w-logo"><path d="M141 372 V150 L291 330 L371 146" fill="none" stroke="#ff9a1a" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function focusSlides(w, mName, fmtD) {
+  const f = w.focus;
+  if (!f) return [];
+  const out = [];
+  const mins = Math.max(1, Math.round(f.seconds / 60));
+  const h = Math.floor(mins / 60), m = mins % 60;
+  const big = h ? h : mins;
+  const unit = h ? `Stunde${h === 1 ? '' : 'n'}${m ? ` und ${m} Minute${m === 1 ? '' : 'n'}` : ''} fokussiert` : `Minute${mins === 1 ? '' : 'n'} fokussiert`;
+  const diff = Math.round((f.seconds - f.prev_seconds) / 60) * 60;
+  const cmp = !f.prev_seconds ? 'Dein erster Monat im Fokus-Modus 🍅' : w.partial ? `${w.prev.name}: ${fmtFocus(f.prev_seconds)}`
+    : diff > 0 ? `${fmtFocus(diff)} mehr als im ${w.prev.name} 🚀` : diff < 0 ? `${fmtFocus(-diff)} weniger als im ${w.prev.name}` : `Genau so viel wie im ${w.prev.name}`;
+  const MAXP = 48;
+  const dots = f.rounds ? `<div class="w-pom">${Array.from({ length: Math.min(f.rounds, MAXP) }, (_, i) => `<i style="--i:${i}"></i>`).join('')}${f.rounds > MAXP ? `<em>+${f.rounds - MAXP}</em>` : ''}</div>` : '';
+  out.push({ bg: 'focus', html: `<div class="w-kicker">Deine Fokuszeit</div><div class="w-num" data-count="${big}">0</div><div class="w-sub">${unit}</div>
+    <div class="w-pill">${esc(cmp)}</div>${dots}
+    <div class="w-foot">${f.rounds ? `<b data-count="${f.rounds}">0</b> Fokus-Runde${f.rounds === 1 ? '' : 'n'} · ` : ''}an ${f.days} Tag${f.days === 1 ? '' : 'en'}${f.best_day ? ` · stärkster Fokustag: ${esc(f.best_day.weekday)}, ${fmtD(f.best_day.date)} (${fmtFocus(f.best_day.seconds)})` : ''}</div>` });
+  if (f.tasks.length) {
+    const top = f.tasks[0];
+    const tmax = top.seconds;
+    out.push({ bg: 'navy', html: `<div class="w-kicker">Am längsten dran</div><div class="w-quote">„${esc(top.title)}“</div>
+      <div class="w-sub">${fmtFocus(top.seconds)} Fokus${top.rounds ? ` · ${top.rounds} Runde${top.rounds === 1 ? '' : 'n'} 🍅` : ''}</div>
+      ${f.tasks.length > 1 ? `<div class="w-bars">${f.tasks.map((x, i) => `<div class="w-bar"><span>${i + 1}. ${esc(x.title)}</span><b style="--w:${(x.seconds / tmax) * 100}%"></b><em>${fmtFocus(x.seconds)}</em></div>`).join('')}</div>` : ''}` });
+  }
+  return out;
+}
 function wrappedSlides(w) {
   const S2 = [];
   const mName = w.name + (w.year !== +S.today.slice(0, 4) ? ' ' + w.year : '');
@@ -1704,6 +1776,7 @@ function wrappedSlides(w) {
   S2.push({ bg: 'blue', html: `${N_LOGO}<div class="w-kicker">NTD’s Wrapped</div><div class="w-huge">${esc(w.name)}</div><div class="w-sub">${w.year}${w.partial ? ' · Vorschau, der Monat läuft noch' : ''}</div><div class="w-hint">Tippe, um weiterzublättern</div>` });
   if (!w.total) {
     S2.push({ bg: 'navy', html: `<div class="w-kicker">${esc(mName)}</div><div class="w-big">Noch keine Haken</div><div class="w-sub">Sobald du Aufgaben erledigst, füllt sich dein Rückblick.</div>` });
+    S2.push(...focusSlides(w, mName, fmtD));
     return S2;
   }
   const diff = w.total - w.prev.total;
@@ -1737,7 +1810,8 @@ function wrappedSlides(w) {
       <div class="w-sub">Die meisten Haken setzt du zwischen ${w.peak_hours.from} und ${w.peak_hours.to} Uhr – am liebsten ${esc(w.top_weekday)}s.</div>
       <div class="w-hours">${w.hours.map((n, h) => `<i style="--h:${Math.max(4, (n / hmax) * 100)}%" class="${h >= w.peak_hours.from && h < w.peak_hours.from + 2 ? 'pk' : ''}"></i>`).join('')}</div><div class="w-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>` });
   }
-  // focus facts
+  S2.push(...focusSlides(w, mName, fmtD));
+  // what counts
   const facts = [];
   if (w.p1) facts.push(['❗️', `<b data-count="${w.p1}">0</b> Prio-1-Aufgabe${w.p1 === 1 ? '' : 'n'} erledigt`]);
   if (w.deadlines.total) facts.push(['🚩', `<b>${w.deadlines.met} von ${w.deadlines.total}</b> Deadlines eingehalten`]);
@@ -1747,7 +1821,7 @@ function wrappedSlides(w) {
   // summary
   S2.push({ bg: 'navy', html: `${N_LOGO}<div class="w-kicker">${esc(mName)} in Zahlen</div>
     <div class="w-grid"><div><b>${nf(w.total)}</b><span>erledigt</span></div><div><b>${w.active_days}</b><span>aktive Tage</span></div>
-      <div><b>${w.best_day.n}</b><span>Rekord-Tag</span></div><div><b>${w.p1}</b><span>Prio 1</span></div></div>
+      <div><b>${w.best_day.n}</b><span>Rekord-Tag</span></div>${w.focus ? `<div><b>${w.focus.seconds < 3600 ? Math.round(w.focus.seconds / 60) : nf(Math.round(w.focus.seconds / 360) / 10)}</b><span>${w.focus.seconds < 3600 ? 'Min.' : 'Std.'} Fokus</span></div>` : `<div><b>${w.p1}</b><span>Prio 1</span></div>`}</div>
     ${w.projects[0] ? `<div class="w-foot">Top-Projekt: ${esc(w.projects[0].name)}${w.type ? ` · ${esc(w.type.label)} ${w.type.emoji}` : ''}</div>` : ''}
     <div class="w-actions"><button class="w-btn ghost" data-w="restart">Nochmal</button><button class="w-btn" data-w="close">Fertig</button></div>` });
   return S2;
@@ -2006,6 +2080,10 @@ function bindGlobal() {
     if (sr) { statsRange = sr.dataset.srange; store.set('statsRange', statsRange); return viewStats(); }
     const sp = el.closest('[data-sproj]');
     if (sp) { statsProj = sp.dataset.sproj; return viewStats(); }
+    const sfr = el.closest('[data-sfrange]');
+    if (sfr) { statsFRange = sfr.dataset.sfrange; store.set('statsFRange', statsFRange); return viewStats(); }
+    const sfp = el.closest('[data-sfp]');
+    if (sfp) { statsFP = sfp.dataset.sfp; return viewStats(); }
     if (el.closest('.chart')) return chartTip(e);
     const tf = el.closest('[data-tagf]');
     if (tf) { S.tagFilter = tf.dataset.tagf || null; return render(); }

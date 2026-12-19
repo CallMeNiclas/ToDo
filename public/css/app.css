@@ -357,6 +357,9 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
 .k-r { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .kpi-foot { color: var(--muted); font-size: 13px; margin: 0 2px 18px; }
 .kpi-foot b { color: var(--fg); }
+.kpi-foot a { color: var(--blue); font-weight: 600; text-decoration: none; }
+.k-n small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.fp-h { margin-top: 18px; }
 .seg { display: inline-flex; background: var(--hover); border-radius: 10px; padding: 3px; gap: 2px; margin: 8px 0 10px; max-width: 100%; overflow-x: auto; }
 .seg button { border: 0; background: none; color: var(--fg2); font: inherit; font-size: 13.5px; font-weight: 600; padding: 6px 12px; border-radius: 8px; white-space: nowrap; cursor: pointer; }
 .seg button.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
@@ -410,6 +413,12 @@ body.no-scroll { overflow: hidden; }
 .w-bg-navy { background: radial-gradient(120% 80% at 50% 0%, #2a3a66 0%, #131a33 55%, #070a16 100%); }
 .w-bg-indigo { background: radial-gradient(120% 80% at 10% 10%, #8f6bff 0%, #4a2fd0 50%, #1d1166 100%); }
 .w-bg-teal { background: radial-gradient(120% 80% at 90% 10%, #3fd6c0 0%, #0f8f9a 50%, #06404f 100%); }
+.w-bg-focus { background: radial-gradient(70% 45% at 50% 100%, rgba(255,138,28,.38), transparent), radial-gradient(120% 80% at 50% 0%, #2f63e0 0%, #163a9c 42%, #0b1d4f 100%); }
+.w-pom { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; align-items: center; }
+.w-pom i { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(135deg, #ffc24a, #ff6a00); box-shadow: 0 0 10px rgba(255,138,28,.55); opacity: 0; transform: scale(.4); }
+.w-slide.on .w-pom i { animation: wpop .35s ease-out forwards; animation-delay: calc(var(--i) * 28ms + 250ms); }
+.w-pom em { font-style: normal; font-weight: 700; font-size: 14px; margin-left: 4px; }
+@keyframes wpop { to { opacity: 1; transform: none; } }
 .w-prog { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 14px; right: 60px; display: flex; gap: 4px; z-index: 3; }
 .w-prog i { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.3); overflow: hidden; }
 .w-prog i b { display: block; height: 100%; width: 0; background: #fff; transition: width .3s; }
@@ -453,7 +462,7 @@ body.no-scroll { overflow: hidden; }
 .w-actions { display: flex; gap: 10px; margin-top: 18px; }
 .w-btn { flex: 1; border: 0; border-radius: 14px; padding: 14px; font: inherit; font-weight: 700; font-size: 16px; background: #fff; color: #10172e; cursor: pointer; }
 .w-btn.ghost { background: rgba(255,255,255,.16); color: #fff; }
-@media (prefers-reduced-motion: reduce) { .w-slide { transition: none; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .w-slide { transition: none; transform: none; } .w-slide.on .w-pom i { animation: none; opacity: 1; transform: none; } }
 .chart .avg-t { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 @media (prefers-color-scheme: dark) { .seg button.on { background: #48484c; } }
 

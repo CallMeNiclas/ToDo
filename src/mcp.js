@@ -2,7 +2,7 @@
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { getStats, getWrapped, totals } from './stats.js';
+import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -75,7 +75,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['create', 'update', 'delete'] }, id: { type: 'string' }, project: { type: 'string' }, title: { type: 'string' } }, required: ['action'] },
   },
   { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
-  { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
+  { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Dazu Fokuszeit (Pomodoro) in Minuten. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines, Fokuszeit.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
   { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'add_place', description: 'Ort anlegen (iPhone-Kurzbefehl-Automation nötig, siehe App-Einstellungen).', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
 ];
@@ -289,7 +289,7 @@ async function callTool(env, name, a = {}) {
     }
     case 'get_stats': {
       const st = await getStats(env);
-      const out = { today: st.today, ...totals(st), per_month: Object.fromEntries(Object.entries(st.months).map(([k, v]) => [k, v.n])) };
+      const out = { today: st.today, ...totals(st), per_month: Object.fromEntries(Object.entries(st.months).map(([k, v]) => [k, v.n])), focus: focusTotals(st) };
       if (a.month) out.wrapped = await getWrapped(env, a.month);
       return out;
     }
