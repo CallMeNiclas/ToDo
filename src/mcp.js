@@ -11,7 +11,7 @@ const taskFields = {
   notes: { type: 'string', description: 'Notizen (Markdown erlaubt)' },
   project: { type: 'string', description: 'Projekt: ID, Name oder Pfad "Bereich/Projekt". Standard: Eingang.' },
   heading: { type: ['string', 'null'], description: 'Überschrift im Projekt (ID oder Titel). null entfernt sie.' },
-  when: { type: ['string', 'null'], description: 'Wann: "today", "evening" (Heute Abend), "anytime" (ohne Datum), "someday" (Irgendwann) oder ein Datum YYYY-MM-DD.' },
+  when: { type: ['string', 'null'], description: 'Wann: "today", "evening" (Heute Abend), "anytime" (Jederzeit, ohne Datum) oder ein Datum YYYY-MM-DD.' },
   due_date: { type: ['string', 'null'], description: 'Alternativ zu when: Datum YYYY-MM-DD (lokal Europe/Berlin)' },
   due_time: { type: ['string', 'null'], description: 'Uhrzeit HH:MM. Mit Uhrzeit kommt automatisch eine Push-Erinnerung.' },
   deadline: { type: ['string', 'null'], description: 'Deadline YYYY-MM-DD (spätestens fertig). Eigenes Feld – nicht in Notizen schreiben.' },
@@ -36,11 +36,11 @@ const TOOLS = [
   { name: 'get_overview', description: 'Überblick für heute: Heute, Heute Abend, überfällig, Deadlines der nächsten 7 Tage, Termine aus Google Kalender. Guter Startpunkt.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   {
     name: 'find_tasks',
-    description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime, someday, inbox, overdue, all.',
+    description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime (ohne Datum), inbox, overdue, all.',
     inputSchema: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: ['today', 'evening', 'upcoming', 'anytime', 'someday', 'inbox', 'overdue', 'all'] },
+        view: { type: 'string', enum: ['today', 'evening', 'upcoming', 'anytime', 'inbox', 'overdue', 'all'] },
         project: { type: 'string', description: 'Projekt oder Bereich (ID/Name/Pfad), Bereiche schließen ihre Projekte ein' },
         label: { type: 'string' }, priority: { type: 'integer' }, search: { type: 'string' },
         from_date: { type: 'string' }, to_date: { type: 'string' }, limit: { type: 'integer', default: 100 },
@@ -315,7 +315,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Eingang, Heute (inkl. Heute Abend), Geplant, Jederzeit, Irgendwann; Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Eingang, Heute (inkl. Heute Abend), Geplant, Jederzeit (alles ohne Datum); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
       });
     case 'ping':
       return result({});

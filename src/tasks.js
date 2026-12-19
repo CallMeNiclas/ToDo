@@ -1,6 +1,7 @@
 // Core data layer shared by the REST API (web app) and the MCP server (Claude).
 // Structure (Things 3): Areas (projects.is_main=1) → Projects → Headings → Tasks → Checklist (subtasks).
-// "When": due_date (+ evening for "Heute Abend"), someday=1 for "Irgendwann", nothing = "Jederzeit".
+// "When": due_date (+ evening for "Heute Abend"), nothing = "Jederzeit". "Irgendwann" (someday) was merged into
+// "Jederzeit" in 12/2026: the column stays, but is always 0; when="someday" is accepted and means "anytime".
 import { zonedToUtc, localNow, nextOccurrence } from './time.js';
 import { cancelEmergency } from './pushover.js';
 
@@ -181,10 +182,9 @@ async function toColumns(env, input, existing) {
     const w = input.when;
     if (w === 'today') Object.assign(c, { due_date: today, evening: 0, someday: 0 });
     else if (w === 'evening') Object.assign(c, { due_date: today, evening: 1, someday: 0 });
-    else if (w === 'someday') Object.assign(c, { due_date: null, due_time: null, evening: 0, someday: 1, recurrence: null });
-    else if (w === 'anytime' || w === null || w === '') Object.assign(c, { due_date: null, due_time: null, evening: 0, someday: 0, recurrence: null });
+    else if (w === 'anytime' || w === 'someday' || w === null || w === '') Object.assign(c, { due_date: null, due_time: null, evening: 0, someday: 0, recurrence: null });
     else if (DATE_RE.test(w)) Object.assign(c, { due_date: w, evening: 0, someday: 0 });
-    else throw new InputError('when: today | evening | anytime | someday | YYYY-MM-DD');
+    else throw new InputError('when: today | evening | anytime | YYYY-MM-DD');
   }
   if (has('title')) {
     const t = String(input.title || '').trim();
@@ -209,10 +209,7 @@ async function toColumns(env, input, existing) {
   }
   if (c.due_time && !(c.due_date || existing?.due_date)) throw new InputError('Uhrzeit braucht ein Datum');
   if (has('evening')) c.evening = input.evening ? 1 : 0;
-  if (has('someday')) {
-    c.someday = input.someday ? 1 : 0;
-    if (c.someday) Object.assign(c, { due_date: null, due_time: null, evening: 0, recurrence: null });
-  }
+  if (has('someday') && input.someday) Object.assign(c, { due_date: null, due_time: null, evening: 0, someday: 0, recurrence: null });
   if (has('deadline')) {
     if (input.deadline && !DATE_RE.test(input.deadline)) throw new InputError('deadline: Format YYYY-MM-DD');
     c.deadline = input.deadline || null;

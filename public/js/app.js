@@ -72,7 +72,6 @@ const LISTS = {
   today: { label: 'Heute', icon: 'today', color: 'var(--red)' },
   upcoming: { label: 'Geplant', icon: 'cal', color: 'var(--red)' },
   anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
-  someday: { label: 'Irgendwann', icon: 'box', color: 'var(--tan)' },
   logbook: { label: 'Logbuch', icon: 'book', color: 'var(--green)' },
   stats: { label: 'Statistik', icon: 'chart', color: 'var(--purple)' },
   focus: { label: 'Fokus', icon: 'timer', color: 'var(--orange)' },
@@ -365,7 +364,8 @@ function parseRoute() {
   const arg = rest.join('/');
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
-  if (['home', 'overview', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
+  if (name === 'someday') return { name: 'anytime' };
+  if (['home', 'overview', 'inbox', 'today', 'upcoming', 'anytime', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
   if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
@@ -374,7 +374,7 @@ function route() {
   const r = parseRoute();
   if (r.name === 'task') {
     const t = byId(r.id);
-    if (t) { S.expanded = t.id; S.route = { name: t.someday ? 'someday' : isToday(t) ? 'today' : t.due_date ? 'upcoming' : t.project_id === 'inbox' ? 'inbox' : 'project', arg: t.project_id }; }
+    if (t) { S.expanded = t.id; S.route = { name: isToday(t) ? 'today' : t.due_date ? 'upcoming' : t.project_id === 'inbox' ? 'inbox' : 'project', arg: t.project_id }; }
     else S.route = { name: 'today' };
     history.replaceState(null, '', '#/' + S.route.name + (S.route.name === 'project' ? '/' + S.route.arg : ''));
   } else {
@@ -396,7 +396,7 @@ function render() {
   $('#omni').hidden = r.name === 'wrapped' || r.name === 'focus';
   if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
   $('#page').classList.toggle('ov-page', r.name === 'overview');
-  const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
+  const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   const fst = S.focus;
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
   (views[r.name] || viewToday)();
@@ -411,7 +411,8 @@ function render() {
 function renderSide() {
   const c = counts();
   const r = S.route;
-  const act = (n, a) => (r.name === n && (a === undefined || r.arg === a) ? ' active' : '');
+  const rn = ['stats', 'wrapped'].includes(r.name) ? 'logbook' : r.name; // Statistik lives inside Logbuch
+  const act = (n, a) => (rn === n && (a === undefined || r.arg === a) ? ' active' : '');
   const pcount = (pid) => top().filter((t) => t.project_id === pid && !t.someday).length;
   const progress = (pid) => {
     const open = top().filter((t) => t.project_id === pid).length;
@@ -422,7 +423,7 @@ function renderSide() {
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
-    <div class="nav-group">${item('overview')}${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
+    <div class="nav-group">${item('overview')}${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
     html += `<div class="nav-group"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${ic('cube', 'color:var(--muted)')}<span class="name">${esc(a.name)}</span></a>${projectsIn(a.id).map((p) => projItem(p, true)).join('')}</div>`;
@@ -608,17 +609,14 @@ function viewAnytime() {
   const list = tagFiltered(all);
   page(header('layers', 'var(--teal)', 'Jederzeit') + tagBar(all) + (list.length ? groupedByProject(list, { star: true }) : emptyState('layers', 'var(--teal)', 'Keine Aufgaben')));
 }
-function viewSomeday() {
-  const all = top().filter((t) => t.someday);
-  const list = tagFiltered(all);
-  page(header('box', 'var(--tan)', 'Irgendwann') + tagBar(all) + (list.length ? groupedByProject(list) : emptyState('box', 'var(--tan)', 'Nichts für irgendwann geplant')) + addRow({ when: 'someday' }));
-}
+// Logbuch + Statistik share one menu entry; tabs switch between them
+const lbTabs = (on) => `<div class="seg lb-tabs" role="tablist">${[['logbook', 'Erledigt'], ['stats', 'Statistik']].map(([k, l]) => `<button role="tab" class="${on === k ? 'on' : ''}" aria-selected="${on === k}" data-nav="#/${k}">${l}</button>`).join('')}</div>`;
 
 let logCache = null;
 async function viewLogbook() {
   const draw = () => {
     if (S.route.name !== 'logbook') return;
-    let html = header('book', 'var(--green)', 'Logbuch');
+    let html = header('book', 'var(--green)', 'Logbuch') + lbTabs('logbook');
     if (!logCache) { page(html + '<div class="empty">Lädt …</div>'); return; }
     const groups = new Map();
     for (const t of logCache.filter((x) => !x.parent_id)) {
@@ -821,8 +819,7 @@ function applyLocal(t, patch) {
     delete p.when;
     if (w === 'today') Object.assign(p, { due_date: S.today, evening: false, someday: false });
     else if (w === 'evening') Object.assign(p, { due_date: S.today, evening: true, someday: false });
-    else if (w === 'someday') Object.assign(p, { due_date: null, due_time: null, evening: false, someday: true, recurrence: null });
-    else if (!w || w === 'anytime') Object.assign(p, { due_date: null, due_time: null, evening: false, someday: false, recurrence: null });
+    else if (!w || w === 'anytime' || w === 'someday') Object.assign(p, { due_date: null, due_time: null, evening: false, someday: false, recurrence: null });
     else Object.assign(p, { due_date: w, evening: false, someday: false });
   }
   if (p.due_date === null) Object.assign(p, { due_time: null, recurrence: null, evening: false });
@@ -1022,7 +1019,6 @@ function openWhen(t) {
     <button class="pop-item${isToday(t) && !isEvening(t) ? ' on' : ''}" data-w="today">${ic('today')}Heute</button>
     <button class="pop-item${isEvening(t) ? ' on' : ''}" data-w="evening">${ic('moon', 'color:var(--moon)')}Heute Abend</button>
     <div id="wcal"></div>
-    <button class="pop-item${t.someday ? ' on' : ''}" data-w="someday">${ic('box', 'color:var(--tan)')}Irgendwann</button>
     ${t.due_date || t.someday ? `<button class="pop-item" data-w="anytime">${ic('x', 'color:var(--muted)')}Datum entfernen</button>` : ''}
     ${t.due_date ? `<div class="pop-sep"></div>
     <div class="pop-row"><label>Uhrzeit</label><input type="time" class="field" id="w-time" value="${t.due_time || ''}"></div>
@@ -1254,16 +1250,13 @@ function parseEntry(text) {
   let extra = {};
   let s = text;
   if (/\bheute abend\b/i.test(s)) { extra.when = 'evening'; s = s.replace(/\bheute abend\b/i, ' '); }
-  if (/\birgendwann\b/i.test(s)) { extra.when = 'someday'; s = s.replace(/\birgendwann\b/i, ' '); }
   const p = parseQuickAdd(s, { today: S.today, projects: parseProjects() });
   if (extra.when === 'evening') p.tokens.unshift({ type: 'date', label: 'Heute Abend' });
-  if (extra.when === 'someday') p.tokens.unshift({ type: 'date', label: 'Irgendwann' });
   return { ...p, ...extra };
 }
 function defaultsFor() {
   const r = S.route;
   if (r.name === 'today') return { when: 'today' };
-  if (r.name === 'someday') return { when: 'someday' };
   if (r.name === 'project') return { project_id: r.arg };
   if (r.name === 'area') return { project_id: r.arg };
   if (r.name === 'tag') return { labels: [r.arg] };
@@ -1736,7 +1729,7 @@ function editFilter(id) {
   const chip = (on, attr, label) => `<button class="chip${on ? ' on' : ''}" ${attr}>${esc(label)}</button>`;
   const draw = () => `<h3>${id ? 'Filter bearbeiten' : 'Neuer Filter'}</h3>
     <div class="pop-row"><label>Name</label><input class="field" id="f-name" value="${esc(f.name)}" placeholder="z. B. Fundus7 dringend"></div>
-    <div class="pop-row"><label>Zeitraum</label><select class="field" id="f-when">${[['any', 'Alle'], ['overdue', 'Überfällig'], ['today', 'Heute'], ['7days', 'Nächste 7 Tage'], ['nodate', 'Ohne Datum'], ['someday', 'Irgendwann']].map(([v, l]) => `<option value="${v}" ${q.when === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="pop-row"><label>Zeitraum</label><select class="field" id="f-when">${[['any', 'Alle'], ['overdue', 'Überfällig'], ['today', 'Heute'], ['7days', 'Nächste 7 Tage'], ['nodate', 'Ohne Datum']].map(([v, l]) => `<option value="${v}" ${q.when === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="pop-row"><label>Suchtext</label><input class="field" id="f-search" value="${esc(q.search)}"></div>
     <div class="nav-head">Priorität</div><div class="fe-grid">${[1, 2, 3, 4].map((n) => chip(q.priorities.includes(n), `data-fp="${n}"`, n === 4 ? 'Keine' : 'P' + n)).join('')}</div>
     <div class="nav-head">Projekte & Bereiche</div><div class="fe-grid">${S.projects.filter((p) => p.id !== 'inbox').sort(byName).map((p) => chip(q.projects.includes(p.id), `data-fpr="${p.id}"`, projectPath(p.id))).join('')}</div>
@@ -1887,7 +1880,7 @@ function chartTip(e) {
 }
 
 function statsHtml(st) {
-  let html = header('chart', 'var(--purple)', 'Statistik');
+  let html = header('book', 'var(--green)', 'Logbuch') + lbTabs('stats');
   if (!st) return html + '<div class="empty">Lädt …</div>';
   const t = statTotals(st);
   const ym = st.today.slice(0, 7), y = st.today.slice(0, 4);
@@ -1995,7 +1988,7 @@ async function viewStats() {
   };
   draw();
   try { statsData = await api('/stats'); store.set('stats', statsData); draw(); } catch (e) {
-    if (!statsData) page(header('chart', 'var(--purple)', 'Statistik') + `<div class="empty">${e instanceof OfflineError ? 'Statistik ist offline nicht verfügbar' : esc(e.message)}</div>`);
+    if (!statsData) page(header('book', 'var(--green)', 'Logbuch') + lbTabs('stats') + `<div class="empty">${e instanceof OfflineError ? 'Statistik ist offline nicht verfügbar' : esc(e.message)}</div>`);
   }
 }
 
