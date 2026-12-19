@@ -365,7 +365,7 @@ function renderSide() {
   };
   const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${ic(LISTS[k].icon, `color:${LISTS[k].color}`)}<span class="name">${LISTS[k].label}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
-  let html = `<div class="side-brand"><img src="/icons/icon-v3.svg" alt="">NTD’s</div>
+  let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s</div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
     <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}</div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;

@@ -37,6 +37,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `public/js/parse.js` | Schnelleingabe-Parser (Deutsch, auch gesprochen) |
 | `public/css/app.css` | Styles, hell/dunkel nach System, Mobil: Listen-Startseite + Zurück |
 | `public/sw.js` | Service Worker (App-Shell-Cache, Push, Badge, Abo-Erneuerung). Bei UI-Änderungen `ntd-shell-vNN` hochzählen |
+| `public/icons/icon-v4.svg` | App-Icon (oranges N-Haken auf Blau); PNGs neu erzeugen mit `node scripts/icons.cjs` |
 | `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau) |
 
 ## Nics Daten
