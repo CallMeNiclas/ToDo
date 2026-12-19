@@ -1,0 +1,298 @@
+// Native iOS app: sign-in (device tokens), device registry, APNs alerts, Live Activity for the focus timer,
+// widget data. Google login itself runs in a system browser sheet (ASWebAuthenticationSession):
+//   app → /auth/native/start?challenge=… → (Google login if needed) → ntd://auth?code=…
+//   app → POST /api/native/exchange {code, verifier} → {token}   (PKCE-style: only the app knows the verifier)
+//   app's web view → GET /auth/native/web (Authorization: Bearer token) → normal session cookie
+import * as T from './tasks.js';
+import { getSession, sessionCookie } from './auth.js';
+import { apnsConfigured, apnsSend, apnsProbe } from './apns.js';
+import { b64url } from './push.js';
+import { localNow, addDays, zonedToUtc } from './time.js';
+
+const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
+const enc = new TextEncoder();
+const sha256 = async (s) => b64url(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const randomToken = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+const nowIso = () => new Date().toISOString();
+
+/** Device for "Authorization: Bearer <token>", else null. */
+export async function nativeDevice(request, env) {
+  const m = (request.headers.get('Authorization') || '').match(/^Bearer\s+([A-Za-z0-9_-]{20,200})$/);
+  if (!m) return null;
+  return (await env.DB.prepare('SELECT * FROM native_devices WHERE token_hash = ?').bind(await sha256(m[1])).first()) || null;
+}
+
+// ---------------------------------------------------------------- /auth/native/*
+export async function handleNativeAuth(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname === '/auth/native/start') {
+    const challenge = url.searchParams.get('challenge') || '';
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return new Response('Ungültige Anfrage', { status: 400 });
+    if (!(await getSession(request, env))) {
+      return Response.redirect(`${url.origin}/auth/login?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
+    }
+    const code = randomToken(24);
+    await env.OAUTH_KV.put('native_code:' + code, JSON.stringify({ challenge }), { expirationTtl: 300 });
+    return new Response(null, { status: 302, headers: { Location: `ntd://auth?code=${code}`, 'Cache-Control': 'no-store' } });
+  }
+  if (url.pathname === '/auth/native/web') {
+    const device = await nativeDevice(request, env);
+    if (!device) return new Response('Gerät nicht angemeldet', { status: 401, headers: { 'Cache-Control': 'no-store' } });
+    await env.DB.prepare('UPDATE native_devices SET last_seen = ? WHERE id = ?').bind(nowIso(), device.id).run();
+    const headers = new Headers({ Location: '/', 'Cache-Control': 'no-store' });
+    headers.append('Set-Cookie', await sessionCookie(env, request));
+    return new Response(null, { status: 302, headers });
+  }
+  return new Response('Not found', { status: 404 });
+}
+
+// ---------------------------------------------------------------- /api/native/*
+export async function handleNativeApi(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/native/, '');
+  const method = request.method;
+  const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
+  try {
+    if (path === '/exchange' && method === 'POST') return json(await exchange(env, body), 201);
+
+    const device = await nativeDevice(request, env);
+    const session = device ? null : await getSession(request, env);
+    if (!device && !session) return json({ error: 'unauthorized' }, 401);
+    let r;
+
+    if (path === '/register' && method === 'POST' && device) return json(await register(env, device, body));
+    if (path === '/activity' && method === 'POST' && device) return json(await activityToken(env, device, body));
+    if (path === '/logout' && method === 'POST' && device) {
+      await removeDevice(env, device.id);
+      return json({ ok: true });
+    }
+    if (path === '/widget' && method === 'GET') return json(await widgetData(env));
+    if (path === '/snooze' && method === 'POST') return json(await snooze(env, body));
+    if (path === '/devices' && method === 'GET') {
+      const { results } = await env.DB.prepare('SELECT id, name, model, app_version, apns_token IS NOT NULL AS push, la_start_token IS NOT NULL AS live, la_enabled, created_at, last_seen, last_ok, last_error FROM native_devices ORDER BY created_at').all();
+      return json({ devices: results.map((d) => ({ ...d, push: !!d.push, live: !!d.live && !!d.la_enabled })), configured: apnsConfigured(env) });
+    }
+    if ((r = path.match(/^\/devices\/([\w-]+)$/)) && method === 'DELETE') {
+      await removeDevice(env, r[1]);
+      return json({ ok: true });
+    }
+    if (path === '/test' && method === 'POST') {
+      const res = await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' });
+      return json(res);
+    }
+    if (path === '/probe' && method === 'GET') return json({ ...(await apnsProbe()), configured: apnsConfigured(env) });
+    return json({ error: 'not found' }, 404);
+  } catch (e) {
+    if (e instanceof T.InputError) return json({ error: e.message }, 400);
+    console.error(e);
+    return json({ error: 'Serverfehler: ' + e.message }, 500);
+  }
+}
+
+async function exchange(env, { code, verifier, name, model }) {
+  if (typeof code !== 'string' || typeof verifier !== 'string') throw new T.InputError('Code fehlt');
+  const raw = await env.OAUTH_KV.get('native_code:' + code);
+  if (!raw) throw new T.InputError('Anmeldung abgelaufen – bitte nochmal versuchen');
+  await env.OAUTH_KV.delete('native_code:' + code);
+  if ((await sha256(verifier)) !== JSON.parse(raw).challenge) throw new T.InputError('Anmeldung ungültig');
+  const token = randomToken(32);
+  const id = T.uid();
+  await env.DB.prepare('INSERT INTO native_devices (id, token_hash, name, model, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, await sha256(token), String(name || 'iPhone').slice(0, 80), String(model || '').slice(0, 40), nowIso(), nowIso()).run();
+  return { token, device_id: id };
+}
+
+const HEX = /^[0-9a-f]{32,400}$/i;
+async function register(env, device, b) {
+  const c = { last_seen: nowIso() };
+  if (b.name) c.name = String(b.name).slice(0, 80);
+  if (b.model) c.model = String(b.model).slice(0, 40);
+  if (b.app_version) c.app_version = String(b.app_version).slice(0, 40);
+  if (HEX.test(b.apns_token || '')) c.apns_token = b.apns_token.toLowerCase();
+  if (b.apns_env === 'sandbox' || b.apns_env === 'production') c.apns_env = b.apns_env;
+  if (HEX.test(b.la_start_token || '')) c.la_start_token = b.la_start_token.toLowerCase();
+  if (typeof b.live_activities === 'boolean') c.la_enabled = b.live_activities ? 1 : 0;
+  const keys = Object.keys(c);
+  await env.DB.prepare(`UPDATE native_devices SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => c[k]), device.id).run();
+  // a device token belongs to one installation only: drop stale duplicates (app reinstalled)
+  if (c.apns_token) await env.DB.prepare('UPDATE native_devices SET apns_token = NULL WHERE apns_token = ? AND id != ?').bind(c.apns_token, device.id).run();
+  return { ok: true, push: apnsConfigured(env) };
+}
+
+async function activityToken(env, device, { session_id, push_token, ended }) {
+  if (typeof session_id !== 'string' || !session_id) throw new T.InputError('session_id fehlt');
+  if (ended) {
+    // swiped away: keep the row without a token so this session does not push-start it again
+    await env.DB.prepare("UPDATE live_activities SET push_token = '' WHERE device_id = ? AND session_id = ?").bind(device.id, session_id).run();
+    return { ok: true };
+  }
+  if (!HEX.test(push_token || '')) throw new T.InputError('push_token fehlt');
+  await env.DB.prepare(`INSERT INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(device_id, session_id) DO UPDATE SET push_token = excluded.push_token`).bind(device.id, session_id, push_token.toLowerCase(), nowIso()).run();
+  // the activity may have missed changes while its token was unknown (or the session is already over)
+  await liveActivitySync(env, JSON.parse((await T.getSetting(env, 'focus')) || 'null'));
+  return { ok: true };
+}
+
+async function removeDevice(env, id) {
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM live_activities WHERE device_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM native_devices WHERE id = ?').bind(id),
+  ]);
+}
+
+// ---------------------------------------------------------------- alerts
+/** Sends a notification to every device with the app. Returns {devices, ok, gone, retryable, errors[]}. */
+export async function nativeAlert(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
+  const out = { devices: 0, ok: 0, gone: 0, retryable: 0, errors: [] };
+  if (!apnsConfigured(env)) return out;
+  const { results } = await env.DB.prepare('SELECT id, name, apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
+  out.devices = results.length;
+  if (!results.length) return out;
+  const aps = { alert: { title, body }, sound: 'default', 'interruption-level': priority >= 1 ? 'time-sensitive' : 'active' };
+  if (Number.isFinite(badge)) aps.badge = badge;
+  if (taskId) aps.category = 'TASK';
+  if (tag) aps['thread-id'] = String(tag).split('-')[0];
+  const payload = { aps, path, ...(taskId ? { task_id: taskId } : {}) };
+  const now = nowIso();
+  const stmts = [];
+  await Promise.all(results.map(async (d) => {
+    const r = await apnsSend(env, d.apns_token, { type: 'alert', topic: BUNDLE(env), payload, collapseId: tag, sandbox: d.apns_env === 'sandbox' });
+    if (r.ok) {
+      out.ok++;
+      stmts.push(env.DB.prepare('UPDATE native_devices SET last_ok = ?, last_error = NULL WHERE id = ?').bind(now, d.id));
+    } else {
+      if (r.gone) out.gone++;
+      if (r.retryable) out.retryable++;
+      const msg = `HTTP ${r.status} ${r.reason || ''}`.trim().slice(0, 200);
+      out.errors.push(`${d.name || 'iPhone'} (App): ${msg}`);
+      stmts.push(r.gone
+        ? env.DB.prepare('UPDATE native_devices SET apns_token = NULL, last_error = ? WHERE id = ?').bind(`${now} ${msg}`, d.id)
+        : env.DB.prepare('UPDATE native_devices SET last_error = ? WHERE id = ?').bind(`${now} ${msg}`, d.id));
+    }
+  }));
+  if (stmts.length) await env.DB.batch(stmts);
+  return out;
+}
+
+/** Silent push: the app refreshes its widgets. Best effort, no logging. */
+export async function nativeRefreshWidgets(env) {
+  if (!apnsConfigured(env)) return;
+  const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
+  await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 } }, sandbox: d.apns_env === 'sandbox' })));
+}
+
+// ---------------------------------------------------------------- Live Activity (focus timer)
+const secsLeft = (st, now) => (st.status === 'running' && st.ends_at ? Math.max(0, Math.ceil((st.ends_at - now) / 1000)) : st.remaining);
+
+/** ContentState of the iOS Live Activity – keys must match FocusAttributes.ContentState (ios/Shared/Focus.swift). */
+export function laContent(st, title, every, now = Date.now()) {
+  return {
+    phase: st.phase, status: st.status,
+    endsAt: st.status === 'running' && st.ends_at ? st.ends_at / 1000 : 0,
+    remaining: secsLeft(st, now), duration: st.duration || 0,
+    task: title || '', round: st.round || 1, every: every || 4,
+  };
+}
+
+/**
+ * Brings the Live Activities on all iPhones in line with the focus state `st` (null = stopped):
+ * starts one by push where none exists yet, updates running ones, ends finished ones.
+ */
+export async function liveActivitySync(env, st) {
+  if (!apnsConfigured(env)) return;
+  const [{ results: devices }, { results: acts }] = await env.DB.batch([
+    env.DB.prepare('SELECT id, la_start_token, la_enabled, apns_env FROM native_devices'),
+    env.DB.prepare('SELECT * FROM live_activities'),
+  ]);
+  if (!devices.length) return;
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  const settings = await T.getUserSettings(env);
+  const title = st?.task_id ? (await env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first())?.title || '' : '';
+  const now = Date.now();
+  const ts = Math.floor(now / 1000);
+  const content = st ? laContent(st, title, settings.long_every, now) : null;
+  const topic = BUNDLE(env) + '.push-type.liveactivity';
+  const stmts = [];
+  const jobs = [];
+
+  for (const a of acts) {
+    const d = byId.get(a.device_id);
+    if (!d) { stmts.push(env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id)); continue; }
+    const sandbox = d.apns_env === 'sandbox';
+    if (!st || a.session_id !== st.id) {
+      if (a.push_token) {
+        const last = content && a.session_id === st?.id ? content : { phase: 'focus', status: 'ready', endsAt: 0, remaining: 0, duration: 1, task: '', round: 1, every: settings.long_every };
+        jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'end', 'content-state': last, 'dismissal-date': ts } } }));
+      }
+      stmts.push(env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id));
+    } else if (a.push_token) {
+      const aps = { timestamp: ts, event: 'update', 'content-state': content };
+      if (content.status === 'running') aps['stale-date'] = Math.ceil(content.endsAt) + 120;
+      jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps } }).then((r) => {
+        if (r.gone) return env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id).run();
+      }));
+    }
+  }
+
+  if (st) {
+    const has = new Set(acts.filter((a) => a.session_id === st.id).map((a) => a.device_id));
+    for (const d of devices) {
+      if (!d.la_start_token || !d.la_enabled || has.has(d.id)) continue;
+      const mins = Math.round((st.duration || 0) / 60);
+      const aps = {
+        timestamp: ts, event: 'start',
+        'attributes-type': 'FocusAttributes', attributes: { sessionId: st.id },
+        'content-state': content,
+        alert: { title: st.phase === 'focus' ? '🍅 Fokus läuft' : '☕️ Pause läuft', body: title || `${mins} Minuten` },
+      };
+      if (content.status === 'running') aps['stale-date'] = Math.ceil(content.endsAt) + 120;
+      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, NULL, ?)').bind(d.id, st.id, nowIso()));
+      jobs.push(apnsSend(env, d.la_start_token, { type: 'liveactivity', topic, sandbox: d.apns_env === 'sandbox', payload: { aps } }).then((r) => {
+        if (r.gone) return env.DB.prepare('UPDATE native_devices SET la_start_token = NULL WHERE id = ?').bind(d.id).run();
+      }));
+    }
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  await Promise.all(jobs.map((j) => j.catch((e) => console.error('live activity', e))));
+}
+
+// ---------------------------------------------------------------- widget data & snooze
+export async function widgetData(env) {
+  const today = localNow(env.TIMEZONE).date;
+  const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
+  const [tasks, settings, focusRaw, done] = await Promise.all([
+    T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.completionsSince(env, startOfToday),
+  ]);
+  const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
+  const isEve = (t) => t.evening && t.due_date === today;
+  const sort = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort;
+  const list = tasks.filter(isToday);
+  const ordered = [...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
+  const st = focusRaw ? JSON.parse(focusRaw) : null;
+  let focus = null;
+  if (st) {
+    const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
+    focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, task_title: t?.title || null };
+  }
+  return {
+    today, open: ordered.length, done, every: settings.long_every, focus,
+    tasks: ordered.slice(0, 20).map((t) => ({
+      id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
+      overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today),
+    })),
+  };
+}
+
+async function snooze(env, { task_id, until }) {
+  const task = await T.getTask(env, task_id);
+  if (!task) throw new T.InputError('Aufgabe nicht gefunden');
+  if (until === 'tomorrow') {
+    return T.updateTask(env, task_id, { due_date: addDays(localNow(env.TIMEZONE).date, 1), evening: false });
+  }
+  // in one hour, rounded up to 5 minutes
+  const at = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3);
+  const { date, time } = localNow(env.TIMEZONE, at);
+  return T.updateTask(env, task_id, { due_date: date, due_time: time });
+}

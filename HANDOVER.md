@@ -18,11 +18,17 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 - **Struktur wie Things 3:** Eingang, Heute (inkl. „Heute Abend“), Geplant, Jederzeit, Irgendwann, Logbuch; Bereiche (`projects.is_main=1`) → Projekte (`parent_id`) → Überschriften (`headings`); Checklisten = Unteraufgaben (1 Ebene)
 - **„Wann“:** `due_date` (+ `evening=1` für Heute Abend), `someday=1` für Irgendwann, kein Datum = Jederzeit. Deadline separat (`deadline`)
 - **Todoist-Funktionen:** Priorität 1–4, Tags, Schnelleingabe in natürlicher Sprache (+ „heute abend“, „irgendwann“), Wiederholungen, Erinnerungen, Dauer, gespeicherte Filter (`filters`), Suche
-- **Fokus-Modus (Pomodoro):** `#/focus`, eigener Vollbild-Screen auf dem iPhone, Seite auf iPad/PC. Start aus der Aufgabenkarte (Timer-Symbol) oder ohne Aufgabe mit Auswahl/Neuanlage. Eine Sitzung für alle Geräte als JSON im Setting `focus`; Phasen Fokus → kurze/lange Pause (Einstellungen `focus_min`, `short_min`, `long_min`, `long_every`, `auto_break`). Phasenende verarbeitet der Cron sekundengenau (wartet im Lauf bis `ends_at`) bzw. die App beim Countdown-Ende; Compare-and-set verhindert doppelte Pushover-Nachrichten. Runden in `focus_log`. Live-Aktivität nur über iOS-Kurzbefehl (`focus_shortcut`, startet Uhr-Timer) – echte Live Activities bräuchten eine native App
+- **Fokus-Modus (Pomodoro):** `#/focus`, eigener Vollbild-Screen auf dem iPhone, Seite auf iPad/PC. Start aus der Aufgabenkarte (Timer-Symbol) oder ohne Aufgabe mit Auswahl/Neuanlage. Eine Sitzung für alle Geräte als JSON im Setting `focus`; Phasen Fokus → kurze/lange Pause (Einstellungen `focus_min`, `short_min`, `long_min`, `long_every`, `auto_break`). Phasenende verarbeitet der Cron sekundengenau (wartet im Lauf bis `ends_at`) bzw. die App beim Countdown-Ende; Compare-and-set verhindert doppelte Pushover-Nachrichten. Runden in `focus_log`. Echte Live Activity in der iOS-App (siehe unten); im Browser/PWA weiter der iOS-Kurzbefehl (`focus_shortcut`, startet Uhr-Timer)
 - **Such- und Eingabeleiste unten (alle Geräte):** ersetzt Plus-Knopf und Suche. Tippen = Live-Suche (Listen + offene Aufgaben, Treffer öffnet `#/task/<id>`); ↵ oder + legt den Text als neue Aufgabe an (Schnelleingabe-Syntax, Kontext der aktuellen Liste). Tasten `n`, `q`, `/` fokussieren sie. iPhone/iPad: Leiste wandert per `visualViewport` über die Tastatur. Einstellungen-Zahnrad oben neben „NTD’s“. Heute-Symbol = Kalenderblatt mit Tagesdatum (`P.today`)
 - **Behalten aus alter Version:** Offline-Modus (Queue für Anlegen/Abhaken, idempotente Client-IDs), Spracheingabe, Google-Kalender in Heute/Geplant, Standort-Erinnerungen (iOS-Kurzbefehl → `/hooks/location`)
 - **Pushover (empfohlen für iPhone/iPad):** Nic trägt User Key + API Token in den Einstellungen ein (gespeichert in D1-Setting `pushover`, nie im Bootstrap). Läuft parallel zu Web-Push; beim Verbinden werden iPhone/iPad-Web-Push-Geräte stumm geschaltet (`push_subscriptions.muted`) und bekommen nur bei Pushover-Ausfall Ersatz. Priorität: Deadline/Standort = hoch, P1 = Einstellung `pushover_p1` (normal/hoch/Notfall – Notfall wiederholt alle 2 Min. bis bestätigt, wird beim Abhaken/Löschen über `pushover_receipts` abgebrochen). Lokal testen mit `PUSHOVER_API` in `.dev.vars` gegen einen Mock
 - **Statistik & Wrapped:** Seite „Statistik“ (`#/stats`): erledigt heute/Woche/Monat/Jahr, Verlauf (Tage/Wochen/Monate/Jahre), nach Projekt, Wochentag/Tageszeit, Fokuszeit (heute/Woche/Monat/gesamt, Verlauf, Aufgaben mit der meisten Fokuszeit, aus `focus_log`). Grundlage ist die Tabelle `completions` (ein Eintrag je Abhaken, auch je Wiederholung; Rückgängig löscht den letzten Eintrag). Aggregation per SQL in D1 (CPU-Limit), lokale Zeit über Zeitzonen-Segmente (`src/stats.js`). Monatsrückblick „NTD’s Wrapped“ als Story (`#/wrapped/YYYY-MM`); der Cron schickt am 1. um 09:00 (Berlin) einmalig eine Push/Pushover-Nachricht für den Vormonat (Setting `wrapped_announced`), nur wenn etwas erledigt oder mindestens 1 Min. fokussiert wurde. Das Wrapped hat zwei Fokus-Slides (Fokuszeit mit Runden, Aufgaben mit der meisten Fokuszeit); `get_stats` liefert auch Fokus-Minuten
+- **Native iOS-App (`ios/`, seit 12/2026):** SwiftUI-Hülle um die Web-App (WKWebView mit App-Bound Domain → Service Worker/Offline bleiben), Bundle `de.callmeniclas.ntd`, Widgets `de.callmeniclas.ntd.widgets`, iOS 17.2+. Projekt per XcodeGen (`ios/project.yml`), gebaut auf GitHub (`.github/workflows/ios.yml`, macOS-Runner, kein Mac nötig): Push auf `ios/**` + monatlich am 1. → TestFlight. Ohne Secrets nur Simulator-Build. Build-Nummer = Lauf-Nr. + 100
+  - **Login:** App öffnet `/auth/native/start?challenge=` im System-Browser-Fenster → Google → `ntd://auth?code=` → `POST /api/native/exchange {code, verifier}` → Geräte-Token (Keychain, geteilt mit Widgets über Keychain-Gruppe). Web-View holt sich per `GET /auth/native/web` (Bearer) das normale Session-Cookie. `/api/*` akzeptiert neben dem Cookie auch `Authorization: Bearer <Geräte-Token>` (Tabelle `native_devices`, nur SHA-256-Hash gespeichert)
+  - **Mitteilungen über APNs** (`src/apns.js`, ES256-JWT per WebCrypto, 40 Min. gecacht): `deliver()` schickt zuerst an die App; Setting `push_channel` = `auto` (Pushover nur, wenn die App nichts zustellen konnte), `both`, `pushover`. Buttons „Erledigt“ / „1 Std.“ / „Morgen“ (`/api/native/snooze`). Ungültige Tokens (410) werden gelöscht
+  - **Live Activity (Fokus):** `liveActivitySync()` in `src/native.js` läuft nach jeder Fokus-Änderung (Web, App, Cron): Start per Push-to-Start (`la_start_token`), Updates/Ende über die Tokens je Aktivität (`live_activities`; `push_token` NULL = Start verschickt, `''` = weggewischt → in der Sitzung kein Neustart). Buttons in der Live Activity = `LiveActivityIntent` → `POST /api/focus` mit Bearer. ContentState muss zu `ios/Shared/Focus.swift` passen (`endsAt` = Unix-Sekunden)
+  - **Widgets:** „Heute“ (abhaken direkt im Widget) und „Fokus“, Daten von `GET /api/native/widget`; Web-App meldet Änderungen über `window.webkit.messageHandlers.ntd` (`changed` → Widgets neu laden). App erkennt die Web-App am User-Agent `NTDApp/<Version>` (`NATIVE` in `app.js`): blendet Web-Push und Kurzbefehl aus, zeigt „NTD’s-App“ in den Einstellungen (Geräte, Kanal, Test)
+  - **Secrets:** GitHub Actions `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID` (App-Store-Connect-API-Key für Signierung + Upload). Cloudflare Worker `APNS_KEY_P8`, `APNS_KEY_ID`, `APPLE_TEAM_ID`. `/api/native/probe` prüft, ob der Worker APNs per HTTP/2 erreicht (`http2_ok: true`). Lokal testen: `APNS_HOST` in `.dev.vars` auf einen Mock (wrangler dev kann kein HTTP/2 zu Apple)
 - **Push (zuverlässig):** Cron claimt fällige Einträge (`sent_at` als Lease), bis 5 Versuche mit Backoff 2/4/8/16 Min., Geräte werden nur bei 404/410 gelöscht, Gesundheit je Gerät (`last_ok`, `last_error`, `fail_count`), Protokoll `push_log`; App meldet das Gerät bei jedem Start neu an, Service Worker behandelt `pushsubscriptionchange` und setzt das App-Badge
 
 ## Dateien
@@ -32,8 +38,10 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `src/api.js` | REST-API (`/api/*`), Bootstrap |
 | `src/mcp.js` | MCP-Tools für Claude (Aufgaben, Bereiche/Projekte, Überschriften, Kalender, Orte, Statistik `get_stats`) |
 | `src/tasks.js` | Datenlogik, Validierung, Wiederholungen, Erinnerungsplanung, Filter, Settings |
-| `src/notify.js` | Versand (Pushover + Web-Push, Ersatz bei Ausfall) mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
-| `src/focus.js` | Fokus-Modus: Sitzung, Phasen, Benachrichtigung am Phasenende |
+| `src/notify.js` | Versand (iOS-App + Pushover + Web-Push, Ersatz bei Ausfall) mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
+| `src/native.js` | iOS-App: Anmeldung, Geräte, APNs-Mitteilungen, Live-Activity-Sync, Widget-Daten, „Später“ |
+| `src/apns.js` | Apple Push (Token-Auth, ES256) |
+| `src/focus.js` | Fokus-Modus: Sitzung, Phasen, Benachrichtigung am Phasenende, Live-Activity-Sync |
 | `src/stats.js` | Statistik, Wrapped-Daten, Wrapped-Ankündigung am Monatsersten |
 | `src/pushover.js` | Pushover-API: verbinden/prüfen, senden, Notfall-Quittungen abbrechen |
 | `src/google.js` | Google Token, Kalender |
@@ -43,7 +51,8 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `public/css/app.css` | Styles, hell/dunkel nach System, Mobil: Listen-Startseite + Zurück |
 | `public/sw.js` | Service Worker (App-Shell-Cache, Push, Badge, Abo-Erneuerung). Bei UI-Änderungen `ntd-shell-vNN` hochzählen |
 | `public/icons/icon-v4.svg` | App-Icon (oranges N-Haken auf Blau); PNGs neu erzeugen mit `node scripts/icons.cjs` |
-| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus) |
+| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus, 0014 = iOS-App) |
+| `ios/` | Native iOS-App (SwiftUI, Widgets, Live Activity), `project.yml` für XcodeGen; `.xcodeproj` wird in CI erzeugt |
 
 ## Nics Daten
 - Bereich `🛋️fundus7` mit Projekten; `🫡Nic` (Privat)
@@ -56,5 +65,5 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 - `/api/bootstrap` = ein `DB.batch`; kein `new Intl.DateTimeFormat` in Schleifen
 
 ## Entfernt
-11/2026: Apple Health, Gewohnheiten/Streaks, Hintergrundbilder. 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1.
+11/2026: Apple Health (kommt evtl. über die iOS-App zurück), Gewohnheiten/Streaks, Hintergrundbilder. 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1.
 Alte Tabellen/Spalten bleiben liegen, werden nicht genutzt.

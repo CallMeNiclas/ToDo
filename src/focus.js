@@ -3,6 +3,7 @@
 // on the stored JSON makes sure a phase end is processed – and notified – exactly once.
 import { getSetting, getUserSettings, InputError, uid } from './tasks.js';
 import { localNow, zonedToUtc } from './time.js';
+import { liveActivitySync } from './native.js';
 
 const KEY = 'focus';
 
@@ -66,10 +67,15 @@ async function advanceIfDue(env, deliver, now = Date.now()) {
     const next = nextState(st, cfgOf(await getUserSettings(env)), now);
     if (!(await cas(env, raw, next))) continue;
     if (st.phase === 'focus') await logFocus(env, st, st.duration, true, now);
-    await notifyPhase(env, deliver, st, next);
+    await Promise.all([notifyPhase(env, deliver, st, next), syncLive(env, next)]);
     return next;
   }
   return null;
+}
+
+/** iPhone Live Activities follow every change; a failure there must never break the timer itself. */
+async function syncLive(env, st) {
+  try { await liveActivitySync(env, st); } catch (e) { console.error('live activity sync', e); }
 }
 
 export async function getFocus(env) {
@@ -81,11 +87,12 @@ export async function focusState(env) {
   const day = localNow(env.TIMEZONE).date;
   const since = zonedToUtc(day, '00:00', env.TIMEZONE).toISOString();
   const sum = 'SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log';
-  const [today, task] = await Promise.all([
+  const [today, task, title] = await Promise.all([
     env.DB.prepare(`${sum} WHERE ended_at >= ?`).bind(since).first(),
     st?.task_id ? env.DB.prepare(`${sum} WHERE task_id = ?`).bind(st.task_id).first() : null,
+    st?.task_id ? env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first() : null,
   ]);
-  return { state: st, now: Date.now(), today, task };
+  return { state: st, now: Date.now(), today, task, task_title: title?.title || null };
 }
 
 export async function focusAction(env, body = {}, deliver) {
@@ -137,6 +144,7 @@ export async function focusAction(env, body = {}, deliver) {
     }
     if (await cas(env, raw, next)) {
       if (partial) await logFocus(env, st, partial, false, now);
+      if (next !== st) await syncLive(env, next);
       return focusState(env);
     }
   }

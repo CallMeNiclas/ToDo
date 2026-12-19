@@ -43,6 +43,12 @@ function cookieAttrs(request) {
   return `; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
+/** Set-Cookie value for a fresh owner session (used by the native app's sign-in). */
+export async function sessionCookie(env, request) {
+  const token = await sign(env, { email: env.OWNER_EMAIL.toLowerCase(), exp: Date.now() + MAX_AGE * 1000 });
+  return `${COOKIE}=${token}; Max-Age=${MAX_AGE}${cookieAttrs(request)}`;
+}
+
 /** Returns {email} for a valid owner session, else null. */
 export async function getSession(request, env) {
   const s = await verify(env, getCookie(request, COOKIE));

@@ -37,6 +37,7 @@ export const USER_SETTINGS = {
   long_every: 4,               // … after every N focus rounds
   auto_break: 1,               // 1 = breaks start by themselves when a focus round ends
   focus_shortcut: '',          // iOS shortcut run when a focus round starts (Clock timer = Live Activity), '' = off
+  push_channel: 'auto',        // auto: NTD app first, Pushover only as fallback · both: app + Pushover · pushover: ignore the app
 };
 const intIn = (lo, hi) => (v) => /^\d+$/.test(v) && +v >= lo && +v <= hi;
 const SETTING_RULES = {
@@ -49,6 +50,7 @@ const SETTING_RULES = {
   long_every: intIn(1, 12),
   auto_break: (v) => v === '0' || v === '1',
   focus_shortcut: (v) => v.length <= 60,
+  push_channel: (v) => ['auto', 'both', 'pushover'].includes(v),
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();

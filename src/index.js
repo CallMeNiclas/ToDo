@@ -5,6 +5,7 @@ import { handleMcp } from './mcp.js';
 import { handleLocationHook, runDueNotifications, deliver } from './notify.js';
 import { maybeAnnounceWrapped } from './stats.js';
 import { focusCron } from './focus.js';
+import { handleNativeAuth, handleNativeApi, nativeDevice } from './native.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -100,6 +101,7 @@ async function handleDefault(request, env) {
     if (p === '/authorize') return authorize(request, env);
     if (p.startsWith('/auth/')) {
       if (p === '/auth/dev') return (await devLogin(request, env)) || new Response('Not found', { status: 404 });
+      if (p.startsWith('/auth/native/')) return handleNativeAuth(request, env);
       return handleAuth(request, env);
     }
     if (p.startsWith('/hooks/location')) return handleLocationHook(request, env);
@@ -109,7 +111,10 @@ async function handleDefault(request, env) {
         const origin = request.headers.get('Origin');
         if (origin && origin !== url.origin) return Response.json({ error: 'bad origin' }, { status: 403 });
       }
-      if (!(await getSession(request, env))) return Response.json({ error: 'unauthorized' }, { status: 401 });
+      if (p.startsWith('/api/native/')) return handleNativeApi(request, env);
+      // the iOS app (widgets, Live Activity buttons, notification actions) uses its device token
+      const authed = request.headers.has('Authorization') ? await nativeDevice(request, env) : await getSession(request, env);
+      if (!authed) return Response.json({ error: 'unauthorized' }, { status: 401 });
       return handleApi(request, env);
     }
     return env.ASSETS.fetch(request);

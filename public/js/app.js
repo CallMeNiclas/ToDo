@@ -84,6 +84,12 @@ let queue = store.get('queue', []);
 const saveQueue = () => store.set('queue', queue);
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+// NTD iOS app (WKWebView): user agent ends with "NTDApp/<version>", messages go to the Swift side
+const NATIVE = /NTDApp\//.test(navigator.userAgent);
+const bridge = (msg) => { try { window.webkit?.messageHandlers?.ntd?.postMessage(msg); } catch { /* not in the app */ } };
+// called by the app (ntd://add, widget "+")
+window.ntdNative = { focusOmni: () => { const i = document.getElementById('omni-in'); if (i) i.focus(); } };
+
 async function api(path, { method = 'GET', body } = {}) {
   let res;
   try {
@@ -93,9 +99,14 @@ async function api(path, { method = 'GET', body } = {}) {
     throw new OfflineError('Keine Verbindung');
   }
   setOnline(true);
-  if (res.status === 401) { showLogin(); throw new Error('Nicht angemeldet'); }
+  if (res.status === 401) {
+    if (NATIVE) bridge({ type: 'reauth' }); // the app signs the web view in again with its device token
+    else showLogin();
+    throw new Error('Nicht angemeldet');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Fehler ' + res.status);
+  if (NATIVE && method !== 'GET') bridge({ type: 'changed' }); // widgets refresh
   return data;
 }
 function setOnline(on) { if (net.online !== on) { net.online = on; renderSync(); } }
@@ -1207,7 +1218,7 @@ async function focusDo(action, extra = {}) {
 function runFocusShortcut(st) {
   const name = (S.settings.focus_shortcut || '').trim();
   const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (name && ios) location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${Math.max(1, Math.round(fLeft(st) / 60))}`;
+  if (name && ios && !NATIVE) location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(name)}&input=text&text=${Math.max(1, Math.round(fLeft(st) / 60))}`;
 }
 async function focusWith(id) {
   if (S.focus && S.focus.status !== 'ready') await focusDo('task', { task_id: id });
@@ -1910,10 +1921,13 @@ async function viewSettings() {
   const s = S.settings;
   const perm = pushSupported() ? Notification.permission : 'unsupported';
   page(header('gear', 'var(--muted)', 'Einstellungen') + `
+  <div class="set" id="app-set"${NATIVE ? '' : ' hidden'}><h2>NTD’s-App <small style="font-weight:500;color:var(--muted)">iPhone & iPad</small></h2>
+    <div id="app-box"><small style="color:var(--muted)">Lädt …</small></div>
+  </div>
   <div class="set"><h2>Pushover <small style="font-weight:500;color:var(--muted)">empfohlen für iPhone & iPad</small></h2>
     <div id="po-box"><small style="color:var(--muted)">Lädt …</small></div>
   </div>
-  <div class="set"><h2>Web-Push</h2>
+  <div class="set"${NATIVE ? ' hidden' : ''}><h2>Web-Push</h2>
     <p>Benachrichtigungen über Browser bzw. Home-Bildschirm-App. Jedes Gerät meldet sich bei jedem Öffnen selbst neu an; fehlgeschlagene Nachrichten werden bis zu 5× neu versucht. Stumm geschaltete Geräte bekommen nur dann etwas, wenn Pushover ausfällt.</p>
     ${isIos && !standalone ? '<p class="status warn">iPhone/iPad: Push gibt es nur, wenn NTD’s über „Zum Home-Bildschirm“ geöffnet wird.</p>' : ''}
     <div class="row"><label>Dieses Gerät (${esc(deviceName())})</label>${perm === 'unsupported' ? '<span class="status bad">nicht unterstützt</span>' : perm === 'denied' ? '<span class="status bad">blockiert – in den Systemeinstellungen erlauben</span>' : sub ? `<span class="status ok">aktiv</span><button class="btn sm" data-act="push-test-me">Test</button>` : `<button class="btn sm blue" data-act="push-on">Push aktivieren</button>`}</div>
@@ -1931,13 +1945,14 @@ async function viewSettings() {
     <div class="row"><label>Lange Pause</label>${minSelect('long_min', [10, 15, 20, 30])}</div>
     <div class="row"><label>Lange Pause nach</label><select class="field" data-setting="long_every" style="width:auto">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+s.long_every === n ? 'selected' : ''}>${n} Runden</option>`).join('')}</select></div>
     <div class="row"><label>Pausen automatisch starten</label><select class="field" data-setting="auto_break" style="width:auto"><option value="1" ${+s.auto_break ? 'selected' : ''}>Ja</option><option value="0" ${+s.auto_break ? '' : 'selected'}>Nein</option></select></div>
-    <div class="row"><label>Kurzbefehl beim Start</label><input class="field" data-setting="focus_shortcut" value="${esc(s.focus_shortcut || '')}" placeholder="aus – z. B. NTD Fokus" maxlength="60" style="flex:1;min-width:0"></div>
+    ${NATIVE ? '<p>Die App zeigt den Timer automatisch als Live-Aktivität auf dem Sperrbildschirm und in der Dynamic Island – auch wenn du den Fokus am PC startest.</p>' : `<div class="row"><label>Kurzbefehl beim Start</label><input class="field" data-setting="focus_shortcut" value="${esc(s.focus_shortcut || '')}" placeholder="aus – z. B. NTD Fokus" maxlength="60" style="flex:1;min-width:0"></div>
     <details><summary>Live-Aktivität auf Sperrbildschirm & Dynamic Island (iPhone)</summary><ol>
       <li>App <b>Kurzbefehle</b> → <b>+</b> → Name <b>NTD Fokus</b>.</li>
       <li>Aktion <b>„Timer starten“</b> hinzufügen → Einheit <b>Minuten</b> → als Wert <b>„Kurzbefehleingabe“</b> wählen.</li>
       <li>Optional: Aktion <b>„Fokus festlegen“</b> → z. B. <b>Arbeiten</b> einschalten.</li>
       <li>Oben <b>NTD Fokus</b> eintragen.</li></ol>
-      <p>Beim Start springt iOS kurz in die Kurzbefehle-App, danach läuft der Uhr-Timer als Live-Aktivität. Pausieren oder Beenden in NTD’s stoppt diesen Timer nicht – das geht direkt in der Live-Aktivität.</p></details>
+      <p>Beim Start springt iOS kurz in die Kurzbefehle-App, danach läuft der Uhr-Timer als Live-Aktivität. Pausieren oder Beenden in NTD’s stoppt diesen Timer nicht – das geht direkt in der Live-Aktivität.</p>
+      <p>Mit der NTD’s-App geht das automatisch und ohne Kurzbefehl.</p></details>`}
   </div>
   <div class="set"><h2>Google Kalender</h2>
     <div class="row"><label>${S.google ? '<span class="status ok">verbunden</span>' : '<span class="status bad">nicht verbunden</span>'}</label><a class="btn sm" href="/auth/login?reconnect=1&next=/%23/settings">${S.google ? 'Neu verbinden' : 'Verbinden'}</a></div>
@@ -1954,6 +1969,26 @@ async function viewSettings() {
   <div class="set"><h2>Konto</h2><div class="row"><label>${esc(S.email)}</label><a class="btn sm" href="/auth/logout">Abmelden</a></div></div>`);
   api('/location-token').then((d) => { if ($('#hook-url')) { $('#hook-url').textContent = d.url; $('#hook-token').textContent = d.token; } }).catch(() => {});
   loadPushStatus(sub?.endpoint);
+  loadAppStatus();
+}
+
+// ---------------------------------------------------------------- NTD iOS app: devices, channel, test
+async function loadAppStatus() {
+  const box = $('#app-box');
+  if (!box) return;
+  let st;
+  try { st = await api('/native/devices'); } catch { return; }
+  if (!st.devices.length && !NATIVE) return; // nothing to show in the browser yet
+  $('#app-set').hidden = false;
+  const fmt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–');
+  const ch = S.settings.push_channel || 'auto';
+  box.innerHTML = `${st.configured ? '' : '<p class="status warn">Server: Apple-Push-Schlüssel fehlt noch (APNS_KEY_P8, APNS_KEY_ID, APPLE_TEAM_ID) – bis dahin laufen Mitteilungen weiter über Pushover.</p>'}
+    <div class="devlist">${st.devices.map((d) => {
+      const health = !d.push ? '<span class="status warn">Mitteilungen aus</span>' : d.last_ok && (!d.last_error || d.last_error < d.last_ok) ? '<span class="status ok">ok</span>' : d.last_error ? '<span class="status bad">Fehler</span>' : '<span class="status warn">noch nicht getestet</span>';
+      return `<div class="dev"><div class="d1">${esc(d.name || 'iPhone')} ${health}<small>${d.app_version ? `App ${esc(d.app_version)} · ` : ''}Live-Aktivität ${d.live ? 'an' : 'aus'} · zuletzt gesehen ${fmt(d.last_seen)} · zuletzt zugestellt ${fmt(d.last_ok)}${d.last_error ? ` · Fehler: ${esc(d.last_error.slice(25, 100))}` : ''}</small></div><button class="btn sm" data-appdel="${esc(d.id)}" aria-label="Gerät entfernen">Entfernen</button></div>`;
+    }).join('') || '<div class="dev"><small>Noch kein Gerät angemeldet.</small></div>'}</div>
+    <div class="row"><label>Mitteilungen über</label><select class="field" data-setting="push_channel" style="width:auto">${[['auto', 'App, Pushover nur als Ersatz'], ['both', 'App und Pushover'], ['pushover', 'Nur Pushover']].map(([v, l]) => `<option value="${v}" ${ch === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="row"><label>Test an die App</label><div style="display:flex;gap:6px">${NATIVE ? '<button class="btn sm" data-act="app-notif">iOS-Einstellungen</button>' : ''}<button class="btn sm" data-act="app-test">Test</button></div></div>`;
 }
 let lastEndpoint;
 async function loadPushStatus(myEndpoint = lastEndpoint) {
@@ -2166,12 +2201,22 @@ function bindGlobal() {
         toast(r.error || (r.ok ? 'An Pushover übergeben ✅' : r.errors?.[0] || 'Fehlgeschlagen'));
         return loadPushStatus();
       }
+      if (k === 'app-test') {
+        a.disabled = true;
+        const r = await api('/native/test', { method: 'POST' }).catch((err) => ({ error: err.message }));
+        a.disabled = false;
+        toast(r.error || (r.ok ? `An ${r.ok} Gerät${r.ok > 1 ? 'e' : ''} zugestellt ✅` : r.errors?.[0] || (r.devices ? 'Nicht zugestellt' : 'Kein Gerät mit Mitteilungen')));
+        return loadAppStatus();
+      }
+      if (k === 'app-notif') return bridge({ type: 'notificationSettings' });
       if (k === 'po-off') {
         if (!confirm('Pushover trennen? Web-Push ist dann wieder auf allen Geräten aktiv.')) return;
         await api('/pushover', { method: 'DELETE' }).catch((err) => toast(err.message));
         return loadPushStatus();
       }
     }
+    const ad = el.closest('[data-appdel]');
+    if (ad) { if (!confirm('Gerät entfernen? Die App muss sich dort dann neu anmelden.')) return; await api('/native/devices/' + ad.dataset.appdel, { method: 'DELETE' }).catch((err) => toast(err.message)); return loadAppStatus(); }
     const mu = el.closest('[data-mute]');
     if (mu) { await api('/push/mute', { method: 'POST', body: { endpoint: mu.dataset.mute, muted: mu.dataset.muted === '1' } }).catch((err) => toast(err.message)); return loadPushStatus(); }
     const pt = el.closest('[data-pushtest]');

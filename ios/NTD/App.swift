@@ -50,6 +50,10 @@ struct RootView: View {
             case .active:
                 web.becameActive()
                 Registration.shared.sync()
+                if session.token != nil {
+                    // bring Live Activities in line with the server (missed pushes, ended sessions)
+                    Task { if let r = try? await API.json("/focus") { await FocusSync.apply(r) } }
+                }
             case .background:
                 WidgetCenter.shared.reloadAllTimelines()
             default:

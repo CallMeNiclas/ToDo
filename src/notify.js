@@ -12,6 +12,7 @@ import { ensureSetting, getTask, getSetting, getUserSettings, listOpenTasks, Inp
 import { sendPushover, cleanupReceipts, getPushover } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
+import { nativeAlert } from './native.js';
 
 export async function getVapid(env) {
   return JSON.parse(await ensureSetting(env, 'vapid', async () => JSON.stringify(await generateVapidKeys())));
@@ -79,8 +80,31 @@ async function pushoverPriority(env, task, kind) {
   return 0;
 }
 
-/** Delivers one message over all channels: Pushover + web push (+ web push fallback to muted devices). */
-export async function deliver(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
+/**
+ * Delivers one message over all channels: NTD iOS app (APNs), Pushover, web push (+ web push fallback to muted devices).
+ * Setting push_channel: 'auto' – when the app received it, Pushover is skipped (it stays the fallback);
+ * 'both' – app and Pushover; 'pushover' – the app is left out.
+ */
+export async function deliver(env, msg) {
+  const { push_channel: channel } = await getUserSettings(env);
+  const app = channel === 'pushover' ? null : await nativeAlert(env, msg)
+    .catch((e) => ({ devices: 1, ok: 0, gone: 0, retryable: 1, errors: [`App: ${e.message || e}`] }));
+  if (channel === 'auto' && app?.ok) {
+    // desktop browsers (not muted) still get their web push
+    const web = await pushAll(env, { title: msg.title, body: msg.body, tag: msg.tag, url: msg.path || '/', badge: msg.badge }, { muted: 'exclude' });
+    merge(web, app);
+    web.app = true;
+    return web;
+  }
+  const res = await deliverClassic(env, msg);
+  if (app?.devices) {
+    merge(res, app);
+    if (app.ok) res.app = true;
+  }
+  return res;
+}
+
+async function deliverClassic(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
   const origin = (await getSetting(env, 'origin')) || '';
   const payload = { title, body, tag, url: path, badge };
   const [po, web] = await Promise.all([

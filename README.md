@@ -10,6 +10,7 @@ Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 - **Statistik:** erledigte Aufgaben pro Tag, Woche, Monat, Jahr und Projekt, dazu Fokuszeit; monatliches „NTD’s Wrapped“ (inkl. Fokuszeit) am 1. um 9 Uhr
 - **Fokus-Modus:** Pomodoro-Timer mit Aufgabe, eigener Fokus-Screen, Pushover am Ende jeder Phase
 - **Offline:** Anlegen und Abhaken ohne Netz, Abgleich danach
+- **iOS-App (TestFlight):** native Hülle mit echter Live Activity / Dynamic Island für den Fokus-Timer, Mitteilungen mit „Erledigt“/„Später“, Widgets „Heute“ und „Fokus“; gebaut auf GitHub Actions ohne Mac (`ios/`)
 - **Claude:** MCP-Server unter `/mcp` mit OAuth (Google-Login des Besitzers)
 
 Einrichtung: siehe [SETUP.md](SETUP.md).
@@ -27,6 +28,8 @@ Einrichtung: siehe [SETUP.md](SETUP.md).
 | `src/pushover.js` | Pushover-Anbindung |
 | `src/stats.js` | Statistik und Monatsrückblick |
 | `src/focus.js` | Fokus-Modus (Pomodoro) |
+| `src/native.js`, `src/apns.js` | iOS-App: Anmeldung, Apple Push, Live Activity, Widgets |
 | `src/google.js` | Google Login, Kalender |
 | `public/` | Oberfläche (PWA) |
+| `ios/` | Native iOS-App (SwiftUI, XcodeGen) |
 | `migrations/` | D1-Datenbankschema |
