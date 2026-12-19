@@ -324,7 +324,7 @@ function parseRoute() {
   const arg = rest.join('/');
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
-  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'search', 'settings'].includes(name)) return { name, arg };
+  if (['home', 'inbox', 'today', 'upcoming', 'anytime', 'someday', 'logbook', 'stats', 'settings'].includes(name)) return { name, arg };
   if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
@@ -342,6 +342,7 @@ function route() {
   }
   render();
   if (!S.expanded) $('#main').scrollTop = 0;
+  else $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -350,13 +351,14 @@ function render() {
   renderSide();
   const r = S.route;
   $('#app').classList.toggle('in-list', r.name !== 'home');
-  $('#magic').style.display = ['settings', 'logbook', 'stats', 'wrapped'].includes(r.name) ? 'none' : '';
+  $('#omni').hidden = r.name === 'wrapped';
   if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
-  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), search: viewSearch, settings: viewSettings, stats: viewStats, wrapped: () => { viewStats(); openWrapped(r.arg); } };
+  const views = { home: () => {}, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, someday: viewSomeday, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span><span data-sync></span>`;
   (views[r.name] || viewToday)();
   renderSync();
   document.title = (LISTS[r.name]?.label || (r.name === 'project' ? project(r.arg)?.name : '') || "NTD’s") + " · NTD’s";
+  if (document.activeElement?.id === 'omni-in') omniRender();
   const c = counts();
   if ('setAppBadge' in navigator) (c.today ? navigator.setAppBadge(c.today) : navigator.clearAppBadge()).catch?.(() => {});
 }
@@ -373,7 +375,7 @@ function renderSide() {
   };
   const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${ic(LISTS[k].icon, `color:${LISTS[k].color}`)}<span class="name">${LISTS[k].label}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
-  let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s</div>
+  let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}</div>
     <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('someday')}${item('logbook')}${item('stats')}</div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
@@ -383,7 +385,7 @@ function renderSide() {
   if (S.filters.length) html += `<div class="nav-head">Filter</div><div class="nav-group">${S.filters.map((f) => `<a class="nav-item${act('filter', f.id)}" href="#/filter/${f.id}">${ic('funnel', `color:${esc(f.color)}`)}<span class="name">${esc(f.name)}</span></a>`).join('')}</div>`;
   const labels = allLabels();
   if (labels.length) html += `<div class="nav-head">Tags</div><div class="nav-group">${labels.map((l) => `<a class="nav-item${act('tag', l)}" href="#/tag/${encodeURIComponent(l)}">${ic('tag', 'color:var(--muted)')}<span class="name">${esc(l)}</span></a>`).join('')}</div>`;
-  html += `<div class="side-foot"><button class="btn sm" data-act="new-list">${ic('plus')}Neue Liste</button><a class="iconbtn" href="#/search" aria-label="Suche">${ic('search')}</a><a class="iconbtn" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
+  html += `<div class="side-foot"><button class="btn sm" data-act="new-list">${ic('plus')}Neue Liste</button></div>
     <div style="padding:6px 10px 0"><span data-sync></span></div>`;
   $('#side').innerHTML = html;
   renderSync();
@@ -565,24 +567,6 @@ function viewFilter(id) {
   if (!f) return page(emptyState('funnel', 'var(--muted)', 'Filter nicht gefunden'));
   const list = sortTasks(top().filter((t) => matchFilter(t, f.query)));
   page(header('funnel', f.color, f.name, { actions: `<button class="iconbtn" data-act="edit-filter" data-id="${id}" aria-label="Filter bearbeiten">${ic('more')}</button>`, sub: `${list.length} Aufgabe${list.length === 1 ? '' : 'n'}` }) + (list.length ? rows(list) : emptyState('funnel', f.color, 'Keine passenden Aufgaben')));
-}
-
-function viewSearch() {
-  const q = S.route.arg || '';
-  page(header('search', 'var(--muted)', 'Suche') + `<div class="field" style="display:flex;align-items:center;gap:8px;margin:6px 0 16px">${ic('search', 'color:var(--muted)')}<input id="search-in" placeholder="Aufgaben, Notizen, Tags, Projekte …" value="${esc(q)}" style="flex:1" enterkeyhint="search"></div><div id="search-res"></div>`);
-  const inp = $('#search-in');
-  const run = () => {
-    const v = inp.value.trim().toLowerCase();
-    history.replaceState(null, '', '#/search' + (v ? '/' + encodeURIComponent(inp.value.trim()) : ''));
-    S.route.arg = inp.value.trim();
-    const words = v.split(/\s+/).filter(Boolean);
-    const hit = (t) => words.every((w) => `${t.title} ${t.notes} ${t.labels.join(' ')} ${projectPath(t.project_id)}`.toLowerCase().includes(w));
-    const list = words.length ? sortTasks(top().filter(hit)) : [];
-    $('#search-res').innerHTML = words.length ? (list.length ? rows(list) : '<div class="empty">Nichts gefunden</div>') : '';
-  };
-  inp.addEventListener('input', run);
-  run();
-  if (!isMobile() || !q) setTimeout(() => inp.focus(), 30);
 }
 
 // ---------------------------------------------------------------- task row & card
@@ -1017,7 +1001,7 @@ function defaultsFor() {
   return {};
 }
 function quickEntry(defaults = defaultsFor()) {
-  const ctxLabel = [defaults.when === 'today' ? '★ Heute' : defaults.when === 'evening' ? '🌙 Heute Abend' : defaults.when === 'someday' ? 'Irgendwann' : DATE_RE.test(defaults.when || '') ? relShort(defaults.when) : '',
+  const ctxLabel = [defaults.when === 'today' ? 'Heute' : defaults.when === 'evening' ? '🌙 Heute Abend' : defaults.when === 'someday' ? 'Irgendwann' : DATE_RE.test(defaults.when || '') ? relShort(defaults.when) : '',
     defaults.project_id ? projectPath(defaults.project_id) : '', defaults.heading_id ? S.headings.find((h) => h.id === defaults.heading_id)?.title : '', ...(defaults.labels || [])].filter(Boolean).join(' · ');
   const el = pop(`<div class="qe"><div class="qe-in"><span class="cb"></span><input id="qe-title" placeholder="Neue Aufgabe" autocomplete="off" enterkeyhint="done">${SR ? `<button class="mic" id="qe-mic" aria-label="Spracheingabe">${ic('mic')}</button>` : ''}</div>
     <textarea id="qe-notes" class="c-notes" rows="1" placeholder="Notizen" style="margin-left:28px"></textarea>
@@ -1031,39 +1015,169 @@ function quickEntry(defaults = defaultsFor()) {
   const save = async () => {
     const raw = inp.value.trim();
     if (!raw) return closePop();
-    const { tokens: _t, ...p } = parseEntry(raw);
-    const input = { ...defaults, ...p, title: p.title || raw, notes: $('#qe-notes', el).value };
-    if (p.due_date && !p.when) { delete input.when; }
-    if (defaults.labels && p.labels) input.labels = [...new Set([...defaults.labels, ...p.labels])];
-    if (p.project_id && !defaults.heading_id) delete input.heading_id;
+    const notes = $('#qe-notes', el).value;
     closePop();
-    try {
-      const t = await createTask(input);
-      render();
-      toast(t._pending ? `„${t.title}“ offline gespeichert` : `„${t.title}“ hinzugefügt`, t._pending ? '' : 'Öffnen', () => expand(t.id));
-    } catch (e) { toast(e.message); }
+    await createFromText(raw, defaults, notes);
   };
   $('#qe-save', el).addEventListener('click', save);
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
   el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closePop(); });
   const mic = $('#qe-mic', el);
-  if (mic) {
-    let rec = null;
-    mic.addEventListener('click', () => {
-      if (rec) return rec.stop();
-      rec = new SR();
-      rec.lang = 'de-DE'; rec.interimResults = true;
-      const base = inp.value.trim();
-      mic.classList.add('on');
-      rec.onresult = (e) => { inp.value = (base ? base + ' ' : '') + [...e.results].map((r) => r[0].transcript).join(' ').replace(/[.!?]+$/, ''); tokens(); };
-      rec.onerror = (e) => { if (e.error === 'not-allowed') toast('Mikrofon nicht erlaubt'); };
-      rec.onend = () => { rec = null; mic.classList.remove('on'); inp.focus(); };
-      try { rec.start(); } catch { rec = null; mic.classList.remove('on'); }
-    });
-  }
+  if (mic) bindMic(mic, inp, tokens);
   setTimeout(() => inp.focus(), 30);
 }
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+async function createFromText(raw, defaults = {}, notes = '') {
+  const { tokens: _t, ...p } = parseEntry(raw);
+  const input = { ...defaults, ...p, title: p.title || raw, notes };
+  if (p.due_date && !p.when) delete input.when;
+  if (defaults.labels && p.labels) input.labels = [...new Set([...defaults.labels, ...p.labels])];
+  if (p.project_id && !defaults.heading_id) delete input.heading_id;
+  try {
+    const t = await createTask(input);
+    render();
+    toast(t._pending ? `„${t.title}“ offline gespeichert` : `„${t.title}“ hinzugefügt`, t._pending ? '' : 'Öffnen', () => go('#/task/' + t.id));
+    return t;
+  } catch (e) { toast(e.message); }
+}
+function bindMic(btn, inp, onChange) {
+  let rec = null;
+  btn.addEventListener('click', () => {
+    if (rec) return rec.stop();
+    rec = new SR();
+    rec.lang = 'de-DE'; rec.interimResults = true;
+    const base = inp.value.trim();
+    btn.classList.add('on');
+    rec.onresult = (e) => { inp.value = (base ? base + ' ' : '') + [...e.results].map((r) => r[0].transcript).join(' ').replace(/[.!?]+$/, ''); onChange(); };
+    rec.onerror = (e) => { if (e.error === 'not-allowed') toast('Mikrofon nicht erlaubt'); };
+    rec.onend = () => { rec = null; btn.classList.remove('on'); inp.focus(); };
+    try { rec.start(); } catch { rec = null; btn.classList.remove('on'); }
+  });
+}
+
+// ---------------------------------------------------------------- omnibar: search and add in one bar at the bottom
+const OMNI = { items: [], active: -1 };
+function omniInit() {
+  $('#omni').innerHTML = `<div class="omni-wrap"><div class="omni-panel" id="omni-panel" hidden></div>
+    <div class="omni-bar">${ic('search')}<input id="omni-in" placeholder="Suchen oder neue Aufgabe" autocomplete="off" enterkeyhint="done" aria-label="Suchen oder neue Aufgabe">
+      <button class="omni-btn" id="omni-x" aria-label="Eingabe leeren" hidden>${ic('x')}</button>
+      ${SR ? `<button class="omni-btn" id="omni-mic" aria-label="Spracheingabe">${ic('mic')}</button>` : ''}
+      <button class="omni-add" id="omni-add" aria-label="Neue Aufgabe">${ic('plus')}</button></div></div>`;
+  const omni = $('#omni'), inp = $('#omni-in'), panel = $('#omni-panel');
+  const mark = () => $$('[data-oi]', panel).forEach((b, i) => b.classList.toggle('on', i === OMNI.active));
+  inp.addEventListener('input', () => { OMNI.active = -1; omniRender(); });
+  const setOpen = (on) => { omni.classList.toggle('focus', on); document.documentElement.classList.toggle('omni-open', on); };
+  inp.addEventListener('focus', () => { setOpen(true); omniRender(); });
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) { setOpen(false); omniRender(); } }, 120));
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!OMNI.items.length) return;
+      e.preventDefault();
+      const n = OMNI.items.length;
+      OMNI.active = (OMNI.active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      mark();
+      $$('[data-oi]', panel)[OMNI.active]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      if (!inp.value.trim()) return inp.blur();
+      omniActivate(OMNI.active, { keep: true });
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (inp.value) { inp.value = ''; omniRender(); } else inp.blur();
+    }
+  });
+  omni.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // keep focus in the field
+  $('#omni-x').addEventListener('click', () => { inp.value = ''; OMNI.active = -1; inp.focus(); omniRender(); });
+  $('#omni-add').addEventListener('click', () => { if (inp.value.trim()) omniActivate(OMNI.items.length - 1); else inp.focus(); });
+  panel.addEventListener('click', (e) => { const b = e.target.closest('[data-oi]'); if (b) omniActivate(Number(b.dataset.oi)); });
+  if (SR) bindMic($('#omni-mic'), inp, () => { OMNI.active = -1; omniRender(); });
+  document.addEventListener('pointerdown', (e) => { if (document.activeElement === inp && !e.target.closest('#omni')) inp.blur(); });
+  // iPhone/iPad: keep the bar above the on-screen keyboard
+  const vv = window.visualViewport;
+  if (vv) {
+    const root = document.documentElement;
+    const upd = () => {
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      root.style.setProperty('--kb', kb + 'px');
+      root.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+      root.style.setProperty('--vvtop', Math.round(vv.offsetTop) + 'px');
+      root.classList.toggle('kb', kb > 60);
+    };
+    vv.addEventListener('resize', upd);
+    vv.addEventListener('scroll', upd);
+    upd();
+  }
+}
+function hl(text, words) {
+  words = words.filter((w) => w.length > 1);
+  if (!words.length) return esc(text);
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  return text.split(re).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+}
+function whenText(w) {
+  return w === 'today' ? 'Heute' : w === 'evening' ? 'Heute Abend' : w === 'someday' ? 'Irgendwann' : DATE_RE.test(w || '') ? relShort(w) : '';
+}
+function omniRender() {
+  const inp = $('#omni-in'), panel = $('#omni-panel');
+  if (!inp) return;
+  const raw = inp.value.trim();
+  $('#omni-x').hidden = !raw;
+  if (document.activeElement !== inp) { panel.hidden = true; return; }
+  const d = defaultsFor();
+  const target = [whenText(d.when), d.project_id ? projectPath(d.project_id) : '', ...(d.labels || []).map((l) => '@' + l)].filter(Boolean);
+  if (!raw) {
+    OMNI.items = [];
+    panel.innerHTML = `<div class="omni-hint"><div><b>Suchen:</b> einfach lostippen</div><div><b>Neue Aufgabe:</b> Text eingeben, dann ↵ oder ${ic('plus')}</div>
+      <div class="ex">z. B. „Zahnarzt morgen 15 Uhr p1 #Privat @telefon“</div>${target.length ? `<div class="ex">Landet in: ${esc(target.join(' · '))}</div>` : ''}</div>`;
+    panel.hidden = false;
+    return;
+  }
+  const words = raw.toLowerCase().split(/\s+/).filter(Boolean);
+  const has = (str) => words.every((w) => str.toLowerCase().includes(w));
+  const lists = [
+    ...Object.entries(LISTS).map(([k, v]) => ({ name: v.label, href: '#/' + k, icon: ic(v.icon, `color:${v.color}`) })),
+    ...S.projects.filter((p) => p.id !== 'inbox').map((p) => ({ name: projectPath(p.id), href: `#/${p.is_main ? 'area' : 'project'}/${p.id}`, icon: p.is_main ? ic('cube', 'color:var(--muted)') : pie(p.color || 'var(--blue)', 0, 0) })),
+    ...S.filters.map((f) => ({ name: f.name, href: '#/filter/' + f.id, icon: ic('funnel', `color:${esc(f.color)}`) })),
+    ...allLabels().map((l) => ({ name: l, href: '#/tag/' + encodeURIComponent(l), icon: ic('tag', 'color:var(--muted)') })),
+  ].filter((l) => has(l.name)).slice(0, 4);
+  const inTitle = (t) => has(t.title);
+  const tasks = sortTasks(top().filter((t) => has(`${t.title} ${t.notes || ''} ${t.labels.join(' ')} ${projectPath(t.project_id)}`))).sort((a, b) => inTitle(b) - inTitle(a)).slice(0, 25);
+  const p = parseEntry(raw);
+  const chips = p.tokens.map((t) => t.label);
+  if (d.when && !p.when && !p.due_date) chips.push(whenText(d.when));
+  if (d.project_id && !p.project_id) chips.push(projectPath(d.project_id));
+  for (const l of d.labels || []) if (!(p.labels || []).includes(l)) chips.push('@' + l);
+  if (!p.project_id && !d.project_id && !p.due_date && !p.when && !d.when) chips.push('Eingang');
+  let i = 0;
+  let list = '';
+  if (lists.length) list += `<div class="omni-sec">Listen</div>` + lists.map((l) => `<button class="omni-item" data-oi="${i++}">${l.icon}<span class="tx"><span class="t">${hl(l.name, words)}</span></span></button>`).join('');
+  list += `<div class="omni-sec">${tasks.length ? 'Aufgaben' : lists.length ? 'Keine passende Aufgabe' : 'Nichts gefunden'}</div>`;
+  list += tasks.map((t) => {
+    const w = whenLabel(t);
+    const meta = [t.project_id && t.project_id !== 'inbox' ? esc(projectPath(t.project_id)) : 'Eingang', w ? `${ic(w.icon)}${esc(w.text)}` : ''].filter(Boolean).join('<span class="dot">·</span>');
+    return `<button class="omni-item" data-oi="${i++}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${meta}</span></span></button>`;
+  }).join('');
+  const create = `<button class="omni-item omni-new" data-oi="${i}"><span class="plus">${ic('plus')}</span><span class="tx"><span class="t">„${esc(p.title || raw)}“ hinzufügen</span>${chips.length ? `<span class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</span>` : ''}</span><span class="key">↵</span></button>`;
+  OMNI.items = [...lists.map((l) => ({ href: l.href })), ...tasks.map((t) => ({ href: '#/task/' + t.id })), { create: true }];
+  if (OMNI.active < 0 || OMNI.active >= OMNI.items.length) OMNI.active = OMNI.items.length - 1;
+  panel.innerHTML = `<div class="omni-list">${list}</div><div class="omni-foot">${create}</div>`;
+  $$('[data-oi]', panel).forEach((b, k) => b.classList.toggle('on', k === OMNI.active));
+  panel.hidden = false;
+}
+async function omniActivate(i, { keep = false } = {}) {
+  const it = OMNI.items[i];
+  const inp = $('#omni-in');
+  if (!it) return;
+  if (it.href) { inp.value = ''; inp.blur(); omniRender(); go(it.href); return; }
+  const raw = inp.value.trim();
+  if (!raw) return;
+  const defaults = defaultsFor();
+  inp.value = '';
+  OMNI.active = -1;
+  if (!keep) inp.blur();
+  omniRender();
+  await createFromText(raw, defaults);
+}
 
 // ---------------------------------------------------------------- lists: new project / area / filter, menus
 function formPop(title, fields, { ok = 'Sichern', danger } = {}) {
@@ -1590,7 +1704,7 @@ function bindGlobal() {
   document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') chartTip(e); });
   let rz;
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => $$('.chart').forEach((c) => c._redraw?.()), 150); });
-  $('#magic').addEventListener('click', () => quickEntry());
+  omniInit();
   window.addEventListener('resize', () => { const r = parseRoute(); if (!location.hash && r.name !== S.route.name) route(); });
 
   document.addEventListener('input', (e) => {
@@ -1629,8 +1743,7 @@ function bindGlobal() {
     if (e.key === 'Escape') { if ($('.scrim')) return closePop(); if (S.expanded) return collapse(); }
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
     if (typing || e.metaKey || e.ctrlKey || e.altKey || $('.scrim')) return;
-    if (e.key === 'n' || e.key === 'q') { e.preventDefault(); quickEntry(); }
-    if (e.key === '/') { e.preventDefault(); go('#/search'); }
+    if (e.key === 'n' || e.key === 'q' || e.key === '/') { e.preventDefault(); $('#omni-in').focus(); }
   });
 
   document.addEventListener('click', async (e) => {
