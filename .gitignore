@@ -1,3 +1,9 @@
 node_modules
 .wrangler
 .dev.vars
+
+# iOS (Xcode-Projekt wird von XcodeGen erzeugt)
+ios/NTD.xcodeproj/
+ios/*.log
+ios/build/
+.DS_Store

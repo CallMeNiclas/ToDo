@@ -1,0 +1,126 @@
+import AuthenticationServices
+import SwiftUI
+import WidgetKit
+
+@main
+struct NTDApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var session = Session.shared
+    @StateObject private var web = WebModel.shared
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(session)
+                .environmentObject(web)
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var session: Session
+    @EnvironmentObject private var web: WebModel
+    @Environment(\.webAuthenticationSession) private var webAuth
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            if session.token == nil {
+                LoginView { Task { await session.login(using: webAuth) } }
+            } else {
+                WebView(model: web)
+                    .ignoresSafeArea()
+                    .onAppear { web.start() }
+                if web.firstLoad {
+                    SplashView()
+                        .transition(.opacity)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: web.firstLoad)
+        .onOpenURL { url in web.handle(url) }
+        .onChange(of: session.token) { _, token in
+            if token != nil {
+                web.start(force: true)
+                AppDelegate.requestNotifications()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                web.becameActive()
+                Registration.shared.sync()
+            case .background:
+                WidgetCenter.shared.reloadAllTimelines()
+            default:
+                break
+            }
+        }
+    }
+}
+
+private let brandGradient = LinearGradient(
+    colors: [Color(red: 0.23, green: 0.53, blue: 1.0), Color(red: 0.08, green: 0.27, blue: 0.77)],
+    startPoint: .top, endPoint: .bottom)
+
+struct SplashView: View {
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            Image("Logo")
+                .resizable()
+                .frame(width: 96, height: 96)
+                .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+        }
+    }
+}
+
+struct LoginView: View {
+    @EnvironmentObject private var session: Session
+    let onLogin: () -> Void
+
+    var body: some View {
+        ZStack {
+            brandGradient.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Spacer()
+                Image("Logo")
+                    .resizable()
+                    .frame(width: 112, height: 112)
+                    .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
+                Text("NTD's")
+                    .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Melde dich einmal mit deinem Google-Konto an. Danach bleibst du angemeldet.")
+                    .font(.body)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 32)
+                Spacer()
+                if let error = session.error {
+                    Text(error)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 24)
+                }
+                Button(action: onLogin) {
+                    HStack(spacing: 10) {
+                        if session.busy { ProgressView().tint(Color(red: 0.08, green: 0.27, blue: 0.77)) }
+                        Text(session.busy ? "Einen Moment …" : "Mit Google anmelden")
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(Color(red: 0.08, green: 0.27, blue: 0.77))
+                }
+                .disabled(session.busy)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
+            }
+            .frame(maxWidth: 480)
+        }
+    }
+}

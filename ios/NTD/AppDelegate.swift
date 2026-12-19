@@ -1,0 +1,154 @@
+import ActivityKit
+import UIKit
+import UserNotifications
+import WidgetKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let done = UNNotificationAction(identifier: "DONE", title: "Erledigt", options: [])
+        let later = UNNotificationAction(identifier: "LATER", title: "In 1 Stunde", options: [])
+        let tomorrow = UNNotificationAction(identifier: "TOMORROW", title: "Morgen", options: [])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "TASK", actions: [done, later, tomorrow], intentIdentifiers: [], options: []),
+        ])
+        // must start at every launch: iOS wakes the app in the background after a Live Activity was started by push
+        LiveActivityManager.shared.start()
+        if API.token != nil {
+            application.registerForRemoteNotifications()
+            Registration.shared.sync()
+        }
+        return true
+    }
+
+    static func requestNotifications() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+            DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        }
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Registration.shared.update(apnsToken: deviceToken.hexString)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        print("APNs registration failed:", error)
+    }
+
+    /// Silent push ("content-available"): something changed – refresh the widgets.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        WidgetCenter.shared.reloadAllTimelines()
+        completionHandler(.newData)
+    }
+
+    // MARK: notifications
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let taskId = info["task_id"] as? String
+        let path = info["path"] as? String ?? "/"
+        let action = response.actionIdentifier
+        Task {
+            switch action {
+            case "DONE":
+                if let taskId { try? await API.request("/tasks/\(taskId)/complete", method: "POST") }
+                WidgetCenter.shared.reloadAllTimelines()
+            case "LATER", "TOMORROW":
+                if let taskId { try? await API.request("/native/snooze", method: "POST", body: ["task_id": taskId, "until": action == "LATER" ? "hour" : "tomorrow"]) }
+                WidgetCenter.shared.reloadAllTimelines()
+            case UNNotificationDefaultActionIdentifier:
+                await MainActor.run { WebModel.shared.open(path: path) }
+            default:
+                break
+            }
+            completionHandler()
+        }
+    }
+}
+
+/// Tells the server how to reach this device (APNs token, Live Activity start token).
+final class Registration {
+    static let shared = Registration()
+    private let queue = DispatchQueue(label: "ntd.registration")
+    private var apnsToken: String?
+    private var startToken: String?
+
+    func update(apnsToken token: String) {
+        queue.sync { apnsToken = token }
+        sync()
+    }
+
+    func update(startToken token: String) {
+        queue.sync { startToken = token }
+        sync()
+    }
+
+    func sync() {
+        guard API.token != nil else { return }
+        var body: [String: Any] = [
+            "name": UIDevice.current.name,
+            "model": UIDevice.current.model,
+            "app_version": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")",
+            "live_activities": ActivityAuthorizationInfo().areActivitiesEnabled,
+        ]
+        queue.sync {
+            if let apnsToken { body["apns_token"] = apnsToken }
+            if let startToken { body["la_start_token"] = startToken }
+        }
+        #if DEBUG
+        body["apns_env"] = "sandbox"
+        #else
+        body["apns_env"] = "production"
+        #endif
+        Task { try? await API.request("/native/register", method: "POST", body: body) }
+    }
+}
+
+/// Observes Live Activities so the server can update / end them (push tokens per activity).
+final class LiveActivityManager {
+    static let shared = LiveActivityManager()
+    private var observed = Set<String>()
+    private let lock = NSLock()
+    private var running = false
+
+    func start() {
+        lock.lock()
+        if running { lock.unlock(); return }
+        running = true
+        lock.unlock()
+        Task {
+            for await data in Activity<FocusAttributes>.pushToStartTokenUpdates {
+                Registration.shared.update(startToken: data.hexString)
+            }
+        }
+        Task {
+            for await activity in Activity<FocusAttributes>.activityUpdates {
+                self.observe(activity)
+            }
+        }
+        for activity in Activity<FocusAttributes>.activities { observe(activity) }
+    }
+
+    private func observe(_ activity: Activity<FocusAttributes>) {
+        lock.lock()
+        let isNew = observed.insert(activity.id).inserted
+        lock.unlock()
+        guard isNew else { return }
+        let sid = activity.attributes.sessionId
+        Task {
+            for await token in activity.pushTokenUpdates {
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "push_token": token.hexString])
+            }
+        }
+        Task {
+            for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "ended": true])
+            }
+        }
+    }
+}

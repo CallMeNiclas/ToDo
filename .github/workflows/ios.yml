@@ -1,0 +1,83 @@
+# Baut die iOS-App auf GitHubs Macs.
+# - Ohne Apple-Schlüssel (Secrets): nur Prüf-Build für den Simulator.
+# - Mit Schlüsseln: signieren und direkt zu TestFlight hochladen.
+# - Monatlich neu (TestFlight-Builds laufen nach 90 Tagen ab), außerdem bei jeder Änderung unter ios/.
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  schedule:
+    - cron: '23 4 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Werkzeuge
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Prüf-Build (Simulator, ohne Signatur)
+        if: env.ASC_KEY_P8 == ''
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project NTD.xcodeproj -scheme NTD -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*(nearly matches|never used)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Signieren und zu TestFlight hochladen
+        if: env.ASC_KEY_P8 != ''
+        run: |
+          cd ios
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY"
+          BUILD=$(( ${{ github.run_number }} + 100 ))
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project NTD.xcodeproj -scheme NTD -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/NTD.xcarchive" \
+            "${AUTH[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log
+          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_TEAM_ID" ExportOptions.plist
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/NTD.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" 2>&1 | tee export.log | grep -E "error:|EXPORT (SUCCEEDED|FAILED)|Upload" || true
+          grep -q "EXPORT SUCCEEDED" export.log
+          echo "Build $BUILD ist zu TestFlight unterwegs (Verarbeitung bei Apple dauert ca. 5–15 Min.)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs bei Fehler
+        if: failure()
+        run: |
+          cd ios
+          for f in build.log archive.log export.log; do [ -f "$f" ] && { echo "=== $f"; grep -B2 -A6 -E "error:|failed" "$f" | head -150; }; done || true
+
+      # Öffentliche Repos: GitHub pausiert Zeitpläne nach 60 Tagen ohne Aktivität – hier wieder aktivieren.
+      - name: Zeitplan aktiv halten
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/ios.yml/enable" || true
