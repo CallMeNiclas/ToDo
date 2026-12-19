@@ -88,8 +88,41 @@ struct FocusActionIntent: LiveActivityIntent {
     init(action: String) { self.action = action }
 
     func perform() async throws -> some IntentResult {
-        let response = try await API.json("/focus", method: "POST", body: ["action": action])
-        await FocusSync.apply(response)
+        await Self.optimistic(action)
+        do {
+            let response = try await API.json("/focus", method: "POST", body: ["action": action])
+            await FocusSync.apply(response)
+        } catch {
+            // no network / server error: undo the optimistic change with the real state
+            if let r = try? await API.json("/focus") { await FocusSync.apply(r) }
+            throw error
+        }
         return .result()
+    }
+
+    /// Shows the result of the tap right away; the server answer (and its push) confirm it a moment later.
+    static func optimistic(_ action: String) async {
+        let now = Date().timeIntervalSince1970
+        for activity in Activity<FocusAttributes>.activities {
+            var s = activity.content.state
+            switch action {
+            case "pause":
+                guard s.status == "running" else { continue }
+                s.remaining = max(0, Int((s.endsAt - now).rounded(.up)))
+                s.status = "paused"
+                s.endsAt = 0
+            case "resume", "start":
+                guard s.status != "running" else { continue }
+                s.endsAt = now + Double(s.remaining)
+                s.status = "running"
+            case "stop":
+                await activity.end(nil, dismissalPolicy: .immediate)
+                continue
+            default:
+                continue // skip: the next phase depends on the settings – wait for the server
+            }
+            let stale = s.status == "running" ? Date(timeIntervalSince1970: s.endsAt + 120) : nil
+            await activity.update(ActivityContent(state: s, staleDate: stale))
+        }
     }
 }
