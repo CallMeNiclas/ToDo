@@ -385,7 +385,7 @@ function route() {
   }
   render();
   if (!S.expanded) $('#main').scrollTop = 0;
-  else $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });
+  else if (!isMobile()) $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });
 }
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
@@ -401,6 +401,7 @@ function render() {
   const fst = S.focus;
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
   (views[r.name] || viewToday)();
+  syncTaskSheet();
   renderSync();
   document.title = (LISTS[r.name]?.label || (r.name === 'project' ? project(r.arg)?.name : '') || "NTD’s") + " · NTD’s";
   if (document.activeElement?.id === 'omni-in') omniRender();
@@ -447,7 +448,7 @@ function tagBar(list) {
   return `<div class="tagbar"><button class="chip${!S.tagFilter ? ' on' : ''}" data-tagf="">Alle</button>${tags.map((l) => `<button class="chip${S.tagFilter === l ? ' on' : ''}" data-tagf="${esc(l)}">${esc(l)}</button>`).join('')}</div>`;
 }
 const tagFiltered = (list) => (S.tagFilter ? list.filter((t) => t.labels.includes(S.tagFilter)) : list);
-function rows(list, opts = {}) { return list.map((t) => (S.expanded === t.id ? cardHtml(t) : rowHtml(t, opts))).join(''); }
+function rows(list, opts = {}) { return list.map((t) => (S.expanded === t.id && !isMobile() ? cardHtml(t) : rowHtml(t, opts))).join(''); }
 function addRow(defaults, label = 'Neue Aufgabe') { return `<div class="add-row" data-add='${esc(JSON.stringify(defaults))}'>${ic('plus')}${label}</div>`; }
 function emptyState(icon, color, text) { return `<div class="empty"><div class="big">${ic(icon, `color:${color}`)}</div>${text}</div>`; }
 const page = (html) => { $('#page').innerHTML = html; autosizeAll(); };
@@ -467,20 +468,57 @@ function viewToday() {
   const list = tagFiltered(all).filter((t) => !topIds.has(t.id));
   const day = sortTasks(list.filter((t) => !isEvening(t)));
   const eve = sortTasks(list.filter(isEvening));
+  const timed = day.filter((t) => t.due_date === S.today && t.due_time);
+  const free = day.filter((t) => !timed.includes(t));
   const draw = (data) => {
     if (S.route.name !== 'today') return;
+    const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
+    const plan = planItems(evs.filter((e) => !e.allDay), timed);
     let html = header('today', 'var(--red)', 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
-    html += eventsHtml(data?.events, S.today);
+    html += alldayHtml(evs.filter((e) => e.allDay));
     html += tagBar(all);
     if (tops.length) html += `<div class="sec top3"><div class="sec-h">${ic('pushpin', 'color:var(--orange)')}Top ${TOP_N}<span class="meta">für heute</span></div>${rows(tops, { inToday: true })}</div>`;
-    html += day.length || eve.length || tops.length ? rows(day, { inToday: true }) : emptyState('today', 'var(--red)', 'Nichts mehr für heute');
+    if (plan.length) html += `<div class="pl-h">Tagesplan</div>${planHtml(plan)}`;
+    if (free.length) html += (plan.length ? '<div class="pl-h">Ohne Uhrzeit</div>' : '') + rows(free, { inToday: true });
+    if (!day.length && !eve.length && !tops.length) html += emptyState('today', 'var(--red)', 'Nichts mehr für heute');
     html += addRow({ when: 'today' });
     if (eve.length) html += `<div class="sec"><div class="sec-h">${ic('moon', 'color:var(--moon)')}Heute Abend</div>${rows(eve, { inToday: true })}${addRow({ when: 'evening' })}</div>`;
     page(html);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
   events(S.today, addDays(S.today, 1)).then(draw);
+}
+
+/** Heute: all-day events as small chips above the list. */
+function alldayHtml(evs) {
+  if (!evs.length) return '';
+  return `<div class="allday">${evs.map((e) => `<a class="ad" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><i style="background:${esc(e.color)}"></i><span>${esc(e.title)}</span></a>`).join('')}</div>`;
+}
+/** Heute: timed events and tasks with a time today, as one plan sorted by time. */
+function planItems(evs, tasks) {
+  const span = (e) => ({
+    start: localDateOf(e.start) < S.today ? '00:00' : timeOf(e.start),
+    end: localDateOf(new Date(Date.parse(e.end) - 1).toISOString()) > S.today ? '24:00' : timeOf(e.end),
+  });
+  return [...evs.map((e) => ({ ev: e, ...span(e) })), ...tasks.map((t) => ({ task: t, start: t.due_time }))]
+    .sort((a, b) => a.start.localeCompare(b.start) || (b.ev ? 1 : 0) - (a.ev ? 1 : 0));
+}
+function planHtml(items) {
+  const now = nowHM();
+  const cut = items.findIndex((it) => it.start > now);
+  const at = cut < 0 ? items.length : cut; // the now line sits between what started and what is still to come
+  return items.map((it, i) => {
+    const line = at > 0 && at < items.length && i === at ? `<div class="pl-now"><span>${now}</span></div>` : '';
+    if (it.ev) {
+      const e = it.ev, past = it.end <= now, live = it.start <= now && it.end > now;
+      const range = it.start === '00:00' ? (it.end === '24:00' ? 'ganzer Tag' : `bis ${it.end}`) : it.end === '24:00' ? `ab ${it.start}` : `${it.start}–${it.end}`;
+      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-bar" style="background:${esc(e.color)}"></span><span class="pl-b"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
+    }
+    const t = it.task;
+    if (S.expanded === t.id && !isMobile()) return line + cardHtml(t);
+    return `${line}<div class="pl"><span class="pl-t${it.start < now ? ' late' : ''}">${it.start}</span>${rowHtml(t, { inToday: true, plan: true })}</div>`;
+  }).join('');
 }
 
 // ---------------------------------------------------------------- overview („Today“)
@@ -714,7 +752,7 @@ function rowHtml(t, opts = {}) {
   if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) meta.push(`<span>${esc(projectPath(p.id))}</span>`);
   if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) meta.push(`<span class="${t.due_date < S.today ? 'overdue' : ''}">${ic('cal')}${relShort(t.due_date)}${t.due_time ? ' ' + t.due_time : ''}</span>`);
   else if (opts.inToday && t.due_date && t.due_date < S.today) meta.push(`<span class="overdue">${ic('cal')}${relShort(t.due_date)}</span>`);
-  if ((opts.inToday || opts.inDay) && t.due_time) meta.push(`<span>${ic('clock')}${t.due_time}</span>`);
+  if ((opts.inToday || opts.inDay) && t.due_time && !opts.plan) meta.push(`<span>${ic('clock')}${t.due_time}</span>`);
   if (t.duration_min) meta.push(`<span>${ic('hourglass')}${fmtDuration(t.duration_min)}</span>`);
   if (t.recurrence) meta.push(`<span title="${esc(recurrenceLabel(t.recurrence))}">${ic('repeat')}</span>`);
   if (t.notes) meta.push(`<span>${ic('note')}</span>`);
@@ -727,7 +765,7 @@ function rowHtml(t, opts = {}) {
   if (t.priority < 4) right.unshift(`<span class="pflag p${t.priority}" title="Priorität ${t.priority}">${ic('flag', 'width:13px;height:13px')}</span>`);
   const star = opts.star && isToday(t) ? `<span class="star">${ic('today', 'width:14px;height:14px;vertical-align:-2px')}</span>` : '';
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
-  return `<div class="task${t._pending ? ' pending' : ''}" data-open="${t.id}">
+  return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}" data-open="${t.id}">
     <button class="cb p${t.priority}${opts.done ? ' checked' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
     <div class="tbody"><div class="tt">${star}${moon}${esc(t.title)}</div>${meta.length ? `<div class="tmeta">${meta.join('')}</div>` : ''}</div>
     ${right.length ? `<div class="tright">${right.join('')}</div>` : ''}
@@ -750,7 +788,7 @@ function cardHtml(t) {
   const h = S.headings.find((x) => x.id === t.heading_id);
   chips.push(`<button class="c-chip" data-pop="move">${p?.is_main ? ic('cube') : p?.id === 'inbox' ? ic('inbox') : pie(p?.color || 'var(--blue)', 0, 1, 14)}${esc(p ? projectPath(p.id) : 'Eingang')}${h ? ' › ' + esc(h.title) : ''}</button>`);
   return `<div class="card" data-card="${t.id}">
-    <div class="c-top"><button class="cb p${t.priority}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea></div>
+    <div class="c-top"><button class="cb p${t.priority}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
     <textarea class="c-notes" rows="1" data-edit="notes" placeholder="Notizen">${esc(t.notes)}</textarea>
     ${cl.length ? `<div class="checklist">${cl.map((c) => `<div class="cl-item${c.completed_at ? ' done' : ''}"><button class="cb${c.completed_at ? ' checked' : ''}" data-clcb="${c.id}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><input value="${esc(c.title)}" data-clinput="${c.id}"><button class="iconbtn x" data-cldel="${c.id}" aria-label="Entfernen">${ic('x', 'width:14px;height:14px')}</button></div>`).join('')}<div class="cl-item"><span style="width:15px"></span><input placeholder="+ Punkt hinzufügen" data-clnew="${t.id}"></div></div>` : ''}
     <div class="c-bottom"><div class="c-chips">${chips.join('')}</div></div>
@@ -789,10 +827,32 @@ function expand(id) {
   S.expanded = id;
   render();
   const card = $(`[data-card="${id}"]`);
-  if (card) {
+  if (card && !isMobile()) {
     card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (!isMobile()) { const t = $('.c-title', card); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
   }
+}
+/** Phones: the open task is a sheet from the bottom – close by swiping down, „Fertig“ or tapping beside it. */
+function syncTaskSheet() {
+  const t = S.expanded && isMobile() ? byId(S.expanded) : null;
+  let wrap = $('#tsheet');
+  if (!t) {
+    if (wrap) { wrap.id = ''; wrap.classList.add('closing'); setTimeout(() => wrap.remove(), 190); }
+    document.body.classList.remove('sheet-open');
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'tsheet';
+    wrap.innerHTML = '<div class="tsheet-bg" data-collapse></div><div class="tsheet"><div class="tsheet-h"><span class="grab"></span><button class="tsheet-done" data-collapse>Fertig</button></div><div class="tsheet-body"></div></div>';
+    document.body.appendChild(wrap);
+    sheetSwipe($('.tsheet', wrap), () => collapse());
+  }
+  const sheet = $('.tsheet', wrap), y = sheet.scrollTop;
+  $('.tsheet-body', wrap).innerHTML = cardHtml(t);
+  $$('textarea', sheet).forEach(autosize);
+  sheet.scrollTop = y;
+  document.body.classList.add('sheet-open');
 }
 function collapse(rerender = true) {
   if (!S.expanded) return;
@@ -960,7 +1020,7 @@ function pop(html, { wide = false, onClose } = {}) {
   return wrap.firstElementChild;
 }
 /** Phones: pull the sheet down (from its top / when scrolled to the top) to close it. */
-function sheetSwipe(el) {
+function sheetSwipe(el, onClose = closePop) {
   let y0 = null, dy = 0, t0 = 0;
   el.addEventListener('touchstart', (e) => {
     if (!isMobile() || el.scrollTop > 0 || e.touches.length > 1 || e.target.closest('input, select, textarea, .ts-grip')) return;
@@ -980,7 +1040,7 @@ function sheetSwipe(el) {
     const v = dy / Math.max(1, Date.now() - t0);
     y0 = null;
     el.style.transition = 'transform .2s ease';
-    if (dy > 110 || (dy > 30 && v > 0.6)) { el.style.transform = 'translateY(105%)'; setTimeout(closePop, 190); }
+    if (dy > 110 || (dy > 30 && v > 0.6)) { el.style.transform = 'translateY(105%)'; setTimeout(onClose, 190); }
     else el.style.transform = '';
   };
   el.addEventListener('touchend', end);
@@ -2354,6 +2414,7 @@ function bindGlobal() {
   document.addEventListener('click', async (e) => {
     const el = e.target;
     if (el.closest('.scrim')) return; // popovers handle their own clicks
+    if (el.closest('[data-collapse]')) { e.preventDefault(); return collapse(); }
     const cb = el.closest('[data-cb]');
     if (cb) {
       e.preventDefault(); e.stopPropagation();
@@ -2492,7 +2553,7 @@ function bindGlobal() {
     if (cp) return copy(cp.dataset.copy);
     const row = el.closest('[data-open]');
     if (row && S.route.name !== 'logbook') { if (el.closest('a') && !el.closest('a').dataset.open) return; return expand(row.dataset.open); }
-    if (S.expanded && !el.closest('.card')) collapse();
+    if (S.expanded && !el.closest('.card') && !el.closest('#tsheet')) collapse();
   });
 }
 async function delChecklist(id) {
