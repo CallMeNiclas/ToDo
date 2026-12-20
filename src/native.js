@@ -285,6 +285,14 @@ export async function liveActivitySync(env, st) {
 }
 
 // ---------------------------------------------------------------- widget data & snooze
+/** Deadline text for the widget (with the 🎯 icon): today → "Deadline heute", past → "überfällig", soon → "morgen" / "22.12.". */
+function dlLabel(d, today) {
+  if (!d || d > addDays(today, 7)) return {};
+  if (d < today) return { dl: 'überfällig', dl_urgent: true };
+  if (d === today) return { dl: 'Deadline heute', dl_urgent: true };
+  return { dl: d === addDays(today, 1) ? 'morgen' : `${d.slice(8, 10)}.${d.slice(5, 7)}.`, dl_urgent: false };
+}
+
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
@@ -309,6 +317,7 @@ export async function widgetData(env) {
     tasks: ordered.slice(0, 20).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
+      ...dlLabel(t.deadline, today),
     })),
   };
 }
