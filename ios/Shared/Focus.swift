@@ -84,13 +84,21 @@ struct FocusActionIntent: LiveActivityIntent {
     @Parameter(title: "Aktion")
     var action: String
 
+    @Parameter(title: "Aufgabe")
+    var taskId: String?
+
     init() {}
-    init(action: String) { self.action = action }
+    init(action: String, taskId: String? = nil) {
+        self.action = action
+        self.taskId = taskId
+    }
 
     func perform() async throws -> some IntentResult {
         await Self.optimistic(action)
+        var body: [String: Any] = ["action": action]
+        if let taskId, !taskId.isEmpty { body["task_id"] = taskId }
         do {
-            let response = try await API.json("/focus", method: "POST", body: ["action": action])
+            let response = try await API.json("/focus", method: "POST", body: body)
             await FocusSync.apply(response)
         } catch {
             // no network / server error: undo the optimistic change with the real state

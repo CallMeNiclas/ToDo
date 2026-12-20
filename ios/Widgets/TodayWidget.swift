@@ -35,6 +35,13 @@ struct WidgetData: Codable {
     var done: Int
     var focus: WidgetFocus?
     var every: Int
+    var focus_min: Int? = nil          // default length of a focus round
+    var focus_today: FocusToday? = nil // focus time logged today
+}
+
+struct FocusToday: Codable, Hashable {
+    var seconds: Int
+    var rounds: Int
 }
 
 enum WidgetStore {
