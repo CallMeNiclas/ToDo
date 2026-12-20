@@ -170,13 +170,13 @@ async function boot() {
   ensurePush();
   if (queue.length && net.online) sync();
   setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); ensurePush(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); ensurePush(); } else flushTicks(); });
   window.addEventListener('online', () => refresh());
 }
 
 let swReg = null, updateReady = false, swChecked = Date.now();
 function reloadIfQuiet() {
-  if (!updateReady || queue.length) return;
+  if (!updateReady || queue.length || ticking.size) return;
   const typing = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
   if (document.visibilityState === 'hidden' || (!typing && !$('.scrim') && !$('.wrapped') && !S.expanded)) location.reload();
 }
@@ -379,7 +379,7 @@ function route() {
     else S.route = { name: 'today' };
     history.replaceState(null, '', '#/' + S.route.name + (S.route.name === 'project' ? '/' + S.route.arg : ''));
   } else {
-    if (S.route.name !== r.name || S.route.arg !== r.arg) { S.expanded = null; S.tagFilter = null; }
+    if (S.route.name !== r.name || S.route.arg !== r.arg) { flushTicks(); S.expanded = null; S.keep = null; S.tagFilter = null; }
     if (r.name === 'focus' && S.route.name && S.route.name !== 'focus') S.focusReturn = '#/' + S.route.name + (S.route.arg ? '/' + S.route.arg : '');
     S.route = r;
   }
@@ -391,6 +391,7 @@ const go = (hash) => { if (location.hash === hash) route(); else location.hash =
 
 // ================================================================ render
 function render() {
+  KEPT.clear();
   renderSide();
   const r = S.route;
   $('#app').classList.toggle('in-list', r.name !== 'home');
@@ -455,7 +456,7 @@ const page = (html) => { $('#page').innerHTML = html; autosizeAll(); };
 
 // ---------------------------------------------------------------- list views
 function viewInbox() {
-  const list = tagFiltered(bySort(top().filter(inInbox)));
+  const list = tagFiltered(bySort(top().filter(keepIn(inInbox))));
   page(header('inbox', 'var(--blue)', 'Eingang') + tagBar(top().filter(inInbox)) +
     (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Eingang ist leer')) + addRow({}));
 }
@@ -464,7 +465,7 @@ const topList = () => pickTop3(S.tasks, S.today, S.top3);
 function viewToday() {
   const tops = topList().map((x) => x.task);
   const topIds = new Set(tops.map((t) => t.id));
-  const all = top().filter(isToday);
+  const all = top().filter(keepIn(isToday));
   const list = tagFiltered(all).filter((t) => !topIds.has(t.id));
   const day = sortTasks(list.filter((t) => !isEvening(t)));
   const eve = sortTasks(list.filter(isEvening));
@@ -676,7 +677,7 @@ function viewProject(id) {
   const p = project(id);
   if (!p) return page(emptyState('layers', 'var(--muted)', 'Projekt nicht gefunden'));
   if (p.is_main) return viewArea(id);
-  const all = top().filter((t) => t.project_id === id && !t.someday);
+  const all = top().filter(keepIn((t) => t.project_id === id && !t.someday));
   const list = tagFiltered(all);
   const someday = top().filter((t) => t.project_id === id && t.someday);
   const open = top().filter((t) => t.project_id === id).length;
@@ -765,8 +766,9 @@ function rowHtml(t, opts = {}) {
   if (t.priority < 4) right.unshift(`<span class="pflag p${t.priority}" title="Priorität ${t.priority}">${ic('flag', 'width:13px;height:13px')}</span>`);
   const star = opts.star && isToday(t) ? `<span class="star">${ic('today', 'width:14px;height:14px;vertical-align:-2px')}</span>` : '';
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
-  return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}" data-open="${t.id}">
-    <button class="cb p${t.priority}${opts.done ? ' checked' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
+  const tk = ticking.has(t.id);
+  return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}${tk ? ' ticking' : ''}" data-open="${t.id}">
+    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
     <div class="tbody"><div class="tt">${star}${moon}${esc(t.title)}</div>${meta.length ? `<div class="tmeta">${meta.join('')}</div>` : ''}</div>
     ${right.length ? `<div class="tright">${right.join('')}</div>` : ''}
   </div>`;
@@ -788,7 +790,7 @@ function cardHtml(t) {
   const h = S.headings.find((x) => x.id === t.heading_id);
   chips.push(`<button class="c-chip" data-pop="move">${p?.is_main ? ic('cube') : p?.id === 'inbox' ? ic('inbox') : pie(p?.color || 'var(--blue)', 0, 1, 14)}${esc(p ? projectPath(p.id) : 'Eingang')}${h ? ' › ' + esc(h.title) : ''}</button>`);
   return `<div class="card" data-card="${t.id}">
-    <div class="c-top"><button class="cb p${t.priority}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
+    <div class="c-top"><button class="cb p${t.priority}${ticking.has(t.id) ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
     <textarea class="c-notes" rows="1" data-edit="notes" placeholder="Notizen">${esc(t.notes)}</textarea>
     ${cl.length ? `<div class="checklist">${cl.map((c) => `<div class="cl-item${c.completed_at ? ' done' : ''}"><button class="cb${c.completed_at ? ' checked' : ''}" data-clcb="${c.id}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><input value="${esc(c.title)}" data-clinput="${c.id}"><button class="iconbtn x" data-cldel="${c.id}" aria-label="Entfernen">${ic('x', 'width:14px;height:14px')}</button></div>`).join('')}<div class="cl-item"><span style="width:15px"></span><input placeholder="+ Punkt hinzufügen" data-clnew="${t.id}"></div></div>` : ''}
     <div class="c-bottom"><div class="c-chips">${chips.join('')}</div></div>
@@ -825,6 +827,8 @@ function expand(id) {
   if (S.expanded === id) return;
   collapse(false);
   S.expanded = id;
+  S.keep = id;
+  S.keepSnap = byId(id) ? JSON.parse(JSON.stringify(byId(id))) : null;
   render();
   const card = $(`[data-card="${id}"]`);
   if (card && !isMobile()) {
@@ -857,8 +861,76 @@ function syncTaskSheet() {
 function collapse(rerender = true) {
   if (!S.expanded) return;
   flushEdits();
+  const id = S.expanded;
   S.expanded = null;
-  if (rerender) render();
+  if (!rerender) { S.keep = null; return; }
+  render();
+  if (KEPT.has(id)) leaveView(id); else S.keep = null;
+}
+
+// ---------------------------------------------------------------- feedback: moved tasks leave on close, ticked tasks stay a moment
+const KEPT = new Set(); // ids shown only because they are (or were just) open – filled while rendering
+/** List filter that keeps the open task in place even after it was moved somewhere else. */
+const keepIn = (pred) => (t) => pred(t) || (t.id === S.keep && !!KEPT.add(t.id));
+/** Smoothly folds a row away (height to 0). */
+function leaveAnim(el) {
+  const box = el.closest('.pl') || el;
+  box.style.height = box.offsetHeight + 'px';
+  box.style.overflow = 'hidden';
+  void box.offsetHeight;
+  box.style.transition = 'height .26s ease, opacity .2s ease, padding .26s ease, margin .26s ease';
+  Object.assign(box.style, { height: '0px', opacity: '0', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' });
+}
+function movedText(t, was) {
+  if (t.project_id !== was.project_id || t.heading_id !== was.heading_id) return `Verschoben nach ${t.project_id === 'inbox' ? 'Eingang' : projectPath(t.project_id) || 'Liste'}`;
+  if (t.due_date !== was.due_date || t.evening !== was.evening) {
+    if (!t.due_date) return 'Nach Jederzeit verschoben';
+    if (t.due_date === S.today) return t.evening ? 'Auf heute Abend verschoben' : 'Auf heute verschoben';
+    return `Verschoben auf ${relShort(t.due_date)}`;
+  }
+  return 'Aus der Liste genommen';
+}
+function undoPatch(t, was) {
+  const p = {};
+  if (t.due_date !== was.due_date || t.evening !== was.evening || t.due_time !== was.due_time) Object.assign(p, { due_date: was.due_date, due_time: was.due_time, evening: was.evening, recurrence: was.recurrence });
+  if (t.project_id !== was.project_id || t.heading_id !== was.heading_id) Object.assign(p, { project_id: was.project_id, heading_id: was.heading_id });
+  if (JSON.stringify(t.labels) !== JSON.stringify(was.labels)) p.labels = was.labels;
+  return p;
+}
+/** The open task no longer belongs here: fold it away after closing and say where it went. */
+function leaveView(id) {
+  const t = byId(id), was = S.keepSnap;
+  const el = $(`#page [data-open="${id}"]`);
+  if (el) leaveAnim(el);
+  setTimeout(() => { if (S.keep === id) { S.keep = null; render(); } }, el ? 280 : 0);
+  if (t && was) {
+    const patch = undoPatch(t, was);
+    toast(movedText(t, was), Object.keys(patch).length ? 'Rückgängig' : '', () => saveTask(id, patch).catch(() => {}));
+  }
+}
+
+const TICK_MS = 1400;
+const ticking = new Map(); // id -> timer: box is ticked, the task leaves when the timer runs out
+let tickAnim = null; // the box that was just ticked pops once (not again on later re-renders)
+/** Checkbox tap: fill the box, keep the row a moment (tap again = undo), then fold it away and complete. */
+function tick(id) {
+  if (ticking.has(id)) { clearTimeout(ticking.get(id)); ticking.delete(id); render(); return; }
+  if (!byId(id)) return;
+  ticking.set(id, setTimeout(() => commitTick(id), TICK_MS));
+  tickAnim = id;
+  render();
+  tickAnim = null;
+  if (S.expanded === id) setTimeout(() => { if (S.expanded === id && ticking.has(id)) collapse(); }, 450);
+}
+function commitTick(id) {
+  ticking.delete(id);
+  if (S.keep === id) S.keep = null;
+  const els = $$(`#page [data-open="${id}"], #page [data-card="${id}"]`);
+  els.forEach(leaveAnim);
+  setTimeout(() => complete(id), els.length ? 260 : 0);
+}
+function flushTicks() {
+  for (const [id, timer] of ticking) { clearTimeout(timer); ticking.delete(id); complete(id); }
 }
 
 // ================================================================ mutations (optimistic)
@@ -929,6 +1001,7 @@ async function complete(id) {
   $$(`[data-open="${id}"], [data-card="${id}"]`).forEach((r) => r.classList.add('done-anim'));
   const recurring = before.recurrence && before.due_date;
   if (S.expanded === id) S.expanded = null;
+  if (S.keep === id) S.keep = null;
   if (recurring) byId(id).due_date = nextOcc(before.recurrence, before.due_date);
   else S.tasks = S.tasks.filter((t) => t.id !== id && t.parent_id !== id);
   S.doneToday++;
@@ -2419,7 +2492,7 @@ function bindGlobal() {
     if (cb) {
       e.preventDefault(); e.stopPropagation();
       if (S.route.name === 'logbook') return uncompleteFromLog(cb.dataset.cb);
-      return complete(cb.dataset.cb);
+      return tick(cb.dataset.cb);
     }
     const clcb = el.closest('[data-clcb]');
     if (clcb) {
