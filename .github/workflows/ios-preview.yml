@@ -16,13 +16,20 @@ concurrency:
 
 jobs:
   bilder:
-    runs-on: macos-26
-    timeout-minutes: 45
+    # two kinds of Macs: GitHub sometimes has none of one kind free for a long time (the first result is enough)
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - name: Projekt erzeugen
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
           brew install xcodegen
           cd ios/preview && xcodegen generate
 
@@ -30,7 +37,7 @@ jobs:
         run: |
           cd ios/preview
           set -o pipefail
-          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) for x in d[k] if x['name']=='iPhone 17 Pro'][-1])")
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; a=[(x['name'],x['udid']) for k in sorted(d) if 'iOS-26' in k for x in d[k]]; print(next(u for n in ('iPhone 17 Pro','iPhone 16 Pro') for m,u in reversed(a) if m==n))")
           echo "DEV=$DEV" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEV" || true
           xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd build-for-testing 2>&1 | tee build.log | grep -E "error:|warning: .*(never used|deprecated)|BUILD (SUCCEEDED|FAILED)" || true
@@ -46,5 +53,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bilder
+          name: bilder-${{ matrix.mac }}
           path: /tmp/ntd-shots
