@@ -270,6 +270,8 @@ async function enablePush() {
 
 // ================================================================ derived data
 const byId = (id) => S.tasks.find((t) => t.id === id);
+/** A save or sync replaces the task object: pickers that stay open must read the current one before they add to a list. */
+const fresh = (t) => byId(t.id) || t;
 const project = (id) => S.projects.find((p) => p.id === id);
 const areas = () => S.projects.filter((p) => p.is_main).sort(byName);
 const projectsIn = (areaId) => S.projects.filter((p) => !p.is_main && p.id !== 'inbox' && (p.parent_id || null) === areaId).sort(byName);
@@ -769,40 +771,47 @@ function rowHtml(t, opts = {}) {
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
   const tk = ticking.has(t.id);
   return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}${tk ? ' ticking' : ''}" data-open="${t.id}">
-    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"${t.priority < 4 ? ` title="Priorität ${t.priority}"` : ''}><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
+    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"${t.priority < 4 ? ` title="Priorität: ${PRIO[t.priority]}"` : ''}><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
     <div class="tbody"><div class="tt">${star}${moon}${esc(t.title)}</div>${meta.length ? `<div class="tmeta">${meta.join('')}</div>` : ''}</div>
   </div>`;
 }
 
+const PRIO = ['', 'Hoch', 'Mittel', 'Niedrig', 'Keine'];
+const PRIO_COLOR = ['', 'var(--red)', '#f59f00', 'var(--blue)', '#8e8e93'];
+const flagArt = (n) => art('flag', S.today).replace('<svg', `<svg style="--fc:${PRIO_COLOR[n]}"`);
+const listArt = (t) => art(!t.project_id || t.project_id === 'inbox' ? 'inbox' : 'areaShut', S.today);
+const whenArt = (t) => (t.someday ? art('areaShut', S.today) : isEvening(t) ? art('moon', S.today) : leaf(t.due_date || S.today));
+/** The open task: a tile for everything that is set, dashed buttons for what can be added, then „Alle Details“. */
 function cardHtml(t) {
-  const w = whenLabel(t);
-  const cl = checklistOf(t.id);
-  const chips = [];
-  if (w) chips.push(`<button class="c-chip when ${w.cls}" data-pop="when">${ic(w.icon)}${w.text}${t.due_time ? ' · ' + t.due_time : ''}</button>`);
-  if (t.deadline) chips.push(`<button class="c-chip dl" data-pop="deadline">${ic('target')}Deadline: ${relShort(t.deadline)}</button>`);
-  if (t.recurrence) chips.push(`<button class="c-chip" data-pop="when">${ic('repeat')}${esc(recurrenceLabel(t.recurrence))}</button>`);
-  if (t.priority < 4) chips.push(`<button class="c-chip" data-pop="more"><span class="pflag p${t.priority}">${ic('flag')}</span>Priorität ${t.priority}</button>`);
-  for (const l of t.labels) chips.push(`<button class="c-chip" data-pop="tags">${ic('tag')}${esc(l)}</button>`);
-  if (t.duration_min) chips.push(`<button class="c-chip" data-pop="more">${ic('hourglass')}${fmtDuration(t.duration_min)}</button>`);
-  if (t.reminders?.length) chips.push(`<button class="c-chip" data-pop="more">${ic('bell')}${t.reminders.length} Erinnerung${t.reminders.length > 1 ? 'en' : ''}</button>`);
-  if (t.place_id) chips.push(`<button class="c-chip" data-pop="more">${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}</button>`);
-  const p = project(t.project_id);
-  const h = S.headings.find((x) => x.id === t.heading_id);
-  chips.push(`<button class="c-chip" data-pop="move">${p?.is_main ? ic('cube') : p?.id === 'inbox' ? ic('inbox') : pie(p?.color || 'var(--blue)', 0, 1, 14)}${esc(p ? projectPath(p.id) : 'Inbox')}${h ? ' › ' + esc(h.title) : ''}</button>`);
+  const w = whenLabel(t), cl = checklistOf(t.id), a = (n) => art(n, S.today);
+  const tile = (icon, label, value, pop, cls = '') => `<button class="ct${cls}" data-pop="${pop}">${icon}<span><small>${label}</small><b>${value}</b></span></button>`;
+  const p = project(t.project_id), h = S.headings.find((x) => x.id === t.heading_id), tiles = [];
+  if (w) tiles.push(tile(whenArt(t), 'Wann', `${w.text}${t.due_time ? ' · ' + t.due_time : ''}`, 'when', t.due_date && t.due_date < S.today ? ' red' : ''));
+  if (t.recurrence) tiles.push(tile(a('repeat'), 'Wiederholt', esc(recurrenceLabel(t.recurrence)), 'when', ' cap'));
+  if (t.deadline) tiles.push(tile(a('target'), 'Deadline', relShort(t.deadline), 'deadline', t.deadline <= S.today ? ' red' : ''));
+  if (t.priority < 4) tiles.push(tile(flagArt(t.priority), 'Priorität', PRIO[t.priority], 'more'));
+  if (t.duration_min) tiles.push(tile(a('hourglass'), 'Dauer', fmtDuration(t.duration_min), 'more'));
+  if (t.labels.length) tiles.push(tile(a('tag'), t.labels.length > 1 ? 'Tags' : 'Tag', esc(t.labels.join(', ')), 'tags'));
+  if (t.reminders?.length) tiles.push(tile(a('bell'), 'Erinnerung', t.reminders.length > 1 ? `${t.reminders.length} Stück` : esc(remLabel(t.reminders[0])), 'more'));
+  if (t.place_id) tiles.push(tile(a('place'), 'Ort', esc(S.places.find((x) => x.id === t.place_id)?.name || ''), 'more'));
+  tiles.push(tile(listArt(t), 'Liste', `${esc(p ? p.name : 'Inbox')}${h ? ' › ' + esc(h.title) : ''}`, 'move'));
   return `<div class="card" data-card="${t.id}">
     <div class="c-top"><button class="cb p${t.priority}${ticking.has(t.id) ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
     <textarea class="c-notes" rows="1" data-edit="notes" placeholder="Notizen">${esc(t.notes)}</textarea>
     ${cl.length ? `<div class="checklist">${cl.map((c) => `<div class="cl-item${c.completed_at ? ' done' : ''}"><button class="cb${c.completed_at ? ' checked' : ''}" data-clcb="${c.id}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><input value="${esc(c.title)}" data-clinput="${c.id}"><button class="iconbtn x" data-cldel="${c.id}" aria-label="Entfernen">${ic('x', 'width:14px;height:14px')}</button></div>`).join('')}<div class="cl-item"><span style="width:15px"></span><input placeholder="+ Punkt hinzufügen" data-clnew="${t.id}"></div></div>` : ''}
-    <div class="c-bottom"><div class="c-chips">${chips.join('')}</div></div>
-    <div class="c-acts">${cardActions(t, w, cl)}<button class="c-act more" data-pop="more">${ic('more')}Alle Details</button></div>
+    <div class="cts">${tiles.join('')}</div>
+    <div class="c-acts">${cardActions(t, w, cl)}</div>
+    <button class="c-all" data-pop="more">Alle Details${ic('right')}</button>
   </div>`;
 }
 // ---------------------------------------------------------------- task details: fields, order (setting detail_order)
 const DETAILS = {
-  prio: ['flag', 'Priorität'], top: ['pushpin', 'Top 3'], lock: ['phone', 'iPhone'], when: ['cal', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
-  duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['list', 'Checkliste'], place: ['pin', 'Ort'],
-  list: ['move', 'Liste'], focus: ['timer', 'Fokus'],
+  prio: ['flag', 'Priorität'], top: ['pin', 'Top 3'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
+  duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['clip', 'Checkliste'], place: ['place', 'Ort'],
+  list: ['areaShut', 'Liste'], focus: ['focus', 'Fokus'],
 };
+/** Icon of a field; with a task it shows the date, the priority colour and the kind of list. */
+const detailArt = (k, t) => (k === 'when' ? (t ? whenArt(t) : leaf(S.today)) : k === 'prio' && t ? flagArt(t.priority) : k === 'list' && t ? listArt(t) : art(DETAILS[k][0], S.today));
 function detailOrder() {
   const saved = String(S.settings.detail_order || '').split(',').filter((k) => DETAILS[k]);
   return [...new Set([...saved, ...Object.keys(DETAILS)])];
@@ -810,11 +819,11 @@ function detailOrder() {
 /** Quick buttons under an open task – only for things not shown as a chip yet. */
 function cardActions(t, w, cl) {
   const act = {
-    when: !w && `<button class="c-act" data-pop="when">${ic('cal')}Wann</button>`,
-    deadline: !t.deadline && `<button class="c-act" data-pop="deadline">${ic('target')}Deadline</button>`,
-    tags: !t.labels.length && `<button class="c-act" data-pop="tags">${ic('tag')}Tags</button>`,
-    checklist: !cl.length && `<button class="c-act" data-act="add-checklist">${ic('list')}Checkliste</button>`,
-    focus: `<button class="c-act" data-act="focus-task" data-id="${t.id}">${ic('timer')}Fokus</button>`,
+    when: !w && `<button class="c-act" data-pop="when">${leaf(S.today)}Wann</button>`,
+    deadline: !t.deadline && `<button class="c-act" data-pop="deadline">${art('target', S.today)}Deadline</button>`,
+    tags: !t.labels.length && `<button class="c-act" data-pop="tags">${art('tag', S.today)}Tags</button>`,
+    checklist: !cl.length && `<button class="c-act" data-act="add-checklist">${art('clip', S.today)}Checkliste</button>`,
+    focus: `<button class="c-act" data-act="focus-task" data-id="${t.id}">${art('focus', S.today)}Fokus</button>`,
   };
   return detailOrder().map((k) => act[k]).filter(Boolean).join('');
 }
@@ -1188,6 +1197,7 @@ function openDeadline(t) {
 }
 function openTags(t) {
   const draw = () => {
+    t = fresh(t);
     const all = [...new Set([...allLabels(), ...t.labels])].sort();
     return `${popHead('Tags', t)}${all.map((l) => `<button class="pop-item${t.labels.includes(l) ? ' on' : ''}" data-tg="${esc(l)}">${ic('tag', 'color:var(--muted)')}${esc(l)}${t.labels.includes(l) ? `<span class="sub">${ic('check', 'color:var(--blue)')}</span>` : ''}</button>`).join('')}
       <div class="pop-row"><input class="field" id="tg-new" placeholder="Neuer Tag (Enter)"></div><div class="pop-foot"><button class="btn blue" data-close>Fertig</button></div>`;
@@ -1197,6 +1207,7 @@ function openTags(t) {
     $('#tg-new', el).addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       const v = e.target.value.trim().replace(/^[@#]/, '');
+      t = fresh(t);
       if (v && !t.labels.includes(v)) saveTask(t.id, { labels: [...t.labels, v] }).then(() => { el.innerHTML = draw(); rebind(); $('#tg-new', el).focus(); });
     });
   };
@@ -1205,6 +1216,7 @@ function openTags(t) {
     const b = e.target.closest('[data-tg]');
     if (b) {
       const l = b.dataset.tg;
+      t = fresh(t);
       saveTask(t.id, { labels: t.labels.includes(l) ? t.labels.filter((x) => x !== l) : [...t.labels, l] }).then(() => { el.innerHTML = draw(); rebind(); });
     }
     if (e.target.closest('[data-close]')) closePop();
@@ -1283,10 +1295,12 @@ function dragOrder(el, done) {
   });
 }
 function openMore(t) {
-  const row = (k, body) => `<div class="ts-row${['prio', 'reminders', 'duration', 'place'].includes(k) ? ' stack' : ''}"><div class="ts-l">${ic(DETAILS[k][0])}${DETAILS[k][1]}</div><div class="ts-c">${body}</div></div>`;
-  const val = (k, text, empty) => `<button class="ts-val${text ? '' : ' empty'}" data-sub="${k}">${text ? esc(text) : empty}${ic('right', 'width:15px;height:15px')}</button>`;
+  const ico = (k) => detailArt(k, t);
+  const row = (k, body) => `<div class="ts-row${['prio', 'reminders', 'duration'].includes(k) ? ' stack' : ''}"><div class="ts-l">${ico(k)}${DETAILS[k][1]}</div><div class="ts-c">${body}</div></div>`;
+  const sw = (k, on, note = '') => row(k, `<button class="ts-val sw" role="switch" aria-checked="${on}" aria-label="${DETAILS[k][1]}" data-sub="${k}"><span>${note}</span><i class="tgl${on ? ' on' : ''}"></i></button>`);
+  const val = (k, text, empty) => `<button class="ts-val${text ? '' : ' empty'}" data-sub="${k}"><span>${text ? esc(text) : empty}</span>${ic('right', 'width:15px;height:15px')}</button>`;
   const fields = {
-    prio: () => row('prio', `<div class="ts-chips">${[1, 2, 3, 4].map((n) => `<button class="c-chip${t.priority === n ? ' on' : ''}" data-prio="${n}"><span class="pflag p${n}">${ic('flag')}</span>${n === 4 ? 'Keine' : 'P' + n}</button>`).join('')}</div>`),
+    prio: () => row('prio', `<div class="ts-seg">${[1, 2, 3, 4].map((n) => `<button class="${t.priority === n ? 'on' : ''}" aria-pressed="${t.priority === n}" data-prio="${n}">${flagArt(n)}${PRIO[n]}</button>`).join('')}</div>`),
     when: () => { const w = whenLabel(t); return row('when', val('when', w ? `${w.text}${t.due_time ? ' · ' + t.due_time : ''}${t.recurrence ? ' · ' + recurrenceLabel(t.recurrence) : ''}` : '', 'Festlegen')); },
     deadline: () => row('deadline', val('deadline', t.deadline ? relShort(t.deadline) : '', 'Keine')),
     reminders: () => row('reminders', `<div class="ts-chips">${t.reminders.map((r, i) => `<span class="c-chip on">${ic('bell')}${esc(remLabel(r))}<button class="iconbtn" data-remdel="${i}" aria-label="Erinnerung entfernen">${ic('x', 'width:13px;height:13px')}</button></span>`).join('')}
@@ -1297,17 +1311,17 @@ function openMore(t) {
       <label class="c-chip add ts-pick">Andere …<select id="m-dur" aria-label="Dauer wählen"><option value="">Dauer wählen</option>${DUR_ALL.map((m) => `<option value="${m}" ${t.duration_min === m ? 'selected' : ''}>${fmtDuration(m)}</option>`).join('')}</select></label>
       ${t.duration_min ? `<button class="c-chip" data-dur="">Keine</button>` : ''}</div>`),
     tags: () => row('tags', val('tags', t.labels.join(', '), 'Keine')),
-    checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist">${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}${ic('right', 'width:15px;height:15px')}</button>`); },
+    checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist"><span>${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}</span>${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
-    top: () => { const e = topList().find((x) => x.task.id === t.id); return row('top', `<button class="ts-val${e ? '' : ' empty'}" data-sub="top">${e ? (e.pinned ? 'Angepinnt – entfernen' : 'Automatisch drin – entfernen') : 'Für heute anpinnen'}${ic(e ? 'x' : 'plus', 'width:15px;height:15px')}</button>`); },
-    lock: () => row('lock', `<button class="ts-val${S.liveTask === t.id ? '' : ' empty'}" data-sub="lock">${S.liveTask === t.id ? 'Angepinnt – lösen' : 'Auf Sperrbildschirm anpinnen'}${ic(S.liveTask === t.id ? 'x' : 'plus', 'width:15px;height:15px')}</button>`),
-    focus: () => row('focus', `<button class="ts-val" data-sub="focus">${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Fokus starten'}${ic('right', 'width:15px;height:15px')}</button>`),
+    top: () => { const e = topList().find((x) => x.task.id === t.id); return sw('top', !!e, e && !e.pinned ? 'automatisch' : ''); },
+    lock: () => sw('lock', S.liveTask === t.id),
+    focus: () => row('focus', `<button class="ts-val" data-sub="focus"><span>${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Starten'}</span>${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
   let arrange = false;
   const draw = () => `<div class="ts-head"><span class="cb p${t.priority}"></span><div class="ts-ht"><div class="ts-title">${esc(t.title || 'Neue Aufgabe')}</div><div class="ts-sub">${esc(p ? projectPath(p.id) : 'Inbox')}</div></div><button class="ts-arr${arrange ? ' on' : ''}" data-arrange>${arrange ? 'Fertig' : 'Anpassen'}</button></div>
-    ${arrange ? `<div class="ts-hint ts-arrhint">Felder am Griff ≡ ziehen – gilt für alle Aufgaben.</div><div class="ts-list">${detailOrder().map((k) => `<div class="ts-row ts-ord" data-k="${k}"><div class="ts-l">${ic(DETAILS[k][0])}${DETAILS[k][1]}</div><span class="ts-grip" aria-label="${DETAILS[k][1]} verschieben">${ic('grip')}</span></div>`).join('')}</div>` : detailOrder().map((k) => fields[k]()).join('')}
+    ${arrange ? `<div class="ts-hint ts-arrhint">Felder am Griff ≡ ziehen – gilt für alle Aufgaben.</div><div class="ts-list">${detailOrder().map((k) => `<div class="ts-row ts-ord" data-k="${k}"><div class="ts-l">${ico(k)}${DETAILS[k][1]}</div><span class="ts-grip" aria-label="${DETAILS[k][1]} verschieben">${ic('grip')}</span></div>`).join('')}</div>` : `<div class="ts-list">${detailOrder().map((k) => fields[k]()).join('')}</div>`}
     ${arrange ? '' : `<div class="ts-foot"><button class="btn" data-act2="dup">${ic('copy')}Duplizieren</button><button class="btn danger" data-act2="del">${ic('trash')}Löschen</button><button class="btn blue" data-close>Fertig</button></div>`}`;
   const el = pop(draw(), { wide: true });
   el.classList.add('ts');
@@ -1315,15 +1329,16 @@ function openMore(t) {
     S.settings.detail_order = order.join(',');
     api('/settings', { method: 'PATCH', body: { detail_order: S.settings.detail_order } }).catch((err) => toast(err.message));
   });
-  const redraw = () => { const y = el.scrollTop; el.innerHTML = draw(); bind(); el.scrollTop = y; };
+  const redraw = () => { t = fresh(t); const y = el.scrollTop; el.innerHTML = draw(); bind(); el.scrollTop = y; };
   const bind = () => {
     $('#m-dur', el)?.addEventListener('change', (e) => { if (e.target.value) saveTask(t.id, { duration_min: +e.target.value }).then(redraw); });
-    $('#m-at', el)?.addEventListener('change', (e) => { if (e.target.value) saveTask(t.id, { reminders: [...t.reminders, { at: e.target.value.slice(0, 16) }] }).then(redraw); });
+    $('#m-at', el)?.addEventListener('change', (e) => { t = fresh(t); if (e.target.value) saveTask(t.id, { reminders: [...t.reminders, { at: e.target.value.slice(0, 16) }] }).then(redraw); });
     $('#m-place', el)?.addEventListener('change', (e) => saveTask(t.id, { place_id: e.target.value || null, place_event: 'arrive' }).then(redraw));
     $('#m-pev', el)?.addEventListener('change', (e) => saveTask(t.id, { place_event: e.target.value }));
   };
   bind();
   el.addEventListener('click', async (e) => {
+    t = fresh(t);
     if (e.target.closest('[data-arrange]')) { arrange = !arrange; el.innerHTML = draw(); bind(); if (!arrange) render(); return; }
     const pr = e.target.closest('[data-prio]');
     if (pr) return saveTask(t.id, { priority: +pr.dataset.prio }).then(redraw);
@@ -1339,6 +1354,7 @@ function openMore(t) {
       return;
     }
     const sub = e.target.closest('[data-sub]')?.dataset.sub;
+    e.target.closest('.ts-val.sw')?.querySelector('.tgl').classList.toggle('on');
     if (sub === 'when') return openWhen(t);
     if (sub === 'deadline') return openDeadline(t);
     if (sub === 'tags') return openTags(t);
@@ -1346,13 +1362,13 @@ function openMore(t) {
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
     if (sub === 'top') {
       const inTop = topList().some((x) => x.task.id === t.id);
-      try { S.top3 = await api('/top3', { method: 'POST', body: { action: inTop ? 'remove' : 'pin', task_id: t.id } }); } catch (err) { return toast(err.message); }
+      try { S.top3 = await api('/top3', { method: 'POST', body: { action: inTop ? 'remove' : 'pin', task_id: t.id } }); } catch (err) { redraw(); return toast(err.message); }
       toast(inTop ? 'Aus den Top 3 genommen' : '📌 In den Top 3');
       render(); return redraw();
     }
     if (sub === 'lock') {
       const on = S.liveTask === t.id;
-      try { S.liveTask = (await api('/native/live-task', { method: 'POST', body: { task_id: on ? null : t.id } })).live?.task_id || null; } catch (err) { return toast(err.message); }
+      try { S.liveTask = (await api('/native/live-task', { method: 'POST', body: { task_id: on ? null : t.id } })).live?.task_id || null; } catch (err) { redraw(); return toast(err.message); }
       toast(on ? 'Vom Sperrbildschirm gelöst' : '📌 Kommt gleich auf den Sperrbildschirm');
       return redraw();
     }
@@ -1865,7 +1881,7 @@ function editFilter(id) {
     <div class="pop-row"><label>Name</label><input class="field" id="f-name" value="${esc(f.name)}" placeholder="z. B. Fundus7 dringend"></div>
     <div class="pop-row"><label>Zeitraum</label><select class="field" id="f-when">${[['any', 'Alle'], ['overdue', 'Überfällig'], ['today', 'Heute'], ['7days', 'Nächste 7 Tage'], ['nodate', 'Ohne Datum']].map(([v, l]) => `<option value="${v}" ${q.when === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="pop-row"><label>Suchtext</label><input class="field" id="f-search" value="${esc(q.search)}"></div>
-    <div class="nav-head">Priorität</div><div class="fe-grid">${[1, 2, 3, 4].map((n) => chip(q.priorities.includes(n), `data-fp="${n}"`, n === 4 ? 'Keine' : 'P' + n)).join('')}</div>
+    <div class="nav-head">Priorität</div><div class="fe-grid">${[1, 2, 3, 4].map((n) => chip(q.priorities.includes(n), `data-fp="${n}"`, PRIO[n])).join('')}</div>
     <div class="nav-head">Projekte & Bereiche</div><div class="fe-grid">${S.projects.filter((p) => p.id !== 'inbox').sort(byName).map((p) => chip(q.projects.includes(p.id), `data-fpr="${p.id}"`, projectPath(p.id))).join('')}</div>
     <div class="nav-head">Tags</div><div class="fe-grid">${allLabels().map((l) => chip(q.labels.includes(l), `data-fl="${esc(l)}"`, l)).join('') || '<span style="color:var(--muted);font-size:13px">Noch keine Tags</span>'}</div>
     <div class="pop-foot">${id ? '<button class="btn red" data-fdel style="margin-right:auto">Löschen</button>' : ''}<button class="btn" data-close>Abbrechen</button><button class="btn blue" data-fsave>Sichern</button></div>`;
@@ -2351,7 +2367,7 @@ async function viewSettings() {
 
 function detailOrderHtml() {
   const o = detailOrder();
-  return o.map((k, i) => `<div class="ord-row">${ic(DETAILS[k][0])}<span>${DETAILS[k][1]}</span><button class="iconbtn" data-ord="${k}" data-dir="-1" ${i ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach oben">${ic('up')}</button><button class="iconbtn" data-ord="${k}" data-dir="1" ${i < o.length - 1 ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach unten">${ic('down')}</button></div>`).join('')
+  return o.map((k, i) => `<div class="ord-row">${detailArt(k)}<span>${DETAILS[k][1]}</span><button class="iconbtn" data-ord="${k}" data-dir="-1" ${i ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach oben">${ic('up')}</button><button class="iconbtn" data-ord="${k}" data-dir="1" ${i < o.length - 1 ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach unten">${ic('down')}</button></div>`).join('')
     + (S.settings.detail_order ? '<button class="btn sm" data-ordreset>Standard wiederherstellen</button>' : '');
 }
 async function moveDetail(k, dir) {
