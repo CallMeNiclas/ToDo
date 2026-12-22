@@ -474,6 +474,9 @@ function viewToday() {
   const eve = sortTasks(list.filter(isEvening));
   const timed = day.filter((t) => t.due_date === S.today && t.due_time);
   const free = day.filter((t) => !timed.includes(t));
+  // every section is a card of its own: illustrated icon, title, small note on the right
+  const sec = (icon, title, note, body, cls = '') => `<div class="sec crd${cls}"><div class="sec-h">${art(icon, S.today)}${title}${note ? `<span class="meta">${note}</span>` : ''}</div>${body}</div>`;
+  const count = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : '');
   const draw = (data) => {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
@@ -482,19 +485,19 @@ function viewToday() {
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += alldayHtml(evs.filter((e) => e.allDay));
     html += tagBar(all);
-    if (tops.length) html += `<div class="sec top3"><div class="sec-h">${ic('pushpin', 'color:var(--orange)')}Top ${TOP_N}<span class="meta">für heute</span></div>${rows(tops, { inToday: true })}</div>`;
-    if (plan.length) html += `<div class="pl-h">Tagesplan</div>${planHtml(plan)}`;
-    if (free.length) html += (plan.length ? '<div class="pl-h">Ohne Uhrzeit</div>' : '') + rows(free, { inToday: true });
+    if (tops.length) html += sec('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), ' top3');
+    if (plan.length) html += sec('clock', 'Tagesplan', [count(plan.length - timed.length, 'Termin', 'Termine'), count(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), ' plan');
+    if (free.length) html += sec('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' }));
     if (!day.length && !eve.length && !tops.length) html += emptyState('today', 'var(--red)', 'Nichts mehr für heute');
-    html += addRow({ when: 'today' });
-    if (eve.length) html += `<div class="sec"><div class="sec-h">${ic('moon', 'color:var(--moon)')}Heute Abend</div>${rows(eve, { inToday: true })}${addRow({ when: 'evening' })}</div>`;
+    if (!free.length) html += addRow({ when: 'today' });
+    if (eve.length) html += sec('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' }));
     page(html);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
   events(S.today, addDays(S.today, 1)).then(draw);
 }
 
-/** Heute: all-day events as small chips above the list. */
+/** Heute: all-day events as one quiet line below the date. */
 function alldayHtml(evs) {
   if (!evs.length) return '';
   return `<div class="allday">${evs.map((e) => `<a class="ad" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><i style="background:${esc(e.color)}"></i><span>${esc(e.title)}</span></a>`).join('')}</div>`;
@@ -517,7 +520,7 @@ function planHtml(items) {
     if (it.ev) {
       const e = it.ev, past = it.end <= now, live = it.start <= now && it.end > now;
       const range = it.start === '00:00' ? (it.end === '24:00' ? 'ganzer Tag' : `bis ${it.end}`) : it.end === '24:00' ? `ab ${it.start}` : `${it.start}–${it.end}`;
-      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-bar" style="background:${esc(e.color)}"></span><span class="pl-b"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
+      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="--ev:${esc(e.color)}"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
     }
     const t = it.task;
     if (S.expanded === t.id && !isMobile()) return line + cardHtml(t);
@@ -749,31 +752,29 @@ function whenLabel(t) {
   return { cls: 'date', icon: 'cal', text: relShort(t.due_date) };
 }
 function rowHtml(t, opts = {}) {
+  // one quiet line below the title: deadline, date/time, duration, project, … then small icons, then tags
   const meta = [];
-  const right = [];
+  const m = (html, cls = '') => meta.push(`<span class="m${cls ? ' ' + cls : ''}">${html}</span>`);
   const p = project(t.project_id);
-  if (S.focus && S.focus.task_id === t.id) meta.push(`<span class="fmark">${ic('timer')}Fokus</span>`);
-  if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) meta.push(`<span>${esc(projectPath(p.id))}</span>`);
-  if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) meta.push(`<span class="${t.due_date < S.today ? 'overdue' : ''}">${ic('cal')}${relShort(t.due_date)}${t.due_time ? ' ' + t.due_time : ''}</span>`);
-  else if (opts.inToday && t.due_date && t.due_date < S.today) meta.push(`<span class="overdue">${ic('cal')}${relShort(t.due_date)}</span>`);
-  if ((opts.inToday || opts.inDay) && t.due_time && !opts.plan) meta.push(`<span>${ic('clock')}${t.due_time}</span>`);
-  if (t.duration_min) meta.push(`<span>${ic('hourglass')}${fmtDuration(t.duration_min)}</span>`);
-  if (t.recurrence) meta.push(`<span title="${esc(recurrenceLabel(t.recurrence))}">${ic('repeat')}</span>`);
-  if (t.notes) meta.push(`<span>${ic('note')}</span>`);
+  if (S.focus && S.focus.task_id === t.id) m(`${ic('timer')}Fokus`, 'fmark');
+  if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); m(`${ic('target')}${d.t}`, `dl ${d.cls}`); }
+  if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) m(`${relShort(t.due_date)}${t.due_time ? ' ' + t.due_time : ''}`, t.due_date < S.today ? 'overdue' : '');
+  else if (opts.inToday && t.due_date && t.due_date < S.today) m(relShort(t.due_date), 'overdue');
+  if ((opts.inToday || opts.inDay) && t.due_time && !opts.plan) m(t.due_time);
+  if (t.duration_min) m(fmtDuration(t.duration_min));
+  if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) m(`<span title="${esc(projectPath(p.id))}">${esc(p.name)}</span>`);
   const cl = checklistOf(t.id);
-  if (cl.length) meta.push(`<span>${ic('list')}${cl.filter((c) => c.completed_at).length}/${cl.length}</span>`);
-  if (t.place_id) meta.push(`<span>${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}</span>`);
-  if (t.reminders?.length) meta.push(`<span>${ic('bell')}</span>`);
-  if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); right.push(`<span class="dl ${d.cls}">${ic('target')} ${d.t}</span>`); }
-  for (const l of t.labels) right.push(`<span class="tag">${esc(l)}</span>`);
-  if (t.priority < 4) right.unshift(`<span class="pflag p${t.priority}" title="Priorität ${t.priority}">${ic('flag', 'width:13px;height:13px')}</span>`);
+  if (cl.length) m(`${ic('list')}${cl.filter((c) => c.completed_at).length}/${cl.length}`);
+  if (t.place_id) m(`${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}`);
+  const small = [t.recurrence && `<span title="${esc(recurrenceLabel(t.recurrence))}">${ic('repeat')}</span>`, t.notes && ic('note'), t.reminders?.length && ic('bell')].filter(Boolean);
+  if (small.length) meta.push(`<span class="mi">${small.join('')}</span>`);
+  for (const l of t.labels) m(esc(l), 'tag');
   const star = opts.star && isToday(t) ? `<span class="star">${ic('today', 'width:14px;height:14px;vertical-align:-2px')}</span>` : '';
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
   const tk = ticking.has(t.id);
   return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}${tk ? ' ticking' : ''}" data-open="${t.id}">
-    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
+    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"${t.priority < 4 ? ` title="Priorität ${t.priority}"` : ''}><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
     <div class="tbody"><div class="tt">${star}${moon}${esc(t.title)}</div>${meta.length ? `<div class="tmeta">${meta.join('')}</div>` : ''}</div>
-    ${right.length ? `<div class="tright">${right.join('')}</div>` : ''}
   </div>`;
 }
 
