@@ -12,6 +12,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const isMobile = () => window.innerWidth <= 820;
+const isWide = () => window.innerWidth >= 1180; // room for two columns next to the menu
 const WD = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WDL = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -91,7 +92,13 @@ const bridge = (msg) => { try { window.webkit?.messageHandlers?.ntd?.postMessage
 // called by the app (ntd://add, widget "+")
 window.ntdNative = { focusOmni: () => { const i = document.getElementById('omni-in'); if (i) i.focus(); } };
 
-async function api(path, { method = 'GET', body } = {}) {
+let writes = 0, writing = 0; // changes sent to the server: started so far, still under way
+async function api(path, opts = {}) {
+  if (!opts.method || opts.method === 'GET') return request(path, opts);
+  writes++; writing++;
+  try { return await request(path, opts); } finally { writing--; }
+}
+async function request(path, { method = 'GET', body } = {}) {
   let res;
   try {
     res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -173,6 +180,15 @@ function reloadIfQuiet() {
   if (document.visibilityState === 'hidden' || (!typing && !$('.scrim') && !$('.wrapped') && !S.expanded)) location.reload();
 }
 let refreshing = false;
+/** Current state from the server. An answer from before a change made meanwhile would undo it here, so ask again then. */
+async function freshBootstrap() {
+  for (let i = 0; i < 10; i++) {
+    if (writing) { await new Promise((r) => setTimeout(r, 300)); continue; }
+    const seen = writes, b = await api('/bootstrap');
+    if (seen === writes) return b;
+  }
+  return null; // still busy: the next sync will do it
+}
 async function refresh() {
   if (swReg && Date.now() - swChecked > 15 * 60000) { swChecked = Date.now(); swReg.update().catch(() => {}); }
   reloadIfQuiet();
@@ -180,7 +196,8 @@ async function refresh() {
   refreshing = true;
   try {
     if (queue.length) await sync();
-    const b = await api('/bootstrap');
+    const b = await freshBootstrap();
+    if (!b) return;
     const dayChanged = b.today !== S.today;
     applyBootstrap(b);
     markSynced(b);
@@ -386,6 +403,8 @@ function render() {
   $('#omni').hidden = r.name === 'wrapped' || r.name === 'focus';
   if (r.name !== 'wrapped' && $('.wrapped')) { $('.wrapped')._cleanup?.(); $('.wrapped').remove(); document.body.classList.remove('no-scroll'); }
   $('#page').classList.toggle('ov-page', r.name === 'overview');
+  $('#page').classList.toggle('wide', TWO_COLS.includes(r.name));
+  drawnWide = isWide();
   const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   const fst = S.focus;
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
@@ -472,6 +491,17 @@ function evColor(e) {
 const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
 
 const topList = () => pickTop3(S.tasks, S.today, S.top3);
+const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats'];
+let drawnWide = false; // layout of the last render, checked on resize
+/** Cards in two columns on a wide window, otherwise one below the other in the given order. parts: [html, column] */
+function two(parts) {
+  const cards = parts.filter(([html]) => html);
+  if (!isWide()) return cards.map(([html]) => html).join('');
+  const [a, b] = [0, 1].map((c) => cards.filter(([, col]) => col === c).map(([html]) => html).join(''));
+  return a && b ? `<div class="two"><div>${a}</div><div>${b}</div></div>` : a + b;
+}
+/** Days alternate between left and right. */
+const zigzag = (cards) => two(cards.map((html, i) => [html, i % 2]));
 function viewToday() {
   const tops = topList().map((x) => x.task);
   const topIds = new Set(tops.map((t) => t.id));
@@ -489,12 +519,15 @@ function viewToday() {
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += alldayHtml(evs.filter((e) => wholeDay(e, S.today)));
     html += tagBar(all);
-    if (tops.length) html += secCard('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), { cls: ' top3' });
-    if (plan.length) html += secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' });
-    if (free.length) html += secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' }));
-    if (!day.length && !eve.length && !tops.length) html += emptyState('today', 'var(--red)', 'Nichts mehr für heute');
-    if (!free.length) html += addRow({ when: 'today' });
-    if (eve.length) html += secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' }));
+    // two columns: tasks on the left, the plan on the right; without a plan the task cards share the space
+    const n = [tops, free].filter((x) => x.length).length;
+    html += two([
+      [tops.length && secCard('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), { cls: ' top3' }), 0],
+      [plan.length && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' }), 1],
+      [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !plan.length && n > 1 ? 1 : 0],
+      [!day.length && !eve.length && !tops.length && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
+      [!free.length && addRow({ when: 'today' }), 0],
+      [eve.length && secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' })), !plan.length && n === 1 ? 1 : 0]]);
     page(html);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
@@ -616,9 +649,10 @@ function viewUpcoming() {
     let html = header(li('upcoming'), 'Geplant') + tagBar(fut);
     html += `<div class="wk">${days.map((x) => `<button data-day="${x.d}" aria-label="${x.wd}, ${short(x.d)}: ${x.note}"><small>${WD[isoWeekday(x.d)]}</small><b>${+x.d.slice(8, 10)}</b><span>${x.colors.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}${x.n ? '<i class="t"></i>' : ''}</span></button>`).join('')}</div>`;
     if (long.length) html += `<div class="lng">${long.map((e) => `<a class="ad" ${evLink(e)} style="${evColor(e)}"><b>${esc(e.title)}</b><span>${e.start > from ? `${short(e.start)} – ` : 'bis '}${short(addDays(e.end, -1))}</span></a>`).join('')}</div>`;
+    const cards = [];
     for (const x of days) {
       const add = `<button class="dadd" data-add='${esc(JSON.stringify({ when: x.d }))}' aria-label="Neue Aufgabe am ${x.wd}">${ic('plus')}</button>`;
-      html += `<div class="sec crd day" id="d-${x.d}">${head(`<span class="leaf"><b>${WD[isoWeekday(x.d)].toUpperCase()}</b>${+x.d.slice(8, 10)}</span>`, x.title, x.note, add)}${alldayHtml(x.all)}${planHtml(x.plan, '')}${rows(x.free, { inDay: true })}</div>`;
+      cards.push(`<div class="sec crd day" id="d-${x.d}">${head(`<span class="leaf"><b>${WD[isoWeekday(x.d)].toUpperCase()}</b>${+x.d.slice(8, 10)}</span>`, x.title, x.note, add)}${alldayHtml(x.all)}${planHtml(x.plan, '')}${rows(x.free, { inDay: true })}</div>`);
     }
     const groups = new Map();
     for (const t of sortTasks(list.filter((t) => t.due_date >= to))) {
@@ -628,8 +662,9 @@ function viewUpcoming() {
     }
     for (const [key, ts] of groups) {
       const [y, m] = key.split('-').map(Number);
-      html += `<div class="sec crd mon">${head(`<span class="leaf m"><b></b>${MON[m - 1].slice(0, 3)}</span>`, `${MON[m - 1]}${y !== +S.today.slice(0, 4) ? ' ' + y : ''}`, countText(ts.length, 'Aufgabe', 'Aufgaben'))}${ts.map((t, i) => (S.expanded === t.id && !isMobile() ? cardHtml(t) : `<div class="pl"><span class="pl-t dt">${ts[i - 1]?.due_date === t.due_date ? '' : `<b>${+t.due_date.slice(8, 10)}.</b>${WD[isoWeekday(t.due_date)]}`}</span>${rowHtml(t, { inDay: true })}</div>`)).join('')}</div>`;
+      cards.push(`<div class="sec crd mon">${head(`<span class="leaf m"><b></b>${MON[m - 1].slice(0, 3)}</span>`, `${MON[m - 1]}${y !== +S.today.slice(0, 4) ? ' ' + y : ''}`, countText(ts.length, 'Aufgabe', 'Aufgaben'))}${ts.map((t, i) => (S.expanded === t.id && !isMobile() ? cardHtml(t) : `<div class="pl"><span class="pl-t dt">${ts[i - 1]?.due_date === t.due_date ? '' : `<b>${+t.due_date.slice(8, 10)}.</b>${WD[isoWeekday(t.due_date)]}`}</span>${rowHtml(t, { inDay: true })}</div>`)).join('')}</div>`);
     }
+    html += zigzag(cards);
     page(html);
   };
   draw(cachedEvents(from, to));
@@ -668,7 +703,9 @@ async function viewLogbook() {
       if (!groups.has(d)) groups.set(d, []);
       groups.get(d).push(t);
     }
-    for (const [d, ts] of groups) html += `<div class="sec crd"><div class="dh"><span class="leaf"><b>${WD[isoWeekday(d)].toUpperCase()}</b>${+d.slice(8, 10)}</span><div><b>${d === S.today ? 'Heute' : d === addDays(S.today, -1) ? 'Gestern' : WDL[isoWeekday(d)]}</b><small>${d >= addDays(S.today, -1) ? '' : `${fmtDate(d).split(', ')[1]} · `}${ts.length} erledigt</small></div></div>${ts.map((t) => `<div class="pl lg"><span class="pl-t">${timeOf(t.completed_at)}</span>${rowHtml(t, { done: true })}</div>`).join('')}</div>`;
+    const cards = [];
+    for (const [d, ts] of groups) cards.push(`<div class="sec crd"><div class="dh"><span class="leaf"><b>${WD[isoWeekday(d)].toUpperCase()}</b>${+d.slice(8, 10)}</span><div><b>${d === S.today ? 'Heute' : d === addDays(S.today, -1) ? 'Gestern' : WDL[isoWeekday(d)]}</b><small>${d >= addDays(S.today, -1) ? '' : `${fmtDate(d).split(', ')[1]} · `}${ts.length} erledigt</small></div></div>${ts.map((t) => `<div class="pl lg"><span class="pl-t">${timeOf(t.completed_at)}</span>${rowHtml(t, { done: true })}</div>`).join('')}</div>`);
+    html += zigzag(cards);
     if (!groups.size) html += emptyState('book', 'var(--green)', 'Noch nichts erledigt');
     page(html);
   };
@@ -969,14 +1006,17 @@ function applyLocal(t, patch) {
   if ('project_id' in p && !('heading_id' in p) && p.project_id !== t.project_id) p.heading_id = null;
   Object.assign(t, p);
 }
+const lastSave = new Map(); // task id → number of its latest save
 async function saveTask(id, patch, { silent = false } = {}) {
   if (offlineBlocked()) { render(); throw new OfflineError('offline'); }
   const cur = byId(id);
   const prev = cur ? JSON.parse(JSON.stringify(cur)) : null;
   if (cur) { applyLocal(cur, patch); if (!silent) render(); }
+  const n = (lastSave.get(id) || 0) + 1;
+  lastSave.set(id, n);
   try {
     const t = await api('/tasks/' + id, { method: 'PATCH', body: patch });
-    upsert(t);
+    if (lastSave.get(id) === n) upsert(t); // a newer change is on its way: this answer does not know it yet
     if (!silent) render();
     return t;
   } catch (e) {
@@ -2046,16 +2086,17 @@ function statsHtml(st) {
   const kpi = (label, n, ref, text) => `<div class="kpi"><div class="k-l">${label}${ref && n !== ref ? `<span class="k-d${n > ref ? ' up' : ''}">${n > ref ? '▲' : '▼'} ${nf(Math.abs(n - ref))}</span>` : ''}</div><div class="k-n">${nf(n)}</div><div class="k-r">${text}</div></div>`;
   html += `<div class="kpis">${kpi('Heute', t.today, t.today > t.yesterday ? t.yesterday : 0, `gestern: ${nf(t.yesterday)}`)}${kpi('Diese Woche', t.week, t.weekTo, `Vorwoche bis ${day}: ${nf(t.weekTo)}`)}${kpi(ymName(ym), t.month, t.monthTo, +st.today.slice(8) < lastDay ? `bis ${+st.today.slice(8)}. ${MON_S[+ymPrev(ym).slice(5) - 1]}: ${nf(t.monthTo)}` : `${ymName(ymPrev(ym))}: ${nf(t.monthTo)}`)}${kpi(y, t.year, t.yearTo, t.yearTo ? `${+y - 1} bis heute: ${nf(t.yearTo)}` : t.prevYear ? `${+y - 1}: ${nf(t.prevYear)}` : since ? `seit ${since}` : '')}</div>`;
   if (!t.all) html += '<div class="kpi-foot">Noch nichts erledigt – der erste Haken zählt!</div>';
+  const cards = []; // trend, projects, focus, rhythm, monthly review
   // trend
   const series = statSeries(st, statsRange);
   const best = series.reduce((b, s) => (s.n && s.n >= (b?.n || 0) ? s : b), null);
   const unit = { days: 'Tag', weeks: 'Woche', months: 'Monat', years: 'Jahr' }[statsRange];
   const full = series.filter((s) => !s.current);
   const avg = full.length ? full.reduce((a, s) => a + s.n, 0) / full.length : 0;
-  html += `<div class="sec crd st"><div class="sec-h">${art('chart', S.today)}Verlauf<span class="meta">Ø ${nf(Math.round(avg * 10) / 10)} pro ${unit}</span></div>
+  cards.push(`<div class="sec crd st"><div class="sec-h">${art('chart', S.today)}Verlauf<span class="meta">Ø ${nf(Math.round(avg * 10) / 10)} pro ${unit}</span></div>
     <div class="seg" role="tablist">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate'], ['years', 'Jahre']].map(([k, l]) => `<button role="tab" class="${statsRange === k ? 'on' : ''}" data-srange="${k}" aria-selected="${statsRange === k}">${l}</button>`).join('')}</div>
     <div class="chart" id="chart-main"></div>
-    <div class="chart-note"><span class="sw cur"></span> laufend${best?.n ? ` · Spitze: ${nf(best.n)} (${esc(best.tip)})` : ''}</div></div>`;
+    <div class="chart-note"><span class="sw cur"></span> laufend${best?.n ? ` · Spitze: ${nf(best.n)} (${esc(best.tip)})` : ''}</div></div>`);
   // projects
   const pm = {};
   const add = (p) => { for (const [k, v] of Object.entries(p)) pm[k] = (pm[k] || 0) + v; };
@@ -2068,22 +2109,23 @@ function statsHtml(st) {
   const rest = plist.slice(7).reduce((a, [, n]) => a + n, 0);
   const pmax = Math.max(1, ...shown.map(([, n]) => n), rest);
   const prow = (name, color, n) => hbar(name, n / pmax, nf(n), `${ptotal ? Math.round((n / ptotal) * 100) : 0} %`, color);
-  html += `<div class="sec crd st"><div class="sec-h">${art('areaOpen', S.today)}Nach Projekt<span class="meta">${countText(ptotal, 'Aufgabe', 'Aufgaben')}</span></div>
+  cards.push(`<div class="sec crd st"><div class="sec-h">${art('areaOpen', S.today)}Nach Projekt<span class="meta">${countText(ptotal, 'Aufgabe', 'Aufgaben')}</span></div>
     <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsProj === k ? 'on' : ''}" data-sproj="${k}">${l}</button>`).join('')}</div>
-    ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#8e8e93', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`;
-  html += focusStatsHtml(st);
+    ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#8e8e93', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`);
+  cards.push(focusStatsHtml(st));
   // rhythm
   const wd = wdSeries(st), hr = hrSeries(st), topOf = (l) => l.reduce((b, x) => (x.n >= b.n ? x : b), l[0]), bw = topOf(wd), bh = topOf(hr), h0 = hr.indexOf(bh);
-  html += `<div class="sec crd st"><div class="sec-h">${art('clock', S.today)}Rhythmus</div>
+  cards.push(`<div class="sec crd st"><div class="sec-h">${art('clock', S.today)}Rhythmus</div>
     ${bw.n ? `<p class="hint">Am meisten schaffst du <b>${bw.tip.toLowerCase()}s</b> und <b>zwischen ${h0} und ${h0 + 1} Uhr</b>.</p>` : ''}<div class="rhythm">
     <div><div class="r-h">Wochentage</div><div class="chart" id="chart-wd"></div></div>
-    <div><div class="r-h">Tageszeit</div><div class="chart" id="chart-hr"></div></div></div></div>`;
+    <div><div class="r-h">Tageszeit</div><div class="chart" id="chart-hr"></div></div></div></div>`);
   // wrapped
   const months = Object.keys(st.months).filter((m) => m < ym).sort().reverse().slice(0, 12);
-  html += `<div class="sec crd st"><div class="sec-h">${art('gift', S.today)}Monatsrückblick</div><div class="wr-list">
+  cards.push(`<div class="sec crd st"><div class="sec-h">${art('gift', S.today)}Monatsrückblick</div><div class="wr-list">
     <a class="wr-card running" href="#/wrapped/${ym}"><span class="wr-m">${ymName(ym)}</span><span class="wr-n">${nf(t.month)} bisher</span><span class="wr-s">Wrapped kommt am 1. ${ymName(ymNext(ym))} · Vorschau</span></a>
     ${months.map((m, i) => `<a class="wr-card g${i % 4}" href="#/wrapped/${m}"><span class="wr-m">${ymName(m)} ${m.slice(0, 4) !== y ? m.slice(0, 4) : ''}</span><span class="wr-n">${nf(st.months[m].n)} erledigt</span><span class="wr-s">Rückblick ansehen ›</span></a>`).join('')}
-  </div></div>`;
+  </div></div>`);
+  html += two(cards.map((c, i) => [c, [0, 1, 1, 0, 0][i]]));
   return html;
 }
 
@@ -2467,7 +2509,14 @@ function bindGlobal() {
   window.addEventListener('hashchange', route);
   document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') chartTip(e); });
   let rz;
-  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => $$('.chart').forEach((c) => c._redraw?.()), 150); });
+  window.addEventListener('resize', () => {
+    clearTimeout(rz);
+    rz = setTimeout(() => {
+      const typing = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+      if (drawnWide !== isWide() && TWO_COLS.includes(S.route.name) && !typing && !$('.scrim')) render(); // one or two columns
+      else $$('.chart').forEach((c) => c._redraw?.());
+    }, 150);
+  });
   omniInit();
   window.addEventListener('resize', () => { const r = parseRoute(); if (!location.hash && r.name !== S.route.name) route(); });
 

@@ -459,7 +459,7 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
 .k-r { color: var(--muted); font-size: 13px; margin-top: 3px; }
 .k-d { margin-left: auto; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .k-d.up { background: color-mix(in srgb, var(--green) 20%, transparent); color: color-mix(in srgb, var(--green) 78%, var(--fg)); }
-@media (min-width: 821px) { .kpi { position: relative; } .k-d { position: absolute; right: 12px; top: 43px; } } /* four narrow tiles: arrow beside the number */
+@media (min-width: 821px) and (max-width: 1179px) { .kpi { position: relative; } .k-d { position: absolute; right: 12px; top: 43px; } } /* four narrow tiles: arrow beside the number */
 .kpi-foot { color: var(--muted); font-size: 13.5px; margin: 0 2px 14px; }
 .kpi-foot a { color: var(--blue); font-weight: 600; text-decoration: none; }
 .crd.st { padding: 14px; }
@@ -662,6 +662,14 @@ body.no-scroll { overflow: hidden; }
 
 /* ---------------------------------------------------------------- overview („Today“) */
 .page.ov-page { max-width: 1120px; }
+.two { display: flex; flex-direction: column; } /* only rendered on wide windows, see two() */
+@media (min-width: 1180px) {
+  .page.wide { max-width: 1120px; }
+  .two { flex-direction: row; align-items: flex-start; gap: 12px; }
+  .two > div { flex: 1; min-width: 0; }
+  .two .kpis { grid-template-columns: 1fr 1fr; }
+  .two .rhythm { grid-template-columns: 1fr; }
+}
 .ov-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 12px; }
 .ov-tile { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 13px 12px; border-radius: 18px; background: var(--card); }
 .ov-tile:hover { background: color-mix(in srgb, var(--fg) 4%, var(--card)); }
