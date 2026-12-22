@@ -7,3 +7,7 @@ ios/NTD.xcodeproj/
 ios/*.log
 ios/build/
 .DS_Store
+
+# simulator preview (ios/preview)
+ios/preview/build/
+ios/preview/*.log

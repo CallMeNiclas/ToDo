@@ -2,6 +2,7 @@
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
+import { touchLiveTask } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -248,7 +249,7 @@ async function callTool(env, name, a = {}) {
       const done = [], failures = [];
       for (const id of a.ids || []) {
         try {
-          if (name === 'complete_tasks') { const r = await T.completeTask(env, id); done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) }); }
+          if (name === 'complete_tasks') { const r = await T.completeTask(env, id); await touchLiveTask(env, id, { done: true }); done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) }); }
           else if (name === 'reopen_tasks') { const t = await T.uncompleteTask(env, id); done.push({ id, title: t.title }); }
           else done.push(await T.deleteTask(env, id));
         } catch (e) {

@@ -50,7 +50,7 @@ export async function handleApi(request, env) {
       if (method === 'PATCH') return json(await withLive(env, r[1], T.updateTask(env, r[1], body)));
       if (method === 'DELETE') return json(await withLive(env, r[1], T.deleteTask(env, r[1])));
     }
-    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await withLive(env, r[1], T.completeTask(env, r[1])));
+    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await withLive(env, r[1], T.completeTask(env, r[1]), { done: true }));
     if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await T.uncompleteTask(env, r[1], body));
     if ((r = m(/^\/tasks\/([\w-]+)\/check$/)) && method === 'POST') return json(await T.setChecked(env, r[1], !!body.checked));
     if (path === '/tasks/reorder' && method === 'POST') {
@@ -168,9 +168,9 @@ export async function handleApi(request, env) {
 }
 
 /** Runs the task change, then refreshes the lock-screen activity if it shows this task. */
-async function withLive(env, id, promise) {
+async function withLive(env, id, promise, opt) {
   const res = await promise;
-  await touchLiveTask(env, id);
+  await touchLiveTask(env, id, opt);
   await badgeSync(env).catch((e) => console.error('badge', e));
   return res;
 }

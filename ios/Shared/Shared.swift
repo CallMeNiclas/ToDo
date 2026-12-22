@@ -95,4 +95,12 @@ enum Fmt {
         let s = max(0, seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
     }
+
+    /// "17:24" in the time zone of the to-do list
+    static func time(_ date: Date) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = NTD.timeZone
+        let c = cal.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
 }

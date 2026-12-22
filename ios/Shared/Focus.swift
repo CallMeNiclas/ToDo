@@ -35,14 +35,6 @@ extension FocusAttributes.ContentState {
         }
     }
 
-    var statusText: String {
-        switch status {
-        case "paused": return "Pausiert"
-        case "ready": return isWork ? "Runde \(round) bereit" : "\(title) bereit"
-        default: return isWork ? "Runde \(round) von \(max(every, round))" : "Danach Runde \(phase == "long" ? 1 : round + 1)"
-        }
-    }
-
     /// Builds a state from the server's focus JSON (GET/POST /api/focus → state).
     static func from(server st: [String: Any], previous: FocusAttributes.ContentState?) -> FocusAttributes.ContentState {
         let endsMs = (st["ends_at"] as? Double) ?? Double(st["ends_at"] as? Int ?? 0)
@@ -94,7 +86,7 @@ struct FocusActionIntent: LiveActivityIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        await Self.optimistic(action)
+        if taskId == nil { await Self.optimistic(action) } // with a task a new round starts: wait for the server
         var body: [String: Any] = ["action": action]
         if let taskId, !taskId.isEmpty { body["task_id"] = taskId }
         do {
