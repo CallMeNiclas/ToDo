@@ -264,7 +264,7 @@ extension WidgetData {
 
     /// Moments at which one of the views above changes by itself.
     func changes(after date: Date) -> [Date] {
-        let now = now(date)
+        let now = self.now(date)
         var marks = Set<Int>()
         for i in timed(at: now, withTops: true) {
             if i.isTask { marks.formUnion([i.start, i.start + 61]) } else { marks.formUnion([i.start, i.start + 11, i.end]) }

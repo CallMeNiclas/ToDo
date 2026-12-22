@@ -300,7 +300,7 @@ struct FocusWidgetView: View {
 
     private func time(_ s: FocusAttributes.ContentState, size: CGFloat, width: CGFloat) -> some View {
         FocusTimeText(state: s)
-            .font(.system(size: size, weight: .light, design: .rounded))
+            .font(.system(size: size, weight: .light))
             .monospacedDigit()
             .multilineTextAlignment(.center)
             .lineLimit(1)
@@ -420,11 +420,11 @@ struct FocusWidgetView: View {
             VStack(spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text("\(entry.today.rounds)")
-                        .font(.system(size: 31, weight: .light, design: .rounded))
+                        .font(.system(size: 31, weight: .light))
                         .foregroundStyle(.white)
                     if entry.today.rounds <= every {
                         Text("/\(every)")
-                            .font(.system(size: 18, weight: .light, design: .rounded))
+                            .font(.system(size: 18, weight: .light))
                             .foregroundStyle(Color.white.opacity(0.45))
                     }
                 }

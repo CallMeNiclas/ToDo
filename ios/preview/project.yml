@@ -14,6 +14,8 @@ settings:
     TARGETED_DEVICE_FAMILY: "1"
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG NTD_SAMPLE"
     CODE_SIGNING_ALLOWED: NO
+    ONLY_ACTIVE_ARCH: YES
+    ASSETCATALOG_COMPILER_APPICON_NAME: ""
 targets:
   PreviewHost:
     type: application
@@ -23,6 +25,9 @@ targets:
       - path: ../Shared
       - path: ../Widgets
         excludes: [WidgetsBundle.swift, Info.plist, "*.entitlements"]
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: "" # XcodeGen would ask for an "AppIcon"
     info:
       path: build/Host-Info.plist
       properties:
