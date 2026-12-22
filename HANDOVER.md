@@ -76,6 +76,13 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 ## Offen / Ideen
 - Widget-Design: „Heute“ (Build 112) und „Fokus“ (Glow + Segmente, 20.12.2026) neu – Rückmeldung von Nic auf dem iPhone steht noch aus
 - Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Habits + Apple Health
+- **Habit-Tracker – Entwurf 22.12.2026, Look gefällt Nic, noch NICHT bauen** (erst wird der NTD-Look aufgefrischt). Gemerkt sind die ersten drei Entwürfe:
+  1. *Habits-Seite:* eine Karte je Habit mit Farbkachel und Serie; täglich = 7-Tage-Trend, wöchentlich = Monatstrend nach Kalenderwochen; unten Vorschläge aus auffälligen Aufgaben
+  2. *Habit anlegen (Blatt von unten):* Kategorie (eigene möglich), Art Abhaken/Zahl/Fokuszeit, täglich/wöchentlich, mehrere Erinnerungszeiten, Fokuszeit, „In Heute zeigen“
+  3. *Heute:* Habit-Streifen über den Top 3
+  - Wunsch von Nic: vorerst ohne Apple Health; Schritte 8.000 täglich und Supplement täglich; mehrmals am Tag erinnern; Habits und ihre Fokuszeiten auch in Statistik + Wrapped
+  - Vorschlag, noch nicht bestätigt: erinnern nur solange offen; Ziel jederzeit änderbar, alte Tage behalten ihr altes Ziel; Habits zählen nicht als erledigte Aufgaben; „auffällig“ = Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt oder ≥ 3× verschoben; „Nein danke“ gilt dauerhaft
+  - Farben (auf Farbfehlsichtigkeit geprüft): Bewegung `#2fa858`, Supplements `#d9781c`, Kopf `#4a8cf7`. Alte Habit-Tabellen liegen ungenutzt in D1, nächste Migration = 0017
 
 ## Entfernt
 11/2026: Apple Health (kommt evtl. über die iOS-App zurück), Gewohnheiten/Streaks, Hintergrundbilder. 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1, Liste „Irgendwann“ (→ Jederzeit), eigener Menüpunkt „Statistik“ (→ Logbuch).
