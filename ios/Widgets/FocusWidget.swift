@@ -93,17 +93,16 @@ struct FocusProvider: TimelineProvider {
     }
 }
 
-// MARK: look ("Glow": near black, glowing gradient ring split into the rounds)
+// MARK: look ("Glow": dark card, glowing gradient ring split into the rounds)
 
-private enum FW {
-    static let bg = Color(red: 0.043, green: 0.043, blue: 0.063)
+enum FW {
+    static let bg = Color(hex: 0x1c1c1e)
     static let amber = Color(red: 1.0, green: 0.70, blue: 0.28)
     static let orange = Color(red: 1.0, green: 0.54, blue: 0.11)
     static let pink = Color(red: 1.0, green: 0.31, blue: 0.43)
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.24)
     static let mint = Color(red: 0.50, green: 0.94, blue: 0.81)
     static let sky = Color(red: 0.30, green: 0.78, blue: 0.95)
-    static let red = Color(red: 1.0, green: 0.41, blue: 0.38)
     static let dim = Color.white.opacity(0.55)
 
     static func ring(_ isBreak: Bool) -> [Color] { isBreak ? [mint, sky] : [amber, orange, pink] }
@@ -117,13 +116,13 @@ private enum FW {
     }
 }
 
-private struct FocusWidgetBackground: View {
+struct FocusWidgetBackground: View {
     var isBreak: Bool
     var body: some View {
         ZStack {
             FW.bg
-            RadialGradient(colors: [FW.glow(isBreak).opacity(0.22), .clear],
-                           center: UnitPoint(x: 0.25, y: 0), startRadius: 0, endRadius: 190)
+            RadialGradient(colors: [FW.glow(isBreak).opacity(0.24), .clear],
+                           center: UnitPoint(x: 0.25, y: 0), startRadius: 0, endRadius: 200)
         }
     }
 }
@@ -136,6 +135,7 @@ private struct SegmentRing: View {
     var current: Double
     var isBreak: Bool
     var lineWidth: CGFloat
+    var mono = false
 
     var body: some View {
         GeometryReader { geo in
@@ -158,8 +158,10 @@ private struct SegmentRing: View {
         let from = Double(k) / Double(n) + gap / 2
         let to = Double(k + 1) / Double(n) - gap / 2
         let share: Double = k < filled ? 1 : (k == filled ? current : 0)
-        arc(from, to).stroke(Color.white.opacity(0.08), style: stroke)
-        if share > 0.004 {
+        arc(from, to).stroke(Color.white.opacity(mono ? 0.25 : 0.1), style: stroke)
+        if share > 0.004, mono {
+            arc(from, from + (to - from) * share).stroke(Color.white, style: stroke)
+        } else if share > 0.004 {
             arc(from, from + (to - from) * share)
                 .stroke(AngularGradient(colors: FW.ring(isBreak), center: .center,
                                         startAngle: .degrees(-90), endAngle: .degrees(270)), style: stroke)
@@ -194,19 +196,21 @@ private struct Glyph: View {
     var size: CGFloat = 34
     var primary = false
     var isBreak = false
+    var look = Look()
 
     var body: some View {
         Image(systemName: icon)
             .font(.system(size: size * 0.38, weight: .bold))
             .offset(x: icon == "play.fill" ? size * 0.04 : 0)
-            .foregroundStyle(primary ? FW.ink(isBreak) : Color.white)
+            .foregroundStyle(primary && !look.flat ? FW.ink(isBreak) : Color.white)
             .frame(width: size, height: size)
             .background {
-                if primary {
+                if primary && look.flat {
+                    Circle().fill(Color.white.opacity(0.3))
+                } else if primary {
                     Circle().fill(FW.fill(isBreak)).shadow(color: FW.glow(isBreak).opacity(0.5), radius: 10)
                 } else {
-                    Circle().fill(Color.white.opacity(0.09))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    Circle().fill(Color(hex: 0x3a3a3c).opacity(look.flat ? 0.2 : 1))
                 }
             }
             .contentShape(Circle())
@@ -218,6 +222,7 @@ private struct PillButton: View {
     var icon: String
     var title: String? = nil
     var isBreak = false
+    var look = Look()
 
     var body: some View {
         Button(intent: intent) {
@@ -227,11 +232,16 @@ private struct PillButton: View {
                     Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
-            .foregroundStyle(FW.ink(isBreak))
+            .foregroundStyle(look.flat ? Color.white : FW.ink(isBreak))
             .padding(.horizontal, title == nil ? 18 : 13)
             .frame(height: 34)
-            .background(FW.fill(isBreak), in: Capsule())
-            .shadow(color: FW.glow(isBreak).opacity(0.35), radius: 8, y: 3)
+            .background {
+                if look.flat {
+                    Capsule().fill(Color.white.opacity(0.3))
+                } else {
+                    Capsule().fill(FW.fill(isBreak)).shadow(color: FW.glow(isBreak).opacity(0.35), radius: 8, y: 3)
+                }
+            }
         }
         .buttonStyle(.plain)
     }
@@ -247,8 +257,9 @@ private func durationText(_ minutes: Int) -> String {
 // MARK: view
 
 struct FocusWidgetView: View {
-    @Environment(\.widgetFamily) private var family
     let entry: FocusEntry
+    let family: WidgetFamily
+    var look = Look()
 
     var body: some View {
         Group {
@@ -275,8 +286,12 @@ struct FocusWidgetView: View {
         return SegmentRing(segments: every, filled: (max(1, s.round) - 1) % every, current: p, isBreak: false, lineWidth: width)
     }
 
-    private func eyebrow(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.system(size: 9.5, weight: .bold)).tracking(1.1).foregroundStyle(color).lineLimit(1)
+    /// Icon + coloured label above the title.
+    private func label(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Art(icon, 18)
+            Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(FW.label(isBreak)).lineLimit(1)
+        }
     }
 
     private func caption(_ text: String) -> some View {
@@ -301,8 +316,6 @@ struct FocusWidgetView: View {
         }
     }
 
-    private func nextRound(_ s: FocusAttributes.ContentState) -> Int { s.phase == "long" ? 1 : s.round + 1 }
-
     // MARK: small
 
     private var small: some View {
@@ -317,12 +330,12 @@ struct FocusWidgetView: View {
 
     private func smallActive(_ s: FocusAttributes.ContentState, d: CGFloat) -> some View {
         ZStack {
-            ring(7)
+            ring(9)
             smallCenter(s, d: d)
         }
         .frame(width: d, height: d)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottomTrailing) { smallCorner(s).offset(x: 8, y: 8) }
+        .overlay(alignment: .bottomTrailing) { smallCorner(s).offset(x: 6, y: 6) }
     }
 
     @ViewBuilder
@@ -336,10 +349,9 @@ struct FocusWidgetView: View {
             }
         } else {
             VStack(spacing: 2) {
-                eyebrow(s.status == "paused" ? "PAUSIERT" : (s.isWork ? "FOKUS" : "PAUSE"),
-                        s.status == "paused" ? Color.white.opacity(0.5) : FW.label(isBreak))
-                time(s, size: 30, width: d * 0.74)
-                caption(s.isWork ? "Runde \(s.round) von \(every)" : "Danach Runde \(nextRound(s))")
+                Art(s.isWork ? "focus" : "cup", 22)
+                time(s, size: 29, width: d * 0.72)
+                caption(s.status == "paused" ? "pausiert" : s.isWork ? "Runde \(s.round) von \(every)" : "Danach Runde \(s.nextRound)")
             }
         }
     }
@@ -348,16 +360,16 @@ struct FocusWidgetView: View {
     private func smallCorner(_ s: FocusAttributes.ContentState) -> some View {
         if s.running {
             RoundButton(intent: FocusActionIntent(action: s.isWork ? "pause" : "skip"),
-                        icon: s.isWork ? "pause.fill" : "forward.end.fill", size: 30)
+                        icon: s.isWork ? "pause.fill" : "forward.end.fill", size: 32)
         } else if s.status == "paused" {
-            RoundButton(intent: FocusActionIntent(action: "resume"), icon: "play.fill", size: 30, primary: true, isBreak: isBreak)
+            RoundButton(intent: FocusActionIntent(action: "resume"), icon: "play.fill", size: 32, primary: true, isBreak: isBreak)
         }
     }
 
     private func smallIdle(d: CGFloat) -> some View {
         VStack(spacing: 6) {
             ZStack {
-                ring(7)
+                ring(8)
                 VStack(spacing: 5) {
                     RoundButton(intent: FocusActionIntent(action: "start"), icon: "play.fill", size: 42, primary: true)
                     caption("\(entry.focusMin) Min.")
@@ -377,10 +389,10 @@ struct FocusWidgetView: View {
 
     private var medium: some View {
         GeometryReader { geo in
-            let d = geo.size.height - 4
+            let d = geo.size.height
             HStack(spacing: 14) {
                 ZStack {
-                    ring(8)
+                    ring(9)
                     mediumCenter(d: d)
                 }
                 .frame(width: d, height: d)
@@ -401,7 +413,7 @@ struct FocusWidgetView: View {
             } else {
                 VStack(spacing: 2) {
                     time(s, size: 31, width: d * 0.74)
-                    caption(s.status == "ready" ? "bereit" : (s.status == "paused" ? "pausiert" : "noch"))
+                    caption(s.status == "ready" ? "bereit" : (s.status == "paused" ? "pausiert" : "bis \(Fmt.time(s.endDate))"))
                 }
             }
         } else {
@@ -423,43 +435,23 @@ struct FocusWidgetView: View {
 
     private func mediumActive(_ s: FocusAttributes.ContentState) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            eyebrow(activeLabel(s), s.status == "paused" ? Color.white.opacity(0.5) : FW.label(isBreak))
+            label(s.isWork ? "focus" : "cup", activeLabel(s))
             Text(activeTitle(s))
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
-            if !s.isWork && !s.isFinished {
-                caption("Danach Runde \(nextRound(s))")
-            }
             Spacer(minLength: 0)
             mediumButtons(s)
         }
-        .padding(.vertical, 4)
     }
 
     private func activeLabel(_ s: FocusAttributes.ContentState) -> String {
-        let round = "RUNDE \(s.round)/\(every)"
-        if s.isFinished { return s.isWork ? "RUNDE \(s.round) GESCHAFFT" : "PAUSE VORBEI" }
-        if !s.isWork {
-            let name = s.phase == "long" ? "LANGE PAUSE" : "KURZE PAUSE"
-            switch s.status {
-            case "paused": return "\(name) · PAUSIERT"
-            case "ready": return "\(name) BEREIT"
-            default: return name
-            }
-        }
-        switch s.status {
-        case "paused": return "PAUSIERT · \(round)"
-        case "ready": return "\(round) BEREIT"
-        default: return "FOKUS · \(round)"
-        }
+        if s.isFinished { return s.isWork ? "Runde \(s.round) geschafft" : "Pause vorbei" }
+        return s.isWork ? "Runde \(s.round) von \(every)" : s.title
     }
 
     private func activeTitle(_ s: FocusAttributes.ContentState) -> String {
-        if !s.isWork {
-            if s.isFinished { return s.task.isEmpty ? "Weiter mit Runde \(nextRound(s))" : s.task }
-            return s.phase == "long" ? "Gönn dir eine Pause" : "Kurz durchatmen"
-        }
+        if !s.isWork { return s.isFinished ? "Weiter mit Runde \(s.nextRound)" : "Danach Runde \(s.nextRound)" }
         return s.task.isEmpty ? "Freier Fokus" : s.task
     }
 
@@ -477,11 +469,11 @@ struct FocusWidgetView: View {
                 PillButton(intent: FocusActionIntent(action: "resume"), icon: "play.fill", title: "Weiter", isBreak: isBreak)
                 RoundButton(intent: FocusActionIntent(action: "stop"), icon: "stop.fill")
             } else if s.isWork {
-                PillButton(intent: FocusActionIntent(action: "pause"), icon: "pause.fill")
+                PillButton(intent: FocusActionIntent(action: "pause"), icon: "pause.fill", title: "Pause")
                 RoundButton(intent: FocusActionIntent(action: "skip"), icon: "forward.end.fill")
                 RoundButton(intent: FocusActionIntent(action: "stop"), icon: "stop.fill")
             } else {
-                PillButton(intent: FocusActionIntent(action: "skip"), icon: "forward.end.fill", title: "Überspringen", isBreak: true)
+                PillButton(intent: FocusActionIntent(action: "skip"), icon: "forward.end.fill", title: "Weiter", isBreak: true)
                 RoundButton(intent: FocusActionIntent(action: "stop"), icon: "stop.fill")
             }
         }
@@ -489,7 +481,8 @@ struct FocusWidgetView: View {
 
     private var mediumIdle: some View {
         VStack(alignment: .leading, spacing: 4) {
-            eyebrow(entry.suggestion == nil ? "FOKUS" : "VORSCHLAG", FW.label(false))
+            if entry.suggestion?.top == true { label("pin", "Aus deinen Top 3") }
+            else { label(entry.suggestion == nil ? "focus" : "clip", entry.suggestion == nil ? "Fokus" : "Vorschlag") }
             Text(entry.suggestion?.title ?? "Bereit für eine Runde?")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
@@ -500,47 +493,48 @@ struct FocusWidgetView: View {
                 PillButton(intent: FocusActionIntent(action: "start", taskId: entry.suggestion?.id),
                            icon: "play.fill", title: "\(entry.focusMin) Min.")
                 if entry.suggestion != nil, let url = URL(string: "ntd://focus") {
-                    Link(destination: url) { Glyph(icon: "list.bullet") }
+                    Link(destination: url) {
+                        Art("clip", 18).frame(width: 34, height: 34).background(Color(hex: 0x3a3a3c).opacity(look.flat ? 0.2 : 1), in: Circle())
+                    }
                 }
             }
         }
-        .padding(.vertical, 4)
     }
 
     @ViewBuilder
     private func suggestionMeta(_ t: WidgetTask) -> some View {
-        if let dl = t.dl {
-            meta("target", dl, t.dl_urgent == true ? FW.red : FW.orange)
-        } else if t.top == true {
-            meta("pin.fill", "Top 3", FW.dim)
-        } else if let time = t.time {
-            meta("clock", time, FW.dim)
+        if let dl = t.dl_long ?? t.dl {
+            DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 12)
+        } else {
+            let text = [t.time, t.dur, t.list].compactMap { $0 }.joined(separator: " · ")
+            if !text.isEmpty { Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(FW.dim).lineLimit(1) }
         }
-    }
-
-    private func meta(_ icon: String, _ text: String, _ color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 10, weight: .semibold))
-            Text(text).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-        }
-        .foregroundStyle(color)
     }
 
     // MARK: lock screen
 
-    @ViewBuilder
     private var circular: some View {
-        if let s = entry.state {
-            ZStack {
-                AccessoryWidgetBackground()
-                FocusRing(state: s, size: 50)
-            }
-        } else {
-            ZStack {
-                AccessoryWidgetBackground()
-                Image(systemName: "timer").font(.title2.weight(.semibold))
+        ZStack {
+            AccessoryWidgetBackground()
+            monoRing.frame(width: 56, height: 56)
+            if let s = entry.state {
+                FocusTimeText(state: s)
+                    .font(.system(size: 14, weight: .bold))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: 42)
+            } else {
+                Image(systemName: "timer").font(.system(size: 21, weight: .semibold))
             }
         }
+    }
+
+    private var monoRing: SegmentRing {
+        var r = ring(5)
+        r.mono = true
+        return r
     }
 
     @ViewBuilder
@@ -562,10 +556,26 @@ struct FocusWidgetView: View {
     }
 }
 
+struct FocusWidgetRoot: View {
+    let entry: FocusEntry
+    let family: WidgetFamily
+    var body: some View {
+        FocusWidgetView(entry: entry, family: family)
+            .padding(family == .systemMedium ? 15 : family == .systemSmall ? 14 : 0)
+            .environment(\.colorScheme, .dark) // always dark, also in light mode
+    }
+}
+
 struct FocusWidget: Widget {
+    private struct Root: View {
+        @Environment(\.widgetFamily) private var family
+        let entry: FocusEntry
+        var body: some View { FocusWidgetRoot(entry: entry, family: family) }
+    }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NTDFocus", provider: FocusProvider()) { entry in
-            FocusWidgetView(entry: entry)
+            Root(entry: entry)
                 .containerBackground(for: .widget) {
                     FocusWidgetBackground(isBreak: entry.state.map { !$0.isWork } ?? false)
                 }
@@ -573,5 +583,6 @@ struct FocusWidget: Widget {
         .configurationDisplayName("Fokus")
         .description("Fokus-Timer mit Runden – starten, pausieren, überspringen.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+        .contentMarginsDisabled()
     }
 }

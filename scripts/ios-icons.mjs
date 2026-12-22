@@ -1,0 +1,28 @@
+// Draws the app's illustrated icons (public/js/icons.js) as PNGs for the native widgets.
+//   node scripts/ios-icons.mjs        (needs Playwright; run again after changing an icon)
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { art } from '../public/js/icons.js';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const NAMES = ['pin', 'dayplan', 'target', 'focus', 'cup', 'lockpin', 'clip'];
+const PT = 40;
+const dir = new URL('../ios/Widgets/Assets.xcassets/', import.meta.url);
+const info = { author: 'xcode', version: 1 };
+fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(new URL('Contents.json', dir), JSON.stringify({ info }, null, 2) + '\n');
+const browser = await chromium.launch();
+for (const name of NAMES) {
+  const set = new URL(`ic-${name}.imageset/`, dir);
+  fs.mkdirSync(set, { recursive: true });
+  for (const scale of [2, 3]) {
+    const page = await browser.newPage({ viewport: { width: PT, height: PT }, deviceScaleFactor: scale });
+    await page.setContent(`<style>body{margin:0}svg{display:block;width:${PT}px;height:${PT}px}</style>${art(name, '2026-01-01')}`);
+    await page.screenshot({ path: new URL(`ic-${name}@${scale}x.png`, set).pathname, omitBackground: true });
+    await page.close();
+  }
+  fs.writeFileSync(new URL('Contents.json', set), JSON.stringify({
+    images: [2, 3].map((s) => ({ filename: `ic-${name}@${s}x.png`, idiom: 'universal', scale: `${s}x` })), info,
+  }, null, 2) + '\n');
+}
+await browser.close();

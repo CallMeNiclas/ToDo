@@ -3,16 +3,6 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-enum FocusColors {
-    static let orange = Color(red: 1.0, green: 0.54, blue: 0.11)
-    static let mint = Color(red: 0.5, green: 0.94, blue: 0.81)
-    static let navy = Color(red: 0.05, green: 0.13, blue: 0.36)
-    static let teal = Color(red: 0.04, green: 0.27, blue: 0.25)
-
-    static func accent(_ s: FocusAttributes.ContentState) -> Color { s.isWork ? orange : mint }
-    static func background(_ s: FocusAttributes.ContentState) -> Color { s.isWork ? navy : teal }
-}
-
 /// Countdown that runs on its own (no updates needed while running).
 struct FocusTimeText: View {
     let state: FocusAttributes.ContentState
@@ -25,24 +15,191 @@ struct FocusTimeText: View {
     }
 }
 
-struct FocusProgressBar: View {
-    let state: FocusAttributes.ContentState
+/// Dark card with a coloured glow behind the content of a Live Activity.
+struct LiveGlow: View {
+    let color: Color
+    var strength = 0.24
     var body: some View {
-        Group {
-            if state.running {
-                ProgressView(timerInterval: state.startDate...state.endDate, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
-            } else {
-                ProgressView(value: Double(max(0, state.duration - state.remaining)), total: Double(max(1, state.duration)))
-            }
+        ZStack {
+            Color(hex: 0x1c1c1e)
+            RadialGradient(colors: [color.opacity(strength), .clear], center: UnitPoint(x: 0.1, y: 0), startRadius: 0, endRadius: 240)
         }
-        .progressViewStyle(.linear)
-        .tint(FocusColors.accent(state))
     }
 }
 
-struct FocusRing: View {
+/// One capsule per round: done = full, current = running, upcoming = track. A break is a single capsule.
+/// Only ProgressView(timerInterval:) moves by itself in a Live Activity, so the running round uses that.
+struct RoundBar: View {
     let state: FocusAttributes.ContentState
-    var size: CGFloat = 44
+    private let height: CGFloat = 7
+
+    var body: some View {
+        let n = state.isWork ? min(12, max(1, state.every)) : 1
+        let current = state.isWork ? (max(1, state.round) - 1) % n : 0
+        HStack(spacing: 5) {
+            ForEach(0..<n, id: \.self) { k in
+                if k < current { full } else if k == current { now } else { track }
+            }
+        }
+        .frame(height: height)
+    }
+
+    private var isBreak: Bool { !state.isWork }
+    private var track: some View { Capsule().fill(Color.white.opacity(0.14)) }
+    private var fill: LinearGradient {
+        LinearGradient(colors: isBreak ? [FW.mint, FW.sky] : [Color(hex: 0xffb347), Color(hex: 0xff861c)], startPoint: .leading, endPoint: .trailing)
+    }
+    private var full: some View { Capsule().fill(fill).shadow(color: FW.glow(isBreak).opacity(0.6), radius: 4) }
+
+    @ViewBuilder private var now: some View {
+        if state.running {
+            ProgressView(timerInterval: state.startDate...state.endDate, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
+                .progressViewStyle(.linear)
+                .tint(isBreak ? FW.mint : Color(hex: 0xff9a2e))
+                .scaleEffect(x: 1, y: 2.2) // the system bar is only about 4 pt high
+                .frame(height: height)
+                .clipShape(Capsule())
+        } else {
+            GeometryReader { geo in
+                let share = state.progress(at: Date())
+                track
+                if share > 0.01 { full.frame(width: max(height, geo.size.width * share)) }
+            }
+        }
+    }
+}
+
+/// Capsule button in a Live Activity.
+struct LiveButton<I: LiveActivityIntent>: View {
+    enum Kind { case plain, focus, rest, done }
+    let intent: I
+    var symbol: String? = nil
+    var art: String? = nil
+    let title: String
+    var kind = Kind.plain
+    var height: CGFloat = 36
+
+    var body: some View {
+        Button(intent: intent) {
+            HStack(spacing: 6) {
+                if let art { Art(art, 16) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 12.5, weight: .bold)) }
+                Text(title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .foregroundStyle(ink)
+            .background(back, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var ink: Color {
+        switch kind {
+        case .focus: return FW.ink(false)
+        case .rest: return FW.ink(true)
+        default: return .white
+        }
+    }
+
+    private var back: AnyShapeStyle {
+        switch kind {
+        case .plain: return AnyShapeStyle(Color.white.opacity(0.14))
+        case .focus: return AnyShapeStyle(FW.fill(false))
+        case .rest: return AnyShapeStyle(FW.fill(true))
+        case .done: return AnyShapeStyle(Look.blue)
+        }
+    }
+}
+
+struct FocusButtons: View {
+    let state: FocusAttributes.ContentState
+    var height: CGFloat = 36
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if state.isWork {
+                switch state.status {
+                case "ready": button("start", "play.fill", "Runde \(state.round) starten", .focus)
+                case "paused": button("resume", "play.fill", "Weiter", .focus)
+                default: button("pause", "pause.fill", "Pause", .focus)
+                }
+                if state.status != "ready" { button("skip", "checkmark", "Fertig") }
+                button("stop", "stop.fill", "Stopp").frame(maxWidth: state.status == "ready" ? 110 : .infinity)
+            } else {
+                switch state.status {
+                case "ready":
+                    button("start", "play.fill", "Pause starten", .rest)
+                    button("skip", "forward.end.fill", "Runde \(state.nextRound)")
+                case "paused":
+                    button("resume", "play.fill", "Weiter", .rest)
+                    button("skip", "forward.end.fill", "Runde \(state.nextRound)")
+                default:
+                    button("skip", "forward.end.fill", "Weiter mit Runde \(state.nextRound)", .rest)
+                }
+                button("stop", "stop.fill", "Stopp").frame(maxWidth: state.status == "running" ? 110 : .infinity)
+            }
+        }
+    }
+
+    private func button(_ action: String, _ symbol: String, _ title: String, _ kind: LiveButton<FocusActionIntent>.Kind = .plain) -> some View {
+        LiveButton(intent: FocusActionIntent(action: action), symbol: symbol, title: title, kind: kind, height: height)
+    }
+}
+
+extension FocusAttributes.ContentState {
+    var nextRound: Int { phase == "long" ? 1 : round + 1 }
+    var icon: String { isWork ? "focus" : "cup" }
+
+    /// "Runde 2 von 4 · bis 17:24"
+    var detail: String {
+        let what = isWork ? "Runde \(round) von \(max(every, round))" : "Danach Runde \(nextRound)"
+        switch status {
+        case "paused": return what + " · pausiert"
+        case "ready": return what + " · bereit"
+        default: return running ? what + " · bis \(Fmt.time(endDate))" : what
+        }
+    }
+
+    var headline: String { isWork ? (task.isEmpty ? "Freier Fokus" : task) : title }
+}
+
+struct FocusLockScreenView: View {
+    let state: FocusAttributes.ContentState
+
+    var body: some View {
+        VStack(spacing: 13) {
+            HStack(spacing: 11) {
+                Art(state.icon, 38)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(state.headline).font(.system(size: 15.5, weight: .semibold)).lineLimit(2)
+                    Text(state.detail).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.white.opacity(0.66)).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                FocusTimeText(state: state)
+                    .font(.system(size: 37, weight: .light))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: 106, alignment: .trailing)
+                    .opacity(state.status == "paused" ? 0.55 : 1)
+            }
+            RoundBar(state: state)
+            FocusButtons(state: state)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 13)
+        .background { LiveGlow(color: FW.glow(!state.isWork)) }
+    }
+}
+
+/// Ring for the round Dynamic Island (two activities at the same time).
+struct FocusMinimal: View {
+    let state: FocusAttributes.ContentState
     var body: some View {
         ZStack {
             Group {
@@ -53,77 +210,51 @@ struct FocusRing: View {
                 }
             }
             .progressViewStyle(.circular)
-            .tint(FocusColors.accent(state))
-            Image(systemName: state.isWork ? "timer" : "cup.and.saucer.fill")
-                .font(.system(size: size * 0.36, weight: .bold))
-                .foregroundStyle(FocusColors.accent(state))
+            .tint(state.isWork ? FW.orange : FW.mint)
+            Art(state.icon, 13)
         }
-        .frame(width: size, height: size)
     }
 }
 
-struct FocusButtons: View {
+/// Parts of the expanded Dynamic Island: left and right of the camera, and below it.
+struct FocusIslandLeading: View {
     let state: FocusAttributes.ContentState
-    var compact = false
-
     var body: some View {
-        HStack(spacing: 8) {
-            if state.status == "ready" {
-                button("start", "play.fill", state.isWork ? "Runde starten" : "Pause starten", primary: true)
-            } else if state.status == "paused" {
-                button("resume", "play.fill", "Weiter", primary: true)
-            } else {
-                button("pause", "pause.fill", "Pause", primary: true)
-            }
-            button("skip", "forward.end.fill", state.isWork ? "Runde fertig" : "Pause beenden")
-            button("stop", "stop.fill", "Stopp")
-        }
-    }
-
-    private func button(_ action: String, _ icon: String, _ label: String, primary: Bool = false) -> some View {
-        Button(intent: FocusActionIntent(action: action)) {
-            Label(label, systemImage: icon)
-                .labelStyle(.titleAndIcon)
-                .font(.system(size: compact ? 12 : 13, weight: .semibold))
+        HStack(spacing: 7) {
+            Art(state.icon, 30)
+            Text(state.isWork ? "Runde \(state.round)" : "Pause")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(FW.label(!state.isWork))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, compact ? 6 : 8)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(primary ? Color.black : Color.white)
-        .background(primary ? FocusColors.accent(state) : Color.white.opacity(0.16), in: Capsule())
     }
 }
 
-struct FocusLockScreenView: View {
+struct FocusIslandTrailing: View {
     let state: FocusAttributes.ContentState
-
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                FocusRing(state: state, size: 46)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.task.isEmpty ? state.title : state.task)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(state.task.isEmpty ? state.statusText : "\(state.title) · \(state.statusText)")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                FocusTimeText(state: state)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 110, alignment: .trailing)
-                    .foregroundStyle(state.status == "paused" ? Color.white.opacity(0.6) : Color.white)
-            }
-            FocusButtons(state: state)
+        FocusTimeText(state: state)
+            .font(.system(size: 32, weight: .light))
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: 92, alignment: .trailing)
+            .opacity(state.status == "paused" ? 0.55 : 1)
+    }
+}
+
+struct FocusIslandBottom: View {
+    let state: FocusAttributes.ContentState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(state.isWork ? state.headline : "Danach Runde \(state.nextRound)")
+                .font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
+            RoundBar(state: state)
+            FocusButtons(state: state, height: 34)
         }
         .foregroundStyle(.white)
-        .padding(16)
     }
 }
 
@@ -131,56 +262,31 @@ struct FocusLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FocusAttributes.self) { context in
             FocusLockScreenView(state: context.state)
-                .activityBackgroundTint(FocusColors.background(context.state))
+                .activityBackgroundTint(Color(hex: 0x1c1c1e))
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(URL(string: "ntd://focus"))
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        Image(systemName: state.isWork ? "timer" : "cup.and.saucer.fill")
-                            .foregroundStyle(FocusColors.accent(state))
-                        Text(state.title)
-                            .font(.headline)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    FocusTimeText(state: state)
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 96, alignment: .trailing)
-                        .foregroundStyle(FocusColors.accent(state))
-                        .padding(.trailing, 4)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(state.task.isEmpty ? state.statusText : "\(state.task) · \(state.statusText)")
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.75))
-                            .lineLimit(1)
-                        FocusProgressBar(state: state)
-                        FocusButtons(state: state, compact: true)
-                    }
-                    .padding(.horizontal, 4)
-                }
+                DynamicIslandExpandedRegion(.leading) { FocusIslandLeading(state: state).padding(.leading, 4) }
+                DynamicIslandExpandedRegion(.trailing) { FocusIslandTrailing(state: state).padding(.trailing, 4) }
+                DynamicIslandExpandedRegion(.bottom) { FocusIslandBottom(state: state).padding(.horizontal, 4) }
             } compactLeading: {
-                Image(systemName: state.isWork ? "timer" : "cup.and.saucer.fill")
-                    .foregroundStyle(FocusColors.accent(state))
+                Art(state.icon, 24)
             } compactTrailing: {
                 FocusTimeText(state: state)
+                    .font(.system(size: 15, weight: .semibold))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 44)
-                    .foregroundStyle(FocusColors.accent(state))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: 46)
+                    .foregroundStyle(FW.label(!state.isWork))
             } minimal: {
-                FocusRing(state: state, size: 22)
+                FocusMinimal(state: state)
             }
             .widgetURL(URL(string: "ntd://focus"))
-            .keylineTint(FocusColors.accent(state))
+            .keylineTint(FW.glow(!state.isWork))
         }
     }
 }

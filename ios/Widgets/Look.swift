@@ -1,0 +1,276 @@
+import AppIntents
+import SwiftUI
+import WidgetKit
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
+    }
+
+    /// "#e67c73"
+    init(css: String) {
+        self.init(hex: UInt32(css.dropFirst(), radix: 16) ?? 0x039be5)
+    }
+}
+
+/// Colours of the app for the current light/dark mode. `flat` = tinted or clear Home Screen:
+/// iOS then paints everything in one colour and keeps only the opacity, so filled areas have to be translucent.
+struct Look: DynamicProperty {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var dark: Bool { scheme == .dark }
+    var flat: Bool { mode != .fullColor }
+    var card: Color { flat ? .white.opacity(0.12) : dark ? Color(hex: 0x2c2c2e) : .white }
+    var topCard: Color { flat ? .white.opacity(0.18) : dark ? Color(hex: 0x3d332d) : Color(hex: 0xfff0e0) }
+    var track: Color { .primary.opacity(0.14) }
+
+    static let green = Color(hex: 0x30d158)
+    static let red = Color(hex: 0xff4b42)
+    static let blue = Color(hex: 0x3f82f5)
+}
+
+/// Page colour behind the cards.
+struct PageBackground: View {
+    var look = Look()
+    var body: some View { look.dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
+}
+
+/// Same colours as the checkboxes in the app (P1 red, P2 orange, P3 blue, none grey).
+func prioColor(_ p: Int) -> Color {
+    switch p {
+    case 1: return Color(hex: 0xff5b52)
+    case 2: return Color(hex: 0xffa81f)
+    case 3: return Color(hex: 0x4a8cf7)
+    default: return Color(hex: 0x8e8e93)
+    }
+}
+
+/// Illustrated icon of the app (images made by scripts/ios-icons.mjs).
+struct Art: View {
+    let name: String
+    var size: CGFloat = 18
+
+    init(_ name: String, _ size: CGFloat = 18) {
+        self.name = name
+        self.size = size
+    }
+
+    var body: some View {
+        picture.frame(width: size, height: size).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var picture: some View {
+        let image = Image("ic-" + name).resizable()
+        if #available(iOS 18.0, *) {
+            image.widgetAccentedRenderingMode(.fullColor).scaledToFit()
+        } else {
+            image.scaledToFit()
+        }
+    }
+}
+
+/// Checkbox in the priority colour.
+struct PrioBox: View {
+    let priority: Int
+    var size: CGFloat = 17
+    var done = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
+        shape.fill(prioColor(priority).opacity(done ? 1 : 0.13))
+            .overlay(shape.strokeBorder(prioColor(priority), lineWidth: size > 20 ? 2 : 1.7))
+            .overlay {
+                if done { Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .bold)).foregroundStyle(.white) }
+            }
+            .frame(width: size, height: size)
+    }
+}
+
+/// Tear-off calendar with the date, as in the app.
+struct Leaf: View {
+    let day: String // "2026-12-22"
+    var size: CGFloat = 34
+    var look = Look()
+
+    private static let months = ["JAN", "FEB", "MÄR", "APR", "MAI", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV", "DEZ"]
+
+    var body: some View {
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        VStack(spacing: 0) {
+            Text(p.count == 3 ? Self.months[max(0, min(11, p[1] - 1))] : "")
+                .font(.system(size: size * 0.215, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: size * 0.32)
+                .background(look.flat ? Color.white.opacity(0.35) : Look.red)
+            Text(p.count == 3 ? "\(p[2])" : "")
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(look.flat ? Color.white : Color(hex: 0x111113))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(look.flat ? Color.white.opacity(0.16) : Color.white)
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).stroke(Color.black.opacity(look.dark ? 0 : 0.08)))
+    }
+}
+
+/// Progress of the day: done / (done + open), with the number of open tasks inside.
+struct DayRing: View {
+    let done: Int
+    let open: Int
+    var size: CGFloat = 34
+    var width: CGFloat = 4.2
+    var font: CGFloat = 13
+    var label: String? = nil
+    var mono = false
+
+    var body: some View {
+        let total = done + open
+        ZStack {
+            Circle().inset(by: width / 2).stroke(Color.primary.opacity(mono ? 0.25 : 0.14), lineWidth: width)
+            Circle().inset(by: width / 2)
+                .trim(from: 0, to: total > 0 ? Double(done) / Double(total) : 0)
+                .stroke(mono ? Color.primary : Look.green, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: -1) {
+                Text("\(open)").font(.system(size: font, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
+                if let label { Text(label).font(.system(size: font * 0.52, weight: .medium)).foregroundStyle(mono ? Color.primary : Color.secondary) }
+            }
+            .padding(.horizontal, width + 1)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 🎯 + deadline text.
+struct DeadlineTag: View {
+    let text: String
+    var urgent = false
+    var size: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Art("target", size + 1)
+            Text(text).font(.system(size: size, weight: .semibold)).foregroundStyle(urgent ? Look.red : Color.primary).lineLimit(1)
+        }
+    }
+}
+
+/// Icon + title at the top of a card, small note on the right.
+struct CardTitle: View {
+    let icon: String
+    let title: String
+    var note: String? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Art(icon, 17)
+            Text(title).font(.system(size: 13.5, weight: .bold)).lineLimit(1)
+            Spacer(minLength: 6)
+            if let note { Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1) }
+        }
+    }
+}
+
+extension View {
+    /// Rounded card as in the app.
+    func card(_ color: Color, radius: CGFloat = 16) -> some View {
+        background(color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/// Calendar event as a block in its Google colour.
+struct EventBlock: View {
+    let event: WidgetEvent
+    var lines = 1
+    var showTime = true
+    var look = Look()
+
+    var body: some View {
+        let ink: Color = look.flat ? .white : event.dark_ink ? Color(hex: 0x1b1b1f) : .white
+        VStack(alignment: .leading, spacing: 0) {
+            Text(event.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(lines)
+            if showTime, let s = event.start, let e = event.end {
+                Text("\(s)–\(e)").font(.system(size: 11)).monospacedDigit().opacity(0.85).lineLimit(1)
+            }
+        }
+        .foregroundStyle(ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4.5)
+        .card(look.flat ? .white.opacity(0.24) : Color(css: event.color), radius: 9)
+    }
+}
+
+/// Task with a working checkbox; a tap on the title opens it.
+struct TaskLine: View {
+    let task: WidgetTask
+    var size: CGFloat = 17
+    var showTime = true
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TickButton(task: task, size: size)
+            Link(destination: URL(string: "ntd://task/\(task.id)")!) {
+                HStack(spacing: 6) {
+                    Text(task.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    meta
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var meta: some View {
+        if let dl = task.dl {
+            DeadlineTag(text: dl, urgent: task.dl_urgent == true).fixedSize()
+        } else if task.overdue {
+            note("überfällig").foregroundStyle(Look.red)
+        } else if showTime, let time = task.time {
+            note(time).foregroundStyle(.secondary)
+        } else if showTime, let dur = task.dur {
+            note(dur).foregroundStyle(.secondary)
+        }
+    }
+
+    private func note(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).monospacedDigit().lineLimit(1).fixedSize()
+    }
+}
+
+struct TickButton: View {
+    let task: WidgetTask
+    var size: CGFloat = 17
+
+    var body: some View {
+        Button(intent: CompleteTaskIntent(taskId: task.id)) {
+            PrioBox(priority: task.priority, size: size)
+                .padding(2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(task.title) erledigen")
+    }
+}
+
+/// Time on the left, event or task on the right.
+struct PlanRow: View {
+    let item: PlanItem
+    var eventTime = true
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(item.time ?? "")
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 33, alignment: .leading)
+            switch item.kind {
+            case .event(let e): EventBlock(event: e, showTime: eventTime)
+            case .task(let t): TaskLine(task: t, showTime: false).frame(minHeight: 22)
+            }
+        }
+    }
+}
