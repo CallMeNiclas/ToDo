@@ -344,12 +344,6 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-dig
 function eventsOn(evs, date) {
   return (evs || []).filter((e) => (e.allDay ? e.start <= date && e.end > date : localDateOf(e.start) <= date && localDateOf(new Date(Date.parse(e.end) - 1).toISOString()) >= date));
 }
-function eventsHtml(evs, date) {
-  const list = eventsOn(evs, date).sort((a, b) => (a.allDay ? -1 : b.allDay ? 1 : a.start.localeCompare(b.start)));
-  if (!list.length) return '';
-  return `<div class="events">${list.map((e) => `<a class="ev" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="bar" style="background:${esc(e.color)}"></span><span class="t">${e.allDay ? 'ganztägig' : timeOf(e.start)}</span><span class="n">${esc(e.title)}</span></a>`).join('')}</div>`;
-}
-
 // ================================================================ router
 function parseRoute() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
@@ -509,22 +503,22 @@ function viewToday() {
 const wholeDay = (e, date) => e.allDay || (localDateOf(e.start) < date || timeOf(e.start) === '00:00') && localDateOf(e.end) > date;
 /** End of an event as seen from that day: „24:00“ when it runs up to midnight or beyond. */
 const endOn = (e, date) => (localDateOf(e.end) > date ? '24:00' : timeOf(e.end));
-/** All-day events as pills in their calendar colour (Heute, Overview). */
+/** All-day events as pills in their calendar colour (Heute, Geplant, Overview). */
 function alldayHtml(evs) {
   if (!evs.length) return '';
   return `<div class="allday">${evs.map((e) => `<a class="ad" ${evLink(e)} style="${evColor(e)}">${esc(e.title)}</a>`).join('')}</div>`;
 }
-/** Heute: timed events and tasks with a time today, as one plan sorted by time. */
-function planItems(evs, tasks) {
+/** Timed events and tasks with a time on that day, as one plan sorted by time (Heute, Geplant). */
+function planItems(evs, tasks, date = S.today) {
   const span = (e) => ({
-    start: localDateOf(e.start) < S.today ? '00:00' : timeOf(e.start),
-    end: endOn(e, S.today),
+    start: localDateOf(e.start) < date ? '00:00' : timeOf(e.start),
+    end: endOn(e, date),
   });
   return [...evs.map((e) => ({ ev: e, ...span(e) })), ...tasks.map((t) => ({ task: t, start: t.due_time }))]
     .sort((a, b) => a.start.localeCompare(b.start) || (b.ev ? 1 : 0) - (a.ev ? 1 : 0));
 }
-function planHtml(items) {
-  const now = nowHM();
+/** `now` = '' for days to come: no now line, nothing is over or running. */
+function planHtml(items, now = nowHM()) {
   const cut = items.findIndex((it) => it.start > now);
   const at = cut < 0 ? items.length : cut; // the now line sits between what started and what is still to come
   return items.map((it, i) => {
@@ -599,29 +593,40 @@ function viewOverview() {
   events(S.today, addDays(S.today, 2)).then(draw);
 }
 
+/** Geplant: week strip to jump, events over several days once on top, a card per day, then a card per month. */
 function viewUpcoming() {
   const fut = top().filter((t) => !t.someday && t.due_date && t.due_date > S.today);
   const list = tagFiltered(fut);
   const from = addDays(S.today, 1), to = addDays(S.today, 8);
+  const short = (d) => new Date(d + 'T12:00').toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
+  const head = (leaf, title, note, extra = '') => `<div class="dh">${leaf}<div><b>${title}</b><small>${note}</small></div>${extra}</div>`;
   const draw = (data) => {
     if (S.route.name !== 'upcoming') return;
+    const evs = S.tagFilter ? [] : data?.events || [];
+    const long = evs.filter((e) => e.allDay && addDays(e.start, 1) < e.end && e.start < to && e.end > from).sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+    const days = [...Array(7)].map((_, i) => {
+      const d = addDays(from, i), on = eventsOn(evs, d).filter((e) => !long.includes(e)), ts = sortTasks(list.filter((t) => t.due_date === d));
+      const plan = planItems(on.filter((e) => !wholeDay(e, d)), ts.filter((t) => t.due_time), d), all = on.filter((e) => wholeDay(e, d));
+      const colors = [...new Set([...all, ...plan.filter((it) => it.ev).map((it) => it.ev)].map((e) => e.color))].slice(0, 3);
+      const note = [countText(on.length, 'Termin', 'Termine'), countText(ts.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · ') || 'frei';
+      return { d, wd: WDL[isoWeekday(d)], title: i ? WDL[isoWeekday(d)] : 'Morgen', all, plan, free: ts.filter((t) => !t.due_time), n: ts.length, colors, note };
+    });
     let html = header(li('upcoming'), 'Geplant') + tagBar(fut);
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(from, i);
-      const ts = sortTasks(list.filter((t) => t.due_date === d));
-      const ev = eventsHtml(data?.events, d);
-      html += `<div class="sec"><div class="day-h"><span class="dn">${+d.slice(8, 10)}</span><span class="wd">${i === 0 ? 'Morgen' : WDL[isoWeekday(d)]}</span><span class="rel">${fmtDate(d)}</span></div>${ev}${rows(ts, { inDay: true })}${addRow({ when: d }, '')}</div>`;
+    html += `<div class="wk">${days.map((x) => `<button data-day="${x.d}" aria-label="${x.wd}, ${short(x.d)}: ${x.note}"><small>${WD[isoWeekday(x.d)]}</small><b>${+x.d.slice(8, 10)}</b><span>${x.colors.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}${x.n ? '<i class="t"></i>' : ''}</span></button>`).join('')}</div>`;
+    if (long.length) html += `<div class="lng">${long.map((e) => `<a class="ad" ${evLink(e)} style="${evColor(e)}"><b>${esc(e.title)}</b><span>${e.start > from ? `${short(e.start)} – ` : 'bis '}${short(addDays(e.end, -1))}</span></a>`).join('')}</div>`;
+    for (const x of days) {
+      const add = `<button class="dadd" data-add='${esc(JSON.stringify({ when: x.d }))}' aria-label="Neue Aufgabe am ${x.wd}">${ic('plus')}</button>`;
+      html += `<div class="sec crd day" id="d-${x.d}">${head(`<span class="leaf"><b>${WD[isoWeekday(x.d)].toUpperCase()}</b>${+x.d.slice(8, 10)}</span>`, x.title, x.note, add)}${alldayHtml(x.all)}${planHtml(x.plan, '')}${rows(x.free, { inDay: true })}</div>`;
     }
-    const later = sortTasks(list.filter((t) => t.due_date >= to));
     const groups = new Map();
-    for (const t of later) {
+    for (const t of sortTasks(list.filter((t) => t.due_date >= to))) {
       const key = t.due_date.slice(0, 7);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(t);
     }
     for (const [key, ts] of groups) {
       const [y, m] = key.split('-').map(Number);
-      html += `<div class="sec"><div class="sec-h">${MON[m - 1]}${y !== +S.today.slice(0, 4) ? ' ' + y : ''}</div>${rows(ts)}</div>`;
+      html += `<div class="sec crd mon">${head(`<span class="leaf m"><b></b>${MON[m - 1].slice(0, 3)}</span>`, `${MON[m - 1]}${y !== +S.today.slice(0, 4) ? ' ' + y : ''}`, countText(ts.length, 'Aufgabe', 'Aufgaben'))}${ts.map((t, i) => (S.expanded === t.id && !isMobile() ? cardHtml(t) : `<div class="pl"><span class="pl-t dt">${ts[i - 1]?.due_date === t.due_date ? '' : `<b>${+t.due_date.slice(8, 10)}.</b>${WD[isoWeekday(t.due_date)]}`}</span>${rowHtml(t, { inDay: true })}</div>`)).join('')}</div>`;
     }
     page(html);
   };
@@ -2519,6 +2524,8 @@ function bindGlobal() {
     if (fa) { e.preventDefault(); return focusClick(fa.dataset.fact); }
     const fl = el.closest('[data-flen]');
     if (fl) { S.focusLen = Number(fl.dataset.flen); store.set('focusLen', S.focusLen); return render(); }
+    const day = el.closest('.wk [data-day]');
+    if (day) return $(`#d-${day.dataset.day}`)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     const add = el.closest('[data-add]');
     if (add) return quickEntry({ ...JSON.parse(add.dataset.add) });
     const popBtn = el.closest('[data-pop]');
