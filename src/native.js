@@ -9,6 +9,7 @@ import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { top3 } from '../public/js/top3.js';
+import { listEvents } from './google.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
@@ -285,18 +286,62 @@ export async function liveActivitySync(env, st) {
 }
 
 // ---------------------------------------------------------------- widget data & snooze
-/** Deadline text for the widget (with the 🎯 icon): today → "Deadline heute", past → "überfällig", soon → "morgen" / "22.12.". */
+const daysTo = (d, today) => Math.round((Date.parse(d) - Date.parse(today)) / 86400e3);
+/** Deadline wording: `dl` for a list row, `dl_long` where there is room, `dl_short` next to the 🎯 icon in the Dynamic Island. */
 function dlLabel(d, today) {
-  if (!d || d > addDays(today, 7)) return {};
-  if (d < today) return { dl: 'überfällig', dl_urgent: true };
-  if (d === today) return { dl: 'Deadline heute', dl_urgent: true };
-  return { dl: d === addDays(today, 1) ? 'morgen' : `${d.slice(8, 10)}.${d.slice(5, 7)}.`, dl_urgent: false };
+  if (!d) return {};
+  const n = daysTo(d, today);
+  if (n < 0) return { dl: 'überfällig', dl_long: 'überfällig', dl_short: 'überfällig', dl_urgent: true };
+  if (n === 0) return { dl: 'Deadline heute', dl_long: 'Deadline heute', dl_short: 'heute', dl_urgent: true };
+  if (n === 1) return { dl: 'morgen', dl_long: 'Deadline morgen', dl_short: 'morgen', dl_urgent: false };
+  return { dl: `${n} Tage`, dl_long: `noch ${n} Tage`, dl_short: `${n} Tage`, dl_urgent: false };
+}
+const durLabel = (m) => (!m ? '' : m < 60 ? `${m} Min.` : `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}`);
+
+/** List name without the emoji in front of it (the widgets have their own icons and little room). */
+const plainName = (n) => String(n || '').replace(/^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[\u200d\ufe0f\s])+/u, '') || n || '';
+
+/** Black text on this calendar colour? (same rule as evColor() in the web app) */
+function darkInk(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2;
+}
+
+/** One calendar event as the widgets show it on `day`; null when it is not on that day. */
+export function widgetEvent(e, day, tz) {
+  const color = /^#[0-9a-f]{6}$/i.test(e.color) ? e.color : '#039be5';
+  const base = { id: e.id, title: e.title, color, dark_ink: darkInk(color), location: e.location || null };
+  if (e.allDay) return e.start <= day && e.end > day ? { ...base, all_day: true, start: null, end: null } : null;
+  const a = localNow(tz, new Date(e.start)), b = localNow(tz, new Date(e.end));
+  if (a.date > day || b.date < day || (b.date === day && b.time === '00:00' && a.date < day)) return null;
+  const start = a.date < day ? '00:00' : a.time, end = b.date > day ? '24:00' : b.time;
+  const all_day = start === '00:00' && end === '24:00'; // 00:00–24:00 counts as all-day, as in the web app
+  return { ...base, all_day, start: all_day ? null : start, end: all_day ? null : end };
+}
+
+/** Today's events for the widgets. Kept for 5 minutes: each widget asks on its own and iOS allows few refreshes. */
+async function widgetEvents(env, today) {
+  const old = JSON.parse((await T.getSetting(env, 'widget_events')) || 'null');
+  const mine = old?.day === today ? old.events : null;
+  if (mine && Date.now() - old.at < 300e3) return mine;
+  try {
+    const list = await Promise.race([
+      listEvents(env, zonedToUtc(today, '00:00', env.TIMEZONE).toISOString(), zonedToUtc(addDays(today, 1), '00:00', env.TIMEZONE).toISOString()),
+      new Promise((_, no) => setTimeout(() => no(new Error('Google antwortet nicht')), 6000)), // tasks must not wait for a slow calendar
+    ]);
+    const events = list.map((e) => widgetEvent(e, today, env.TIMEZONE)).filter(Boolean).slice(0, 40);
+    await T.setSetting(env, 'widget_events', JSON.stringify({ day: today, at: Date.now(), events }));
+    return events;
+  } catch {
+    return mine || []; // Google not connected or unreachable
+  }
 }
 
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-  const [tasks, settings, focusRaw, done, focusToday] = await Promise.all([
+  const [events, projects, tasks, settings, focusRaw, done, focusToday] = await Promise.all([
+    widgetEvents(env, today), T.listProjects(env),
     T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.completionsSince(env, startOfToday),
     env.DB.prepare('SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log WHERE ended_at >= ?')
       .bind(startOfToday).first(),
@@ -308,6 +353,7 @@ export async function widgetData(env) {
   const topIds = new Set(tops.map((t) => t.id));
   const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
   const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
+  const listName = new Map(projects.filter((p) => p.id !== 'inbox').map((p) => [p.id, plainName(p.name)]));
   const st = focusRaw ? JSON.parse(focusRaw) : null;
   let focus = null;
   if (st) {
@@ -317,10 +363,12 @@ export async function widgetData(env) {
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
-    tasks: ordered.slice(0, 20).map((t) => ({
+    events,
+    tasks: ordered.slice(0, 30).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-      ...dlLabel(t.deadline, today),
+      dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
+      ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
     })),
   };
 }
@@ -401,7 +449,7 @@ export async function setLiveTask(env, taskId) {
   if (taskId) {
     const t = await T.getTask(env, taskId);
     if (!t || t.completed_at) throw new T.InputError('Aufgabe nicht gefunden');
-    await T.setSetting(env, 'live_task', JSON.stringify({ id: T.uid(), task_id: taskId, started_at: Date.now() }));
+    await T.setSetting(env, 'live_task', JSON.stringify({ id: T.uid(), task_id: taskId, started_at: Date.now(), day: localNow(env.TIMEZONE).date }));
   } else {
     await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
   }
@@ -409,32 +457,58 @@ export async function setLiveTask(env, taskId) {
   return { live: JSON.parse((await T.getSetting(env, 'live_task')) || 'null') };
 }
 
-/** After a task changed: refresh (or end) the lock-screen activity if it shows this task. */
-export async function touchLiveTask(env, taskId) {
+/** After a task changed: refresh the lock-screen activity if it shows this task; `done` = just ticked (a repeating task stays open, but its pin ends too). */
+export async function touchLiveTask(env, taskId, { done = false } = {}) {
   const raw = await T.getSetting(env, 'live_task');
-  if (raw && JSON.parse(raw).task_id === taskId) await liveTaskSync(env).catch((e) => console.error('live task', e));
+  if (raw && JSON.parse(raw).task_id === taskId) await liveTaskSync(env, { done }).catch((e) => console.error('live task', e));
 }
 
-/** Cron: task done elsewhere (e.g. Claude) → end; after ~8 h → start a fresh activity (07:00–23:00 only). */
+/** Cron: task done elsewhere (e.g. Claude) → end; after ~8 h → start a fresh activity (07:00–23:00 only); new day → "noch 4 Tage". */
 export async function liveTaskCron(env) {
   const raw = await T.getSetting(env, 'live_task');
   if (!raw) return;
   const st = JSON.parse(raw);
-  const hour = +localNow(env.TIMEZONE).time.slice(0, 2);
+  const { date: day, time } = localNow(env.TIMEZONE);
+  const hour = +time.slice(0, 2);
   if (Date.now() - st.started_at > LIVE_MAX_MS && hour >= 7 && hour < 23) {
-    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, id: T.uid(), started_at: Date.now() }));
+    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, id: T.uid(), started_at: Date.now(), day }));
     await liveTaskSync(env);
     return;
   }
   const t = await env.DB.prepare('SELECT completed_at FROM tasks WHERE id = ?').bind(st.task_id).first();
   if (!t || t.completed_at) await liveTaskSync(env);
+  else if (st.day !== day) {
+    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, day }));
+    await liveTaskSync(env);
+  }
 }
 
-export async function liveTaskSync(env) {
+/** ContentState of the pinned task – keys must match TaskAttributes.ContentState (ios/Shared/LiveTask.swift); `sub` is for app versions before the new look. */
+async function taskContent(env, task) {
+  const today = localNow(env.TIMEZONE).date;
+  const p = task.project_id && task.project_id !== 'inbox' ? await env.DB.prepare('SELECT name FROM projects WHERE id = ?').bind(task.project_id).first() : null;
+  const short = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
+  const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : short(task.due_date)) : '';
+  const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + short(task.deadline) : ''].filter(Boolean).join(' · ');
+  const l = dlLabel(task.deadline, today), dur = durLabel(task.duration_min);
+  const day = !task.due_date || task.due_date === today ? '' : daysTo(task.due_date, today) === 1 ? 'morgen' : when;
+  const at = [day, task.due_time].filter(Boolean).join(' ');
+  // the one thing next to the camera: a deadline that is due, else the time, else the deadline, else the duration
+  const useDl = !!l.dl && (l.dl_urgent || !task.due_time);
+  return {
+    title: task.title, sub, priority: task.priority, done: false,
+    dl: l.dl_long || '', urgent: !!l.dl_urgent, meta: [at, dur, plainName(p?.name)].filter(Boolean).join(' · '),
+    badge: useDl ? l.dl_short : day || task.due_time || dur, badgeDl: useDl,
+  };
+}
+
+export async function liveTaskSync(env, { done = false } = {}) {
   let st = JSON.parse((await T.getSetting(env, 'live_task')) || 'null');
   const task = st ? await T.getTask(env, st.task_id) : null;
-  if (st && (!task || task.completed_at)) {
+  let over = null; // the pin that ends now because its task is done: shows the tick for a moment
+  if (st && (!task || task.completed_at || done)) {
     await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
+    if (task) over = 'task:' + st.id;
     st = null;
   }
   if (!apnsConfigured(env)) return;
@@ -444,14 +518,8 @@ export async function liveTaskSync(env) {
   ]);
   const ts = Math.floor(Date.now() / 1000);
   const topic = BUNDLE(env) + '.push-type.liveactivity';
-  let content = null;
-  if (st) {
-    const today = localNow(env.TIMEZONE).date;
-    const p = task.project_id && task.project_id !== 'inbox' ? await env.DB.prepare('SELECT name FROM projects WHERE id = ?').bind(task.project_id).first() : null;
-    const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : task.due_date.slice(8, 10) + '.' + task.due_date.slice(5, 7) + '.') : '';
-    const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + task.deadline.slice(8, 10) + '.' + task.deadline.slice(5, 7) + '.' : ''].filter(Boolean).join(' · ');
-    content = { title: task.title, sub, priority: task.priority, done: false };
-  }
+  const content = st ? await taskContent(env, task) : null;
+  const bye = over ? { ...(await taskContent(env, task)), done: true, left: await badgeCount(env) } : null;
   const sid = st ? 'task:' + st.id : null;
   const byId = new Map(devices.map((d) => [d.id, d]));
   const stmts = [];
@@ -462,7 +530,7 @@ export async function liveTaskSync(env) {
     if (!d) { del(); continue; }
     const sandbox = d.apns_env === 'sandbox';
     if (a.session_id !== sid) {
-      if (a.push_token) jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'end', 'content-state': content || { title: '', sub: '', priority: 4, done: true }, 'dismissal-date': ts } } }));
+      if (a.push_token) jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'end', 'content-state': (a.session_id === over && bye) || content || { title: '', sub: '', priority: 4, done: true }, 'dismissal-date': a.session_id === over ? ts + 4 : ts } } }));
       del();
     } else if (a.push_token) {
       jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'update', 'content-state': content } } }).then((r) => {
