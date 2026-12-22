@@ -668,7 +668,7 @@ async function viewLogbook() {
       if (!groups.has(d)) groups.set(d, []);
       groups.get(d).push(t);
     }
-    for (const [d, ts] of groups) html += `<div class="sec"><div class="sec-h">${relShort(d)}<span class="meta">${ts.length}</span></div>${ts.map((t) => rowHtml(t, { done: true })).join('')}</div>`;
+    for (const [d, ts] of groups) html += `<div class="sec crd"><div class="dh"><span class="leaf"><b>${WD[isoWeekday(d)].toUpperCase()}</b>${+d.slice(8, 10)}</span><div><b>${d === S.today ? 'Heute' : d === addDays(S.today, -1) ? 'Gestern' : WDL[isoWeekday(d)]}</b><small>${d >= addDays(S.today, -1) ? '' : `${fmtDate(d).split(', ')[1]} · `}${ts.length} erledigt</small></div></div>${ts.map((t) => `<div class="pl lg"><span class="pl-t">${timeOf(t.completed_at)}</span>${rowHtml(t, { done: true })}</div>`).join('')}</div>`;
     if (!groups.size) html += emptyState('book', 'var(--green)', 'Noch nichts erledigt');
     page(html);
   };
@@ -1941,6 +1941,8 @@ function statTotals(st) {
     today: sum((d) => d === t), yesterday: sum((d) => d === addDays(t, -1)),
     week: sum((d) => d >= ws && d <= t), prevWeek: sum((d) => d >= addDays(ws, -7) && d < ws),
     month: sum((d) => d.startsWith(ym)), prevMonth: sum((d) => d.startsWith(ymPrev(ym))),
+    // the same stretch of the previous week, month and year
+    weekTo: sum((d) => d >= addDays(ws, -7) && d <= addDays(t, -7)), monthTo: sum((d) => d.startsWith(ymPrev(ym)) && d.slice(8) <= t.slice(8)), yearTo: sum((d) => d.startsWith(String(+y - 1)) && d.slice(5) <= t.slice(5)),
     year: sum((d) => d.startsWith(y)), prevYear: sum((d) => d.startsWith(String(+y - 1))),
     all: sum(() => true), first: Object.keys(st.days)[0] || null,
   };
@@ -1978,18 +1980,19 @@ function niceMax(v) {
   for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
-/** Single-series bar chart (SVG). The last bar can be highlighted as the running period. */
+/** Single-series bar chart (SVG). The highest bar carries its value, the last one can be highlighted as the running period. */
 function barChart(series, width, { height = 190, highlight = true, avg = true, aria = 'Balkendiagramm erledigter Aufgaben' } = {}) {
-  const L = 30, R = 8, T = 12, B = 24;
-  const pw = Math.max(60, width - L - R), ph = height - T - B;
   const max = niceMax(Math.max(1, ...series.map((s) => s.n)));
+  const L = Math.max(26, nf(max).length * 6.5 + 7), R = 4, T = 18, B = 24;
+  const pw = Math.max(60, width - L - R), ph = height - T - B;
   const band = pw / series.length;
   const bw = Math.max(3, Math.min(30, band * 0.64));
   const y = (v) => T + ph - (v / max) * ph;
   const every = Math.max(1, Math.ceil(series.length / Math.max(1, Math.floor(pw / 34))));
   let g = '';
-  for (const v of [0, max / 2, max]) g += `<line x1="${L}" x2="${L + pw}" y1="${y(v)}" y2="${y(v)}" class="grid${v ? '' : ' base'}"/><text x="${L - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${nf(Math.round(v))}</text>`;
+  for (const v of [0, Math.round(max / 2), max]) g += `<line x1="${L}" x2="${L + pw}" y1="${y(v)}" y2="${y(v)}" class="grid${v ? '' : ' base'}"/><text x="${L - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${nf(v)}</text>`;
   let bars = '', hits = '', labels = '';
+  const peak = series.reduce((b, x, i) => (x.n && x.n >= (series[b]?.n || 0) ? i : b), -1);
   series.forEach((s, i) => {
     const cx = L + band * i + band / 2;
     if (s.n > 0) {
@@ -1997,6 +2000,8 @@ function barChart(series, width, { height = 190, highlight = true, avg = true, a
       const x0 = cx - bw / 2, x1 = cx + bw / 2, yb = T + ph;
       bars += `<path class="bar${highlight && s.current ? ' cur' : ''}" d="M${x0} ${yb} V${top + r} Q${x0} ${top} ${x0 + r} ${top} H${x1 - r} Q${x1} ${top} ${x1} ${top + r} V${yb} Z"/>`;
     }
+    const half = nf(s.n).length * 3.7;
+    if (i === peak) labels += `<text x="${Math.min(L + pw - half, Math.max(L + half + 1, cx))}" y="${y(s.n) - 5}" class="ax pk" text-anchor="middle">${nf(s.n)}</text>`;
     if ((series.length - 1 - i) % every === 0) labels += `<text x="${cx}" y="${height - 6}" class="ax" text-anchor="middle">${esc(s.label)}</text>`;
     hits += `<rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${ph}" data-i="${i}"><title>${esc(s.tip)}: ${s.n}</title></rect>`;
   });
@@ -2004,7 +2009,7 @@ function barChart(series, width, { height = 190, highlight = true, avg = true, a
   const full = series.filter((s) => !s.current);
   if (avg && full.length > 1) {
     const a = full.reduce((x, s) => x + s.n, 0) / full.length;
-    if (a > 0) avgLine = `<line x1="${L}" x2="${L + pw}" y1="${y(a)}" y2="${y(a)}" class="avg"/><text x="${L + pw}" y="${y(a) - 5}" class="ax avg-t" text-anchor="end">Ø ${nf(Math.round(a * 10) / 10)}</text>`;
+    if (a > 0) avgLine = `<line x1="${L}" x2="${L + pw}" y1="${y(a)}" y2="${y(a)}" class="avg"/>`;
   }
   return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(aria)}">${g}${bars}${avgLine}${labels}${hits}</svg>`;
 }
@@ -2029,24 +2034,28 @@ function chartTip(e) {
   tip.style.left = x + 'px';
 }
 
+/** One row of a ranking: name and value on one line, the bar below over the full width. */
+const hbar = (name, share, value, note, color) => `<div class="hb"><span>${esc(name)}</span><b>${value}</b><small>${note}</small><i><u style="width:${Math.max(2, share * 100)}%;background:${esc(color)}"></u></i></div>`;
 function statsHtml(st) {
   let html = header(li('logbook'), 'Logbuch') + lbTabs('stats');
   if (!st) return html + '<div class="empty">Lädt …</div>';
   const t = statTotals(st);
   const ym = st.today.slice(0, 7), y = st.today.slice(0, 4);
-  const kpi = (label, n, ref) => `<div class="kpi"><div class="k-n">${nf(n)}</div><div class="k-l">${label}</div><div class="k-r">${ref}</div></div>`;
-  html += `<div class="kpis">${kpi('Heute', t.today, `Gestern ${nf(t.yesterday)}`)}${kpi('Diese Woche', t.week, `Vorwoche ${nf(t.prevWeek)}`)}${kpi(ymName(ym), t.month, `${ymName(ymPrev(ym))} ${nf(t.prevMonth)}`)}${kpi(y, t.year, `${+y - 1}: ${nf(t.prevYear)}`)}</div>`;
-  html += `<div class="kpi-foot">${t.all ? `Insgesamt <b>${nf(t.all)}</b> erledigt${t.first ? ` seit ${fmtDate(t.first)}` : ''}` : 'Noch nichts erledigt – der erste Haken zählt!'}</div>`;
+  const lastDay = +addDays(ym + '-01', -1).slice(8), day = WD[isoWeekday(st.today)], since = t.first ? fmtDate(t.first).split(', ')[1] : '';
+  // ref: number to compare with (0 = no arrow); today only shows a lead, the day is not over yet
+  const kpi = (label, n, ref, text) => `<div class="kpi"><div class="k-l">${label}${ref && n !== ref ? `<span class="k-d${n > ref ? ' up' : ''}">${n > ref ? '▲' : '▼'} ${nf(Math.abs(n - ref))}</span>` : ''}</div><div class="k-n">${nf(n)}</div><div class="k-r">${text}</div></div>`;
+  html += `<div class="kpis">${kpi('Heute', t.today, t.today > t.yesterday ? t.yesterday : 0, `gestern: ${nf(t.yesterday)}`)}${kpi('Diese Woche', t.week, t.weekTo, `Vorwoche bis ${day}: ${nf(t.weekTo)}`)}${kpi(ymName(ym), t.month, t.monthTo, +st.today.slice(8) < lastDay ? `bis ${+st.today.slice(8)}. ${MON_S[+ymPrev(ym).slice(5) - 1]}: ${nf(t.monthTo)}` : `${ymName(ymPrev(ym))}: ${nf(t.monthTo)}`)}${kpi(y, t.year, t.yearTo, t.yearTo ? `${+y - 1} bis heute: ${nf(t.yearTo)}` : t.prevYear ? `${+y - 1}: ${nf(t.prevYear)}` : since ? `seit ${since}` : '')}</div>`;
+  if (!t.all) html += '<div class="kpi-foot">Noch nichts erledigt – der erste Haken zählt!</div>';
   // trend
   const series = statSeries(st, statsRange);
-  const best = series.reduce((b, s) => (s.n > (b?.n || 0) ? s : b), null);
+  const best = series.reduce((b, s) => (s.n && s.n >= (b?.n || 0) ? s : b), null);
   const unit = { days: 'Tag', weeks: 'Woche', months: 'Monat', years: 'Jahr' }[statsRange];
   const full = series.filter((s) => !s.current);
   const avg = full.length ? full.reduce((a, s) => a + s.n, 0) / full.length : 0;
-  html += `<div class="sec"><div class="sec-h">Verlauf</div>
+  html += `<div class="sec crd st"><div class="sec-h">${art('chart', S.today)}Verlauf<span class="meta">Ø ${nf(Math.round(avg * 10) / 10)} pro ${unit}</span></div>
     <div class="seg" role="tablist">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate'], ['years', 'Jahre']].map(([k, l]) => `<button role="tab" class="${statsRange === k ? 'on' : ''}" data-srange="${k}" aria-selected="${statsRange === k}">${l}</button>`).join('')}</div>
     <div class="chart" id="chart-main"></div>
-    <div class="chart-note"><span class="sw cur"></span> laufend · Ø ${nf(Math.round(avg * 10) / 10)} pro ${unit}${best?.n ? ` · Spitze: ${esc(best.tip)} (${nf(best.n)})` : ''}</div></div>`;
+    <div class="chart-note"><span class="sw cur"></span> laufend${best?.n ? ` · Spitze: ${nf(best.n)} (${esc(best.tip)})` : ''}</div></div>`;
   // projects
   const pm = {};
   const add = (p) => { for (const [k, v] of Object.entries(p)) pm[k] = (pm[k] || 0) + v; };
@@ -2058,18 +2067,20 @@ function statsHtml(st) {
   const shown = plist.slice(0, 7);
   const rest = plist.slice(7).reduce((a, [, n]) => a + n, 0);
   const pmax = Math.max(1, ...shown.map(([, n]) => n), rest);
-  const prow = (name, color, n) => `<div class="hbar"><span class="hb-name"><i style="background:${esc(color)}"></i>${esc(name)}</span><span class="hb-track"><b style="width:${Math.max(2, (n / pmax) * 100)}%"></b></span><span class="hb-n">${nf(n)}<small>${ptotal ? Math.round((n / ptotal) * 100) : 0} %</small></span></div>`;
-  html += `<div class="sec"><div class="sec-h">Nach Projekt</div>
+  const prow = (name, color, n) => hbar(name, n / pmax, nf(n), `${ptotal ? Math.round((n / ptotal) * 100) : 0} %`, color);
+  html += `<div class="sec crd st"><div class="sec-h">${art('areaOpen', S.today)}Nach Projekt<span class="meta">${countText(ptotal, 'Aufgabe', 'Aufgaben')}</span></div>
     <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsProj === k ? 'on' : ''}" data-sproj="${k}">${l}</button>`).join('')}</div>
-    ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#c7c7cc', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`;
+    ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#8e8e93', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`;
   html += focusStatsHtml(st);
   // rhythm
-  html += `<div class="sec"><div class="sec-h">Rhythmus</div><div class="rhythm">
+  const wd = wdSeries(st), hr = hrSeries(st), topOf = (l) => l.reduce((b, x) => (x.n >= b.n ? x : b), l[0]), bw = topOf(wd), bh = topOf(hr), h0 = hr.indexOf(bh);
+  html += `<div class="sec crd st"><div class="sec-h">${art('clock', S.today)}Rhythmus</div>
+    ${bw.n ? `<p class="hint">Am meisten schaffst du <b>${bw.tip.toLowerCase()}s</b> und <b>zwischen ${h0} und ${h0 + 1} Uhr</b>.</p>` : ''}<div class="rhythm">
     <div><div class="r-h">Wochentage</div><div class="chart" id="chart-wd"></div></div>
     <div><div class="r-h">Tageszeit</div><div class="chart" id="chart-hr"></div></div></div></div>`;
   // wrapped
   const months = Object.keys(st.months).filter((m) => m < ym).sort().reverse().slice(0, 12);
-  html += `<div class="sec"><div class="sec-h">Monatsrückblick</div><div class="wr-list">
+  html += `<div class="sec crd st"><div class="sec-h">${art('gift', S.today)}Monatsrückblick</div><div class="wr-list">
     <a class="wr-card running" href="#/wrapped/${ym}"><span class="wr-m">${ymName(ym)}</span><span class="wr-n">${nf(t.month)} bisher</span><span class="wr-s">Wrapped kommt am 1. ${ymName(ymNext(ym))} · Vorschau</span></a>
     ${months.map((m, i) => `<a class="wr-card g${i % 4}" href="#/wrapped/${m}"><span class="wr-m">${ymName(m)} ${m.slice(0, 4) !== y ? m.slice(0, 4) : ''}</span><span class="wr-n">${nf(st.months[m].n)} erledigt</span><span class="wr-s">Rückblick ansehen ›</span></a>`).join('')}
   </div></div>`;
@@ -2078,6 +2089,7 @@ function statsHtml(st) {
 
 // ---- focus time on the statistics page
 const fUnit = (sec) => (sec < 3600 ? `${nf(Math.round(sec / 60))}<small> Min.</small>` : `${nf(Math.round(sec / 360) / 10)}<small> Std.</small>`);
+const fShort = (sec) => fUnit(sec).replace(/<[^>]+>/g, '');
 /** Focus series for the chart: minutes per day, hours per week/month. */
 function focusSeries(st, range) {
   const days = {}, months = {};
@@ -2089,20 +2101,20 @@ function focusSeries(st, range) {
 }
 function focusStatsHtml(st) {
   const f = st.focus;
-  let html = '<div class="sec"><div class="sec-h">Fokuszeit</div>';
+  let html = `<div class="sec crd st"><div class="sec-h">${art('focus', S.today)}Fokuszeit</div>`;
   if (!f || !Object.keys(f.days).length) return html + `<div class="kpi-foot">Noch keine Fokuszeit. <a href="#/focus">Fokus-Modus starten ›</a></div></div>`;
   const t = st.today, ws = addDays(t, -(isoWeekday(t) - 1)), ym = t.slice(0, 7), y = t.slice(0, 4);
   const sum = (pred, i = 0) => Object.entries(f.days).reduce((a, [d, v]) => a + (pred(d) ? v[i] : 0), 0);
   const rounds = (n) => `${nf(n)} Runde${n === 1 ? '' : 'n'}`;
-  const kpi = (label, sec, ref) => `<div class="kpi"><div class="k-n">${fUnit(sec)}</div><div class="k-l">${label}</div><div class="k-r">${ref}</div></div>`;
-  html += `<div class="kpis">${kpi('Heute', sum((d) => d === t), rounds(sum((d) => d === t, 1)))}${kpi('Diese Woche', sum((d) => d >= ws && d <= t), `Vorwoche ${fmtFocus(sum((d) => d >= addDays(ws, -7) && d < ws))}`)}${kpi(ymName(ym), sum((d) => d.startsWith(ym)), `${ymName(ymPrev(ym))} ${fmtFocus(sum((d) => d.startsWith(ymPrev(ym))))}`)}${kpi('Gesamt', sum(() => true), rounds(sum(() => true, 1)))}</div>`;
+  const kpi = (label, sec, ref) => `<div class="kpi"><div class="k-l">${label}</div><div class="k-n">${fUnit(sec)}</div><div class="k-r">${ref}</div></div>`;
+  html += `<div class="kpis">${kpi('Heute', sum((d) => d === t), rounds(sum((d) => d === t, 1)))}${kpi('Diese Woche', sum((d) => d >= ws && d <= t), `Vorwoche: ${fShort(sum((d) => d >= addDays(ws, -7) && d < ws))}`)}${kpi(ymName(ym), sum((d) => d.startsWith(ym)), `${ymName(ymPrev(ym))}: ${fShort(sum((d) => d.startsWith(ymPrev(ym))))}`)}${kpi('Gesamt', sum(() => true), rounds(sum(() => true, 1)))}</div>`;
   const series = focusSeries(st, statsFRange);
   const full = series.filter((x) => !x.current);
   const avg = full.length ? full.reduce((a, x) => a + x.n, 0) / full.length : 0;
   const unit = { days: 'Min. pro Tag', weeks: 'Std. pro Woche', months: 'Std. pro Monat' }[statsFRange];
-  html += `<div class="seg">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate']].map(([k, l]) => `<button class="${statsFRange === k ? 'on' : ''}" data-sfrange="${k}">${l}</button>`).join('')}</div>
+  html += `<div class="r-h">Verlauf<span>Ø ${nf(Math.round(avg * 10) / 10)} ${unit}</span></div><div class="seg">${[['days', 'Tage'], ['weeks', 'Wochen'], ['months', 'Monate']].map(([k, l]) => `<button class="${statsFRange === k ? 'on' : ''}" data-sfrange="${k}">${l}</button>`).join('')}</div>
     <div class="chart" id="chart-focus"></div>
-    <div class="chart-note"><span class="sw cur"></span> laufend · Ø ${nf(Math.round(avg * 10) / 10)} ${unit}</div>`;
+    <div class="chart-note"><span class="sw cur"></span> laufend</div>`;
   // tasks with the most focus time
   const tm = new Map();
   for (const r of f.tasks) {
@@ -2114,7 +2126,7 @@ function focusStatsHtml(st) {
   const max = Math.max(1, ...list.map((x) => x.s));
   html += `<div class="r-h fp-h">Meiste Fokuszeit</div>
     <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsFP === k ? 'on' : ''}" data-sfp="${k}">${l}</button>`).join('')}</div>
-    ${list.length ? list.map((x) => `<div class="hbar"><span class="hb-name"><i style="background:${x.id ? 'var(--orange)' : '#c7c7cc'}"></i>${esc(x.title)}</span><span class="hb-track"><b style="width:${Math.max(2, (x.s / max) * 100)}%"></b></span><span class="hb-n">${fmtFocus(x.s)}${x.r ? `<small>${x.r} 🍅</small>` : ''}</span></div>`).join('')
+    ${list.length ? list.map((x) => hbar(x.title, x.s / max, fmtFocus(x.s), x.r ? `${x.r} 🍅` : '', x.id ? 'var(--orange)' : '#8e8e93')).join('')
       : '<div class="empty" style="padding:20px">Keine Fokuszeit in diesem Zeitraum</div>'}</div>`;
   return html;
 }
