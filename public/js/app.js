@@ -480,10 +480,10 @@ function viewToday() {
   const draw = (data) => {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
-    const plan = planItems(evs.filter((e) => !e.allDay), timed);
+    const plan = planItems(evs.filter((e) => !wholeDay(e, S.today)), timed);
     let html = header(li('today'), 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
-    html += alldayHtml(evs.filter((e) => e.allDay));
+    html += alldayHtml(evs.filter((e) => wholeDay(e, S.today)));
     html += tagBar(all);
     if (tops.length) html += sec('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), ' top3');
     if (plan.length) html += sec('clock', 'Tagesplan', [count(plan.length - timed.length, 'Termin', 'Termine'), count(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), ' plan');
@@ -497,6 +497,10 @@ function viewToday() {
   events(S.today, addDays(S.today, 1)).then(draw);
 }
 
+/** An event with times that covers the whole day (00:00–24:00) counts as an all-day event. */
+const wholeDay = (e, date) => e.allDay || (localDateOf(e.start) < date || timeOf(e.start) === '00:00') && localDateOf(e.end) > date;
+/** End of an event as seen from that day: „24:00“ when it runs up to midnight or beyond. */
+const endOn = (e, date) => (localDateOf(e.end) > date ? '24:00' : timeOf(e.end));
 /** Heute: all-day events as one quiet line below the date. */
 function alldayHtml(evs) {
   if (!evs.length) return '';
@@ -506,7 +510,7 @@ function alldayHtml(evs) {
 function planItems(evs, tasks) {
   const span = (e) => ({
     start: localDateOf(e.start) < S.today ? '00:00' : timeOf(e.start),
-    end: localDateOf(new Date(Date.parse(e.end) - 1).toISOString()) > S.today ? '24:00' : timeOf(e.end),
+    end: endOn(e, S.today),
   });
   return [...evs.map((e) => ({ ev: e, ...span(e) })), ...tasks.map((t) => ({ task: t, start: t.due_time }))]
     .sort((a, b) => a.start.localeCompare(b.start) || (b.ev ? 1 : 0) - (a.ev ? 1 : 0));
@@ -519,7 +523,7 @@ function planHtml(items) {
     const line = at > 0 && at < items.length && i === at ? `<div class="pl-now"><span>${now}</span></div>` : '';
     if (it.ev) {
       const e = it.ev, past = it.end <= now, live = it.start <= now && it.end > now;
-      const range = it.start === '00:00' ? (it.end === '24:00' ? 'ganzer Tag' : `bis ${it.end}`) : it.end === '24:00' ? `ab ${it.start}` : `${it.start}–${it.end}`;
+      const range = it.start === '00:00' ? `bis ${it.end}` : `${it.start}–${it.end}`;
       return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="--ev:${esc(e.color)}"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
     }
     const t = it.task;
@@ -543,7 +547,7 @@ function ring(done, total) {
 function agendaItems(evs) {
   const now = nowHM();
   const items = [
-    ...eventsOn(evs, S.today).map((e) => ({ ev: e, all: e.allDay, start: e.allDay ? '' : timeOf(e.start), end: e.allDay ? '' : timeOf(e.end) })),
+    ...eventsOn(evs, S.today).map((e) => { const all = wholeDay(e, S.today); return { ev: e, all, start: all ? '' : localDateOf(e.start) < S.today ? '00:00' : timeOf(e.start), end: all ? '' : endOn(e, S.today) }; }),
     ...top().filter((t) => !t.someday && t.due_date === S.today && t.due_time).map((t) => ({ task: t, start: t.due_time, end: t.due_time })),
   ].sort((a, b) => (a.all ? -1 : b.all ? 1 : a.start.localeCompare(b.start)));
   for (const it of items) {

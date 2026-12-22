@@ -79,7 +79,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 ## Offen / Ideen
 - Widget-Design: „Heute“ (Build 112) und „Fokus“ (Glow + Segmente, 20.12.2026) neu – Rückmeldung von Nic auf dem iPhone steht noch aus
 - Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Habits + Apple Health
-- **Neuer Look (Entwurf 22.12.2026):** Menü und Heute sind eingebaut; Overview, Geplant, Aufgabe/Details, Statistik, PC, heller Modus folgen Bild für Bild nach Nics Feedback
+- **Neuer Look (Entwurf 22.12.2026):** Menü und Heute sind eingebaut; Overview, Geplant, Aufgabe/Details, Statistik, PC, heller Modus folgen Bild für Bild nach Nics Feedback. Overview (Entwurf Runde 2 verschickt, noch nicht gebaut): keine Top 3, Todos nur wenn auf dem Sperrbildschirm angepinnt (`liveTask`), Tagesplan nur Termine als Zeitachse in vollen Google-Farben, eigene Icons
 - **Habit-Tracker – Entwurf 22.12.2026, Look gefällt Nic, noch NICHT bauen** (erst wird die komplette App überarbeitet, dann kommen die Habits). Gemerkt sind die ersten drei Entwürfe:
   1. *Habits-Seite:* eine Karte je Habit mit Farbkachel und Serie; täglich = 7-Tage-Trend, wöchentlich = Monatstrend nach Kalenderwochen; unten Vorschläge aus auffälligen Aufgaben
   2. *Habit anlegen (Blatt von unten):* Kategorie (eigene möglich), Art Abhaken/Zahl/Fokuszeit, täglich/wöchentlich, mehrere Erinnerungszeiten, Fokuszeit, „In Heute zeigen“
