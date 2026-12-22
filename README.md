@@ -2,7 +2,7 @@
 
 Persönliche To-Do-App (nur für den Besitzer) auf Cloudflare Workers.
 
-- **Aufbau wie Things 3:** Inbox, Overview (Tagesplan, Fortschritt, Fokus, Deadlines), Heute (mit Top 3, „Heute Abend“ und Google-Terminen), Geplant, Jederzeit, Logbuch (mit Statistik); Bereiche → Projekte → Überschriften; Checklisten
+- **Aufbau wie Things 3:** Inbox, Overview (Termine als Zeitachse, Fortschritt, Fokus, angepinnte Aufgabe), Heute (mit Top 3, „Heute Abend“ und Google-Terminen), Geplant, Jederzeit, Logbuch (mit Statistik); Bereiche → Projekte → Überschriften; Checklisten
 - **Funktionen wie Todoist:** Priorität 1–4, Tags, Filter, Suche, Deadlines, Dauer, Wiederholungen, Erinnerungen
 - **Eine Leiste für Suche und Neu:** unten tippen, um zu suchen – nichts gefunden? ↵ legt die Aufgabe an
 - **Schnelleingabe:** „Zahnarzt morgen 15 Uhr p1 #Privat @telefon 15min“, „heute abend“, „irgendwann“, „jeden Montag“ – auch per Sprache

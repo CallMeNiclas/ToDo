@@ -464,6 +464,17 @@ function viewInbox() {
     (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Inbox ist leer')) + addRow({}));
 }
 
+/** A section as a card of its own: illustrated icon, title, small note on the right (a link when there is a href). */
+const secCard = (icon, title, note, body, { cls = '', href = '' } = {}) => `<div class="sec crd${cls}"><${href ? `a href="${href}"` : 'div'} class="sec-h">${art(icon, S.today)}${title}${note || href ? `<span class="meta">${note}${href ? ic('right') : ''}</span>` : ''}</${href ? 'a' : 'div'}>${body}</div>`;
+const countText = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : '');
+/** Calendar colour as in Google plus black or white text, whichever reads better on it. */
+function evColor(e) {
+  const c = /^#[0-9a-f]{6}$/i.test(e.color) ? e.color : '#039be5';
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  return `--ev:${c};--ink:${.2126 * r + .7152 * g + .0722 * b > .2 ? '#1b1b1f' : '#fff'}`;
+}
+const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
+
 const topList = () => pickTop3(S.tasks, S.today, S.top3);
 function viewToday() {
   const tops = topList().map((x) => x.task);
@@ -474,9 +485,6 @@ function viewToday() {
   const eve = sortTasks(list.filter(isEvening));
   const timed = day.filter((t) => t.due_date === S.today && t.due_time);
   const free = day.filter((t) => !timed.includes(t));
-  // every section is a card of its own: illustrated icon, title, small note on the right
-  const sec = (icon, title, note, body, cls = '') => `<div class="sec crd${cls}"><div class="sec-h">${art(icon, S.today)}${title}${note ? `<span class="meta">${note}</span>` : ''}</div>${body}</div>`;
-  const count = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : '');
   const draw = (data) => {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
@@ -485,12 +493,12 @@ function viewToday() {
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += alldayHtml(evs.filter((e) => wholeDay(e, S.today)));
     html += tagBar(all);
-    if (tops.length) html += sec('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), ' top3');
-    if (plan.length) html += sec('clock', 'Tagesplan', [count(plan.length - timed.length, 'Termin', 'Termine'), count(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), ' plan');
-    if (free.length) html += sec('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' }));
+    if (tops.length) html += secCard('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), { cls: ' top3' });
+    if (plan.length) html += secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' });
+    if (free.length) html += secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' }));
     if (!day.length && !eve.length && !tops.length) html += emptyState('today', 'var(--red)', 'Nichts mehr für heute');
     if (!free.length) html += addRow({ when: 'today' });
-    if (eve.length) html += sec('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' }));
+    if (eve.length) html += secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' }));
     page(html);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
@@ -501,10 +509,10 @@ function viewToday() {
 const wholeDay = (e, date) => e.allDay || (localDateOf(e.start) < date || timeOf(e.start) === '00:00') && localDateOf(e.end) > date;
 /** End of an event as seen from that day: „24:00“ when it runs up to midnight or beyond. */
 const endOn = (e, date) => (localDateOf(e.end) > date ? '24:00' : timeOf(e.end));
-/** Heute: all-day events as one quiet line below the date. */
+/** All-day events as pills in their calendar colour (Heute, Overview). */
 function alldayHtml(evs) {
   if (!evs.length) return '';
-  return `<div class="allday">${evs.map((e) => `<a class="ad" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><i style="background:${esc(e.color)}"></i><span>${esc(e.title)}</span></a>`).join('')}</div>`;
+  return `<div class="allday">${evs.map((e) => `<a class="ad" ${evLink(e)} style="${evColor(e)}">${esc(e.title)}</a>`).join('')}</div>`;
 }
 /** Heute: timed events and tasks with a time today, as one plan sorted by time. */
 function planItems(evs, tasks) {
@@ -524,7 +532,7 @@ function planHtml(items) {
     if (it.ev) {
       const e = it.ev, past = it.end <= now, live = it.start <= now && it.end > now;
       const range = it.start === '00:00' ? `bis ${it.end}` : `${it.start}–${it.end}`;
-      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="--ev:${esc(e.color)}"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
+      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${evLink(e)}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="${evColor(e)}"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
     }
     const t = it.task;
     if (S.expanded === t.id && !isMobile()) return line + cardHtml(t);
@@ -532,81 +540,60 @@ function planHtml(items) {
   }).join('');
 }
 
-// ---------------------------------------------------------------- overview („Today“)
+// ---------------------------------------------------------------- overview
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht'; };
-function inMinutes(hm) {
-  const [h, m] = hm.split(':').map(Number), d = new Date();
-  const diff = h * 60 + m - (d.getHours() * 60 + d.getMinutes());
-  return diff < 1 ? 'jetzt' : diff < 60 ? `in ${diff} Min.` : `in ${Math.floor(diff / 60)} Std.${diff % 60 ? ` ${diff % 60} Min.` : ''}`;
-}
+const mins = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+const spanText = (n) => (n < 60 ? `${n} Min.` : `${Math.floor(n / 60)} Std.${n % 60 ? ` ${n % 60} Min.` : ''}`);
 function ring(done, total) {
   const r = 24, c = 2 * Math.PI * r, pct = total ? done / total : 0;
   return `<svg class="ov-ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--line)" stroke-width="7"/>${pct ? `<circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--green)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${Math.max(0.01, pct * c - (pct < 1 ? 4 : 0))} ${c}" transform="rotate(-90 30 30)"/>` : ''}</svg>`;
 }
-function agendaItems(evs) {
-  const now = nowHM();
-  const items = [
-    ...eventsOn(evs, S.today).map((e) => { const all = wholeDay(e, S.today); return { ev: e, all, start: all ? '' : localDateOf(e.start) < S.today ? '00:00' : timeOf(e.start), end: all ? '' : endOn(e, S.today) }; }),
-    ...top().filter((t) => !t.someday && t.due_date === S.today && t.due_time).map((t) => ({ task: t, start: t.due_time, end: t.due_time })),
-  ].sort((a, b) => (a.all ? -1 : b.all ? 1 : a.start.localeCompare(b.start)));
-  for (const it of items) {
-    it.past = !it.all && (it.ev ? it.end <= now : it.start < now);
-    it.live = !!it.ev && !it.all && it.start <= now && it.end > now;
-  }
-  return items;
-}
+/** Overview: progress, focus, the task pinned to the lock screen, today's events as a timeline, tomorrow. To-dos live in „Heute“. */
 function viewOverview() {
   const tomorrow = addDays(S.today, 1);
+  const day = (evs, d) => {
+    const l = eventsOn(evs, d);
+    return {
+      all: l.filter((e) => wholeDay(e, d)),
+      timed: l.filter((e) => !wholeDay(e, d)).map((e) => ({ ev: e, start: localDateOf(e.start) < d ? '00:00' : timeOf(e.start), end: endOn(e, d) })).sort((x, y) => x.start.localeCompare(y.start) || x.end.localeCompare(y.end)),
+    };
+  };
+  const block = (x, body, cls = '') => `<a class="tl${cls}" ${evLink(x.ev)} style="${evColor(x.ev)}"><span class="tm">${x.start}</span><span class="x"></span><span class="bk"><b>${esc(x.ev.title)}</b>${body}</span></a>`;
+  // the timeline: solid blocks in the calendar colour, a marker for now and how long there is nothing on
+  const timeline = (timed) => {
+    const now = nowHM(), busy = timed.some((x) => x.start <= now && x.end > now);
+    const mark = (next) => `<div class="tl now"><span class="tm">${now}</span><span class="x"></span><span class="fr">${next ? `${spanText(mins(next.start) - mins(now))} frei` : 'Keine Termine mehr'}</span></div>`;
+    let out = '', marked = busy, until = '';
+    for (const x of timed) {
+      const past = x.end <= now, live = x.start <= now && !past, len = mins(x.end) - mins(x.start);
+      if (!marked && x.start > now) { out += mark(x); marked = true; }
+      else if (until > now && mins(x.start) - mins(until) >= 60) out += `<div class="tl gap"><span></span><span class="x"></span><span class="fr">${spanText(mins(x.start) - mins(until))} frei</span></div>`;
+      if (x.end > until) until = x.end;
+      out += block(x, `<small>${x.start}–${x.end} · ${live ? `noch ${spanText(mins(x.end) - mins(now))}` : spanText(len)}</small>${x.ev.location && !past ? `<small>${esc(x.ev.location)}</small>` : ''}${live ? `<i><u style="width:${Math.round((mins(now) - mins(x.start)) / len * 100)}%"></u></i>` : ''}`, past ? ' past' : live ? ' live' : '');
+    }
+    return `<div class="tls">${out}${marked ? '' : mark(null)}</div>`;
+  };
   const draw = (data) => {
     if (S.route.name !== 'overview') return;
-    const evs = data?.events || [];
-    const todayAll = top().filter(isToday);
+    const todayAll = top().filter(isToday), total = S.doneToday + todayAll.length;
     const overdue = todayAll.filter((t) => (t.due_date && t.due_date < S.today) || (t.deadline && t.deadline < S.today)).length;
-    const total = S.doneToday + todayAll.length;
-    const shown = new Set();
-    const take = (list) => list.filter((t) => !shown.has(t.id) && shown.add(t.id));
-    const tops = take(topList().map((x) => x.task));
-    const restAll = take(sortTasks(todayAll.filter((t) => !tops.includes(t))));
-    const rest = restAll.slice(0, 6);
-    const week = addDays(S.today, 7);
-    const dls = take(top().filter((t) => t.deadline && t.deadline > S.today && t.deadline <= week).sort((a, b) => a.deadline.localeCompare(b.deadline))).slice(0, 5);
-    const items = agendaItems(evs);
-    const next = items.find((it) => !it.all && !it.past);
-    const fi = S.focusInfo;
+    const fst = S.focus, fi = S.focusInfo;
     if (!fi || Date.now() - fi.at > 60000) loadFocusInfo();
-    const fst = S.focus;
-    const now = nowHM();
-
     let html = header(li('today'), greeting(), { sub: fmtDate(S.today) });
-    // tiles
     html += `<div class="ov-tiles">
-      <a class="ov-tile ov-prog" href="#/today">${ring(S.doneToday, total)}<div><div class="ov-big">${S.doneToday}<span>/${total}</span></div><div class="ov-sub">${total ? (todayAll.length ? `erledigt · noch ${todayAll.length} offen` : 'alles erledigt 🎉') : 'nichts geplant'}${overdue ? ` · <b class="red">${overdue} überfällig</b>` : ''}</div></div></a>
-      <div class="ov-tile ov-next">${next ? `<div class="ov-lbl">${next.live ? 'Läuft gerade' : 'Als Nächstes'}</div><div class="ov-title">${esc(next.ev ? next.ev.title : next.task.title)}</div><div class="ov-sub">${next.live ? `bis ${next.end}` : `${next.start} · ${inMinutes(next.start)}`}</div>` : `<div class="ov-lbl">Als Nächstes</div><div class="ov-title muted">Keine Termine mehr</div><div class="ov-sub">${todayAll.length ? 'Zeit für die Top 3' : 'Feierabend'}</div>`}</div>
-      <a class="ov-tile ov-focus" href="#/focus"><div class="ov-lbl">${ic('timer', 'color:var(--orange)')}Fokus</div>${fst ? `<div class="ov-big" data-ftime>${clock(fLeft(fst))}</div><div class="ov-sub">${fst.status === 'running' ? (fst.phase === 'focus' ? 'läuft' : 'Pause') : 'pausiert'}</div>` : `<div class="ov-big">${fi?.today?.seconds ? fmtFocus(fi.today.seconds) : '–'}</div><div class="ov-sub">${fi?.today?.rounds ? `${fi.today.rounds} ${fi.today.rounds === 1 ? 'Runde' : 'Runden'} heute` : 'heute noch keine Runde · starten'}</div>`}</a>
+      <a class="ov-tile" href="#/today">${ring(S.doneToday, total)}<div><div class="ov-big">${S.doneToday}<span>/${total}</span></div><div class="ov-sub">${!total ? 'nichts geplant' : todayAll.length ? `noch ${todayAll.length} offen` : 'alles erledigt'}</div>${overdue ? `<div class="ov-sub"><b class="red">${overdue} überfällig</b></div>` : ''}</div></a>
+      <a class="ov-tile" href="#/focus">${art('focus', S.today)}<div>${fst ? `<div class="ov-big" data-ftime>${clock(fLeft(fst))}</div><div class="ov-sub">${fst.status === 'running' ? (fst.phase === 'focus' ? 'Fokus läuft' : 'Pause') : 'pausiert'}</div>` : `<div class="ov-big">${fi?.today?.seconds ? fmtFocus(fi.today.seconds) : '–'}</div><div class="ov-sub">${fi?.today?.rounds ? `${fi.today.rounds} ${fi.today.rounds === 1 ? 'Runde' : 'Runden'} Fokus` : 'Fokus starten'}</div>`}</div></a>
     </div>`;
-    // cards
-    const card = (cls, icon, color, title, body, meta = '') => `<section class="ov-card ${cls}"><div class="ov-h">${ic(icon, `color:${color}`)}${title}${meta ? `<span class="meta">${meta}</span>` : ''}</div>${body}</section>`;
-    const topCard = card('c-top', 'pushpin', 'var(--orange)', `Top ${TOP_N}`, tops.length ? rows(tops, { inToday: true }) : '<div class="ov-empty">Nichts Dringendes – stark.</div>');
-    const ag = items.map((it, i) => {
-      const nowLine = !it.all && !it.past && (i === 0 || items[i - 1].all || items[i - 1].past) && items.some((x) => !x.all && x.past) ? `<div class="ov-now"><span>${now}</span></div>` : '';
-      if (it.ev) {
-        const e = it.ev;
-        return `${nowLine}<a class="ag${it.past ? ' past' : ''}${it.live ? ' live' : ''}" ${e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : ''}><span class="t${it.all ? ' all' : ''}">${it.all ? 'ganztägig' : `${it.start}<small>${it.end}</small>`}</span><span class="bar" style="background:${esc(e.color)}"></span><span class="n">${esc(e.title)}</span></a>`;
-      }
-      const t = it.task;
-      return `${nowLine}<div class="ag task${it.past ? ' past' : ''}"><span class="t">${it.start}</span><button class="cb p${t.priority}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><a class="n" href="#/task/${t.id}">${esc(t.title)}</a></div>`;
-    }).join('');
-    const tail = items.length && items.every((x) => x.all || x.past) ? `<div class="ov-now"><span>${now}</span></div>` : '';
-    const calNote = data && !data.connected ? `<div class="ov-empty">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/overview">verbinden</a></div>` : '';
-    const planCard = card('c-plan', 'cal', 'var(--red)', 'Tagesplan', calNote + (items.length ? `<div class="agenda">${ag}${tail}</div>` : data ? '<div class="ov-empty">Keine Termine und keine Aufgaben mit Uhrzeit.</div>' : '<div class="ov-empty">Lade Kalender …</div>'));
-    const restCard = card('c-rest', 'today', 'var(--red)', 'Weitere für heute', rest.length ? rows(rest, { inToday: true }) + (restAll.length > rest.length ? `<a class="ov-more" href="#/today">+ ${restAll.length - rest.length} weitere in Heute ${ic('right', 'width:14px;height:14px')}</a>` : '') : `<div class="ov-empty">${tops.length ? 'Nur noch die Top 3.' : 'Nichts mehr für heute.'}</div>`, restAll.length ? String(restAll.length) : '');
-    const dlCard = dls.length ? card('c-dl', 'target', 'var(--red)', 'Deadlines', rows(dls), 'nächste 7 Tage') : '';
-    const tmTasks = top().filter((t) => !t.someday && t.due_date === tomorrow);
-    const tmEvs = eventsOn(evs, tomorrow).filter((e) => e.allDay || localDateOf(e.start) === tomorrow).sort((a, b) => (a.allDay ? -1 : b.allDay ? 1 : a.start.localeCompare(b.start)));
-    const tmCard = card('c-tm', 'cal', 'var(--muted)', 'Morgen', (tmEvs.length ? `<div class="events">${tmEvs.slice(0, 4).map((e) => `<div class="ev"><span class="bar" style="background:${esc(e.color)}"></span><span class="t">${e.allDay ? 'ganztägig' : timeOf(e.start)}</span><span class="n">${esc(e.title)}</span></div>`).join('')}${tmEvs.length > 4 ? `<div class="ov-sub">+ ${tmEvs.length - 4} weitere Termine</div>` : ''}</div>` : '') + `<a class="ov-more" href="#/upcoming">${tmTasks.length ? `${tmTasks.length} ${tmTasks.length === 1 ? 'Aufgabe' : 'Aufgaben'} geplant` : 'Keine Aufgaben geplant'} ${ic('right', 'width:14px;height:14px')}</a>`, fmtDate(tomorrow));
-    html += `<div class="ov-cols"><div class="ov-col">${topCard}${restCard}</div><div class="ov-col">${planCard}${dlCard}${tmCard}</div></div>`;
-    page(html);
+    const pinned = S.tasks.find((t) => t.id === S.liveTask);
+    const pinCard = pinned ? secCard('lockpin', 'Angepinnt', 'Sperrbildschirm', rows([pinned], { inToday: isToday(pinned) }), { cls: ' pinned' }) : '';
+    const now = day(data?.events, S.today), tm = day(data?.events, tomorrow);
+    const note = !data ? '<div class="ov-empty">Lade Kalender …</div>' : !data.connected ? '<div class="ov-empty">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/overview">verbinden</a></div>' : '';
+    const planCard = secCard('dayplan', 'Tagesplan', countText(now.timed.length, 'Termin', 'Termine'), note || alldayHtml(now.all) + timeline(now.timed), { cls: ' ov-plan' });
+    const n = top().filter((t) => !t.someday && t.due_date === tomorrow).length;
+    const tmBody = alldayHtml(tm.all) + (tm.timed.length ? `<div class="tls sm">${tm.timed.map((x) => block(x, '')).join('')}</div>` : '');
+    const tmCard = secCard('sunrise', 'Morgen', n ? countText(n, 'Aufgabe', 'Aufgaben') : fmtDate(tomorrow), tmBody || (data ? '<div class="ov-empty">Keine Termine</div>' : ''), { href: '#/upcoming' });
+    page(`${html}<div class="ov-cols">${planCard}<div class="ov-col">${pinCard}${tmCard}</div></div>`);
   };
   draw(cachedEvents(S.today, addDays(S.today, 2)));
   events(S.today, addDays(S.today, 2)).then(draw);
