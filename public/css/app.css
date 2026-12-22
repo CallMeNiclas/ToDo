@@ -453,12 +453,13 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
 /* ---------- statistics and logbook ---------- */
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 12px; }
 .kpi { background: var(--card); border-radius: 18px; padding: 13px 14px 12px; min-width: 0; }
-.k-l { display: flex; align-items: center; gap: 6px; min-height: 22px; font-weight: 600; font-size: 14px; }
+.k-l { display: flex; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; font-weight: 600; font-size: 14px; }
 .k-n { font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.05; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .k-n small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .k-r { color: var(--muted); font-size: 13px; margin-top: 3px; }
 .k-d { margin-left: auto; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .k-d.up { background: color-mix(in srgb, var(--green) 20%, transparent); color: color-mix(in srgb, var(--green) 78%, var(--fg)); }
+@media (min-width: 821px) { .kpi { position: relative; } .k-d { position: absolute; right: 12px; top: 43px; } } /* four narrow tiles: arrow beside the number */
 .kpi-foot { color: var(--muted); font-size: 13.5px; margin: 0 2px 14px; }
 .kpi-foot a { color: var(--blue); font-weight: 600; text-decoration: none; }
 .crd.st { padding: 14px; }
