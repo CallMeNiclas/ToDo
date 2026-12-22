@@ -71,16 +71,37 @@ input, textarea, select { background: transparent; border: 0; outline: none; min
 .page { max-width: 760px; margin: 0 auto; padding: calc(40px + env(safe-area-inset-top)) 40px calc(120px + env(safe-area-inset-bottom)); }
 .topbar { display: none; }
 
-/* sidebar lists */
+/* menu: groups, illustrated icons, areas that fold */
+.art { width: 22px; height: 22px; flex: none; display: block; overflow: visible; }
+.leaf { --s: 22px; width: var(--s); height: var(--s); flex: none; display: inline-flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: calc(var(--s) * .24); background: #fff; color: #111; font-weight: 800; font-size: calc(var(--s) * .5); line-height: 1; letter-spacing: -.02em; }
+.leaf b { width: 100%; padding: calc(var(--s) * .065) 0; margin-bottom: calc(var(--s) * .055); background: var(--red); color: #fff; font-size: calc(var(--s) * .215); font-weight: 800; letter-spacing: .02em; text-align: center; }
+.nic { width: 26px; height: 26px; flex: none; display: inline-grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--c) 17%, transparent); }
+.nic svg.i { width: 16px !important; height: 16px !important; }
 .nav-group { margin-bottom: 14px; }
-.nav-item { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 7px; font-size: 15px; color: var(--fg); min-height: 34px; }
+.nav-group:empty { display: none; }
+.nav-item { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-radius: 10px; font-size: 15px; font-weight: 550; color: var(--fg); min-height: 34px; }
 .nav-item:hover { background: var(--hover); }
 .nav-item.active { background: var(--sel); }
-.nav-item .count { margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nav-item .art { width: 26px; height: 26px; }
+.nav-item .leaf { --s: 23px; margin: 0 1.5px; box-shadow: 0 0 0 1.5px var(--side), 0 0 0 3px var(--red); } /* the ring makes today stand out */
+.nav-item > svg.i { margin: 0 4px; }
+.nav-item .count { margin-left: auto; font-size: 13px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
 .nav-item .count.red { color: #fff; background: var(--red); border-radius: 999px; padding: 0 7px; line-height: 19px; font-weight: 600; }
-.nav-item.area { font-weight: 650; margin-top: 4px; }
-.nav-item.sub { padding-left: 30px; }
 .nav-item .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-item.area { font-weight: 650; }
+.area-h { position: relative; }
+.area-h:has(.fold) .nav-item { padding-right: 44px; }
+.fold { position: absolute; right: 5px; top: 50%; width: 28px; height: 28px; margin-top: -14px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; }
+.fold:hover { background: var(--hover); color: var(--fg); }
+.fold svg.i { width: 16px; height: 16px; stroke-width: 2.4; transform: rotate(90deg); transition: transform .22s ease; }
+.fold-b { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s ease, visibility .22s; }
+.fold-b > div { min-height: 0; overflow: hidden; }
+.shut .fold svg.i { transform: none; }
+.shut .fold-b { grid-template-rows: 0fr; visibility: hidden; }
+.nav-area:not(.shut) .area .count, .nav-area:not(.shut) .area .art:nth-of-type(2), .nav-area.shut .area .art:first-of-type { display: none; } /* open box = projects visible */
+.nav-area.shut:has(.fold-b .active) .area { background: var(--sel); }
+@media (prefers-reduced-motion: reduce) { .fold svg.i, .fold-b { transition: none; } }
+@media (prefers-color-scheme: light) { .leaf { box-shadow: 0 0 0 1px rgba(0, 0, 0, .09); } }
 .nav-head { font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 10px 4px; text-transform: uppercase; letter-spacing: .04em; display: flex; justify-content: space-between; align-items: center; }
 .side-foot { margin-top: auto; display: flex; gap: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
 .side-foot .btn { flex: 1; background: transparent; color: var(--muted); justify-content: flex-start; }
@@ -91,14 +112,18 @@ input, textarea, select { background: transparent; border: 0; outline: none; min
 /* ---------- page header ---------- */
 .ph { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .ph h1 { margin: 0; font-size: 30px; font-weight: 750; letter-spacing: -.02em; line-height: 1.15; min-width: 0; overflow-wrap: anywhere; }
-.ph .ph-icon svg { width: 30px; height: 30px; }
+.ph .ph-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; }
+.ph .ph-icon svg.i { width: 30px; height: 30px; }
+.ph .ph-icon .art { width: 38px; height: 38px; margin: 0 -1px; }
+.ph .ph-icon .leaf { --s: 36px; }
 .ph .ph-actions { margin-left: auto; display: flex; gap: 2px; }
-.ph-sub { color: var(--muted); margin: 0 0 18px 42px; font-size: 14px; }
-.proj-notes { width: 100%; resize: none; color: var(--fg2); margin: 4px 0 18px 42px; width: calc(100% - 42px); font-size: 15px; overflow: hidden; }
+.ph-sub { color: var(--muted); margin: 0 0 18px 48px; font-size: 14px; }
+.proj-notes { width: 100%; resize: none; color: var(--fg2); margin: 4px 0 18px 48px; width: calc(100% - 48px); font-size: 15px; overflow: hidden; }
 .proj-notes::placeholder { color: var(--faint); }
 
 /* tag filter bar (Things) */
-.tagbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 16px 42px; }
+.tagbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 16px 48px; }
+.ph + .tagbar { margin-top: 12px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 10px; font-size: 13px; background: var(--hover); color: var(--fg2); border: 0; white-space: nowrap; }
 .chip.on { background: var(--blue); color: #fff; }
 
@@ -354,9 +379,6 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
   .topbar .sp { flex: 1; }
   .ph h1 { font-size: 28px; }
   .ph-sub, .tagbar, .proj-notes { margin-left: 0; width: 100%; }
-  .side-brand { padding-top: 6px; }
-  .nav-item { font-size: 17px; min-height: 44px; padding: 8px 10px; }
-  .nav-item svg.i { width: 22px; height: 22px; }
   .card { margin: 8px -6px 12px; }
   .c-bottom { padding-left: 0; }
   .c-acts { padding-left: 0; }
@@ -419,7 +441,7 @@ html.omni-open .toasts { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) 
 .k-n small { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .fp-h { margin-top: 18px; }
 .seg { display: inline-flex; background: var(--hover); border-radius: 10px; padding: 3px; gap: 2px; margin: 8px 0 10px; max-width: 100%; overflow-x: auto; }
-.seg.lb-tabs { margin: 0 0 16px 42px; }
+.seg.lb-tabs { margin: 0 0 16px 48px; }
 @media (max-width: 820px) { .seg.lb-tabs { margin-left: 0; } }
 .seg button { border: 0; background: none; color: var(--fg2); font: inherit; font-size: 13.5px; font-weight: 600; padding: 6px 12px; border-radius: 8px; white-space: nowrap; cursor: pointer; }
 .seg button.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
@@ -654,7 +676,7 @@ a.ag[href]:hover { background: var(--hover); }
 }
 
 /* ---------- Heute: ganztägige Termine als Chips, Tagesplan = Termine + Aufgaben nach Uhrzeit ---------- */
-.allday { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px 42px; }
+.allday { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px 48px; }
 .allday .ad { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; background: var(--hover); border-radius: 8px; padding: 4px 9px; font-size: 12.5px; color: var(--fg2); text-decoration: none; }
 .allday .ad i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .allday .ad span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -714,14 +736,29 @@ body.sheet-open .main { overflow: hidden; }
 .task.ticking .tmeta, .task.ticking .tright { opacity: .5; }
 @media (prefers-reduced-motion: reduce) { .cb.tick-in, .cb.tick-in svg { animation: none; } }
 
-/* ---------- phones: bigger menu entries ---------- */
+/* ---------- phones: the menu is a page of cards ---------- */
 @media (max-width: 820px) {
-  .nav-group { margin-bottom: 18px; }
-  .nav-item { font-size: 19px; min-height: 54px; padding: 10px 12px; gap: 14px; border-radius: 10px; }
-  .nav-item svg.i { width: 27px; height: 27px; }
-  .nav-item > svg.i[style] { width: 24px !important; height: 24px !important; }
-  .nav-item .count { font-size: 16.5px; }
+  .side { --card-m: var(--card); --page-m: var(--bg); padding-left: 16px; padding-right: 16px; background: var(--page-m); }
+  .side-brand { font-size: 30px; font-weight: 800; letter-spacing: -.02em; gap: 12px; padding: 8px 2px 16px; }
+  .side-brand img { width: 36px; height: 36px; border-radius: 9px; }
+  .side-brand .brand-gear { width: 40px; height: 40px; border-radius: 50%; background: var(--card-m); color: var(--fg2); }
+  .nav-group { margin-bottom: 12px; padding: 5px; border-radius: 18px; background: var(--card-m); }
+  .nav-item { font-size: 18px; font-weight: 600; min-height: 54px; padding: 8px 10px 8px 9px; gap: 13px; border-radius: 13px; }
+  .nav-item:hover, .nav-item.active, .nav-area.shut:has(.fold-b .active) .area { background: none; }
+  .nav-item:active { background: color-mix(in srgb, var(--muted) 16%, transparent); }
+  .nav-item .art, .nic { width: 36px; height: 36px; }
+  .nav-item .leaf { --s: 32px; margin: 0 2px; box-shadow: 0 0 0 2.5px var(--card-m), 0 0 0 4.5px var(--red); }
+  .nic { border-radius: 11px; }
+  .nic svg.i { width: 20px !important; height: 20px !important; }
+  .nav-item > svg.i { width: 24px; height: 24px; margin: 0 6px; }
+  .nav-item .count { font-size: 16px; padding-right: 4px; }
   .nav-item .count.red { line-height: 25px; padding: 0 9px; }
-  .nav-item.sub { padding-left: 36px; }
-  .nav-item.area { margin-top: 6px; }
+  .area-h:has(.fold) .nav-item { padding-right: 62px; }
+  .fold, .fold:hover { right: 8px; width: 40px; height: 40px; margin-top: -20px; background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--fg2); }
+  .fold::after { content: ''; position: absolute; inset: -7px; }
+  .fold svg.i { width: 18px; height: 18px; }
+}
+@media (max-width: 820px) and (prefers-color-scheme: light) {
+  .side { --page-m: #f2f2f7; }
+  .app:not(.in-list) .omni::before { background: linear-gradient(to bottom, transparent, #f2f2f7 50%); }
 }

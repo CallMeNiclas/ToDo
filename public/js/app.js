@@ -1,6 +1,7 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
 import { top3 as pickTop3, TOP_N } from './top3.js';
+import { art, leaf } from './icons.js';
 
 // ================================================================ state & helpers
 const S = {
@@ -19,8 +20,6 @@ const P = {
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   star: '<path d="m12 2.6 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor" stroke="none"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
-  planned: '<path d="M21 11.5V7.5a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3V18a3 3 0 0 0 3 3h6.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M15 18h6.2M18.7 15.3l2.7 2.7-2.7 2.7"/>',
   cal: '<rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>',
   layers: '<path d="m12 2.5 9.5 5-9.5 5-9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16.5l9.5 5 9.5-5"/>',
   box: '<rect x="2.5" y="3.5" width="19" height="5" rx="1.2"/><path d="M4.5 8.5v11a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-11M10 12.5h4"/>',
@@ -67,16 +66,9 @@ Object.defineProperty(P, 'today', {
   get: () => `<rect x="2.5" y="2.8" width="19" height="18.7" rx="4" fill="#fff" stroke="rgba(0,0,0,.16)" stroke-width="1"/><path d="M2.5 6.8a4 4 0 0 1 4-4h11a4 4 0 0 1 4 4V8.8h-19z" style="fill:var(--red)" stroke="none"/><text x="12" y="19.1" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1c1c1e" stroke="none" font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">${Number(S.today.slice(8, 10)) || new Date().getDate()}</text>`,
 });
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
-const LISTS = {
-  inbox: { label: 'Eingang', icon: 'inbox', color: 'var(--blue)' },
-  overview: { label: 'Übersicht', icon: 'sun', color: 'var(--yellow)' },
-  today: { label: 'Heute', icon: 'today', color: 'var(--red)' },
-  upcoming: { label: 'Geplant', icon: 'planned', color: 'var(--red)' },
-  anytime: { label: 'Jederzeit', icon: 'layers', color: 'var(--teal)' },
-  logbook: { label: 'Logbuch', icon: 'book', color: 'var(--green)' },
-  stats: { label: 'Statistik', icon: 'chart', color: 'var(--purple)' },
-  focus: { label: 'Fokus', icon: 'timer', color: 'var(--orange)' },
-};
+const LISTS = { inbox: 'Inbox', overview: 'Overview', today: 'Heute', upcoming: 'Geplant', anytime: 'Jederzeit', logbook: 'Logbuch', stats: 'Statistik', focus: 'Fokus' };
+/** Icon of a list, for the menu, page headers and search. Areas: `areaOpen` / `areaShut`. */
+const li = (k) => (k === 'today' ? leaf(S.today) : art(k === 'stats' ? 'logbook' : k, S.today));
 function pie(color, done, total, size = 18) {
   const r = 7, c = 2 * Math.PI * r, pct = total ? done / total : 0;
   return `<svg class="i" viewBox="0 0 18 18" style="width:${size}px;height:${size}px"><circle cx="9" cy="9" r="7.5" fill="none" stroke="${color}" stroke-width="1.6"/>${pct ? `<circle cx="9" cy="9" r="${r / 2}" fill="none" stroke="${color}" stroke-width="${r}" stroke-dasharray="${(pct * c) / 2} ${c}" transform="rotate(-90 9 9)"/>` : ''}</svg>`;
@@ -404,13 +396,21 @@ function render() {
   (views[r.name] || viewToday)();
   syncTaskSheet();
   renderSync();
-  document.title = (LISTS[r.name]?.label || (r.name === 'project' ? project(r.arg)?.name : '') || "NTD’s") + " · NTD’s";
+  document.title = (LISTS[r.name] || (r.name === 'project' ? project(r.arg)?.name : '') || "NTD’s") + " · NTD’s";
   if (document.activeElement?.id === 'omni-in') omniRender();
   focusTicker();
   const c = counts();
   if ('setAppBadge' in navigator) (c.today ? navigator.setAppBadge(c.today) : navigator.clearAppBadge()).catch?.(() => {});
 }
 
+// areas folded in the menu (per device); toggled in place so the box closes and the projects slide shut
+const folded = () => store.get('folded', []);
+function toggleFold(btn) {
+  const id = btn.dataset.fold, shut = !folded().includes(id);
+  store.set('folded', shut ? [...folded(), id] : folded().filter((x) => x !== id));
+  btn.closest('.nav-area').classList.toggle('shut', shut);
+  btn.setAttribute('aria-expanded', String(!shut));
+}
 function renderSide() {
   const c = counts();
   const r = S.route;
@@ -422,14 +422,17 @@ function renderSide() {
     const done = store.get('done.' + pid, 0);
     return [done, open + done];
   };
-  const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${ic(LISTS[k].icon, `color:${LISTS[k].color}`)}<span class="name">${LISTS[k].label}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
-  const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${pie(p.color || 'var(--blue)', d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
+  const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${li(k)}<span class="name">${LISTS[k]}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
+  const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}"><span class="nic" style="--c:${esc(p.color || 'var(--blue)')}">${pie(p.color || 'var(--blue)', d, tot, 20)}</span><span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
-    <div class="nav-group">${item('inbox', c.inbox)}</div>
-    <div class="nav-group">${item('overview')}${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${ic('timer', 'color:var(--orange)')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
+    <div class="nav-group">${item('inbox', c.inbox)}${item('overview')}</div>
+    <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}</div>
+    <div class="nav-group">${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${li('focus')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
-    html += `<div class="nav-group"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${ic('cube', 'color:var(--muted)')}<span class="name">${esc(a.name)}</span></a>${projectsIn(a.id).map((p) => projItem(p, true)).join('')}</div>`;
+    const kids = projectsIn(a.id), shut = !kids.length || folded().includes(a.id);
+    const n = kids.reduce((sum, p) => sum + pcount(p.id), pcount(a.id));
+    html += `<div class="nav-group nav-area${shut ? ' shut' : ''}"><div class="area-h"><a class="nav-item area${act('area', a.id)}" href="#/area/${a.id}">${li('areaOpen')}${li('areaShut')}<span class="name">${esc(a.name)}</span>${n ? `<span class="count">${n}</span>` : ''}</a>${kids.length ? `<button class="fold" data-fold="${a.id}" aria-expanded="${!shut}" aria-label="Projekte in ${esc(a.name)}">${ic('right')}</button>` : ''}</div>${kids.length ? `<div class="fold-b"><div>${kids.map((p) => projItem(p, true)).join('')}</div></div>` : ''}</div>`;
   }
   if (S.filters.length) html += `<div class="nav-head">Filter</div><div class="nav-group">${S.filters.map((f) => `<a class="nav-item${act('filter', f.id)}" href="#/filter/${f.id}">${ic('funnel', `color:${esc(f.color)}`)}<span class="name">${esc(f.name)}</span></a>`).join('')}</div>`;
   const labels = allLabels();
@@ -440,8 +443,8 @@ function renderSide() {
   renderSync();
 }
 
-function header(icon, color, title, { sub = '', actions = '', raw = false } = {}) {
-  return `<div class="ph"><span class="ph-icon">${raw ? icon : ic(icon, `color:${color}`)}</span><h1>${esc(title)}</h1><div class="ph-actions">${actions}</div></div>${sub ? `<div class="ph-sub">${sub}</div>` : ''}`;
+function header(icon, title, { sub = '', actions = '' } = {}) {
+  return `<div class="ph"><span class="ph-icon">${icon}</span><h1>${esc(title)}</h1><div class="ph-actions">${actions}</div></div>${sub ? `<div class="ph-sub">${sub}</div>` : ''}`;
 }
 function tagBar(list) {
   const tags = [...new Set(list.flatMap((t) => t.labels))].sort();
@@ -457,8 +460,8 @@ const page = (html) => { $('#page').innerHTML = html; autosizeAll(); };
 // ---------------------------------------------------------------- list views
 function viewInbox() {
   const list = tagFiltered(bySort(top().filter(keepIn(inInbox))));
-  page(header('inbox', 'var(--blue)', 'Eingang') + tagBar(top().filter(inInbox)) +
-    (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Eingang ist leer')) + addRow({}));
+  page(header(li('inbox'), 'Inbox') + tagBar(top().filter(inInbox)) +
+    (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Inbox ist leer')) + addRow({}));
 }
 
 const topList = () => pickTop3(S.tasks, S.today, S.top3);
@@ -475,7 +478,7 @@ function viewToday() {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
     const plan = planItems(evs.filter((e) => !e.allDay), timed);
-    let html = header('today', 'var(--red)', 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
+    let html = header(li('today'), 'Heute', { sub: fmtDate(S.today) + (S.doneToday ? ` · ${S.doneToday} erledigt` : '') });
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += alldayHtml(evs.filter((e) => e.allDay));
     html += tagBar(all);
@@ -568,7 +571,7 @@ function viewOverview() {
     const fst = S.focus;
     const now = nowHM();
 
-    let html = header('sun', 'var(--yellow)', greeting(), { sub: fmtDate(S.today) });
+    let html = header(li('today'), greeting(), { sub: fmtDate(S.today) });
     // tiles
     html += `<div class="ov-tiles">
       <a class="ov-tile ov-prog" href="#/today">${ring(S.doneToday, total)}<div><div class="ov-big">${S.doneToday}<span>/${total}</span></div><div class="ov-sub">${total ? (todayAll.length ? `erledigt · noch ${todayAll.length} offen` : 'alles erledigt 🎉') : 'nichts geplant'}${overdue ? ` · <b class="red">${overdue} überfällig</b>` : ''}</div></div></a>
@@ -608,7 +611,7 @@ function viewUpcoming() {
   const from = addDays(S.today, 1), to = addDays(S.today, 8);
   const draw = (data) => {
     if (S.route.name !== 'upcoming') return;
-    let html = header('planned', 'var(--red)', 'Geplant') + tagBar(fut);
+    let html = header(li('upcoming'), 'Geplant') + tagBar(fut);
     for (let i = 0; i < 7; i++) {
       const d = addDays(from, i);
       const ts = sortTasks(list.filter((t) => t.due_date === d));
@@ -635,19 +638,19 @@ function viewUpcoming() {
 function groupedByProject(list, opts) {
   let html = '';
   const loose = list.filter((t) => t.project_id === 'inbox');
-  if (loose.length) html += `<div class="sec"><div class="sec-h">${ic('inbox', 'color:var(--blue)')}Eingang</div>${rows(bySort(loose), opts)}</div>`;
+  if (loose.length) html += `<div class="sec"><div class="sec-h">${li('inbox')}Inbox</div>${rows(bySort(loose), opts)}</div>`;
   const ordered = [...projectsIn(null), ...areas().flatMap((a) => [a, ...projectsIn(a.id)])];
   for (const p of ordered) {
     const ts = list.filter((t) => t.project_id === p.id);
     if (!ts.length) continue;
-    html += `<div class="sec"><a class="sec-h" href="#/${p.is_main ? 'area' : 'project'}/${p.id}">${p.is_main ? ic('cube', 'color:var(--muted)') : pie(p.color, 0, 1)}${esc(projectPath(p.id))}<span class="meta">${ts.length}</span></a>${rows(bySort(ts), { ...opts, showProject: false })}</div>`;
+    html += `<div class="sec"><a class="sec-h" href="#/${p.is_main ? 'area' : 'project'}/${p.id}">${p.is_main ? li('areaOpen') : pie(p.color, 0, 1)}${esc(projectPath(p.id))}<span class="meta">${ts.length}</span></a>${rows(bySort(ts), { ...opts, showProject: false })}</div>`;
   }
   return html;
 }
 function viewAnytime() {
   const all = top().filter((t) => !t.someday && t.project_id !== 'inbox');
   const list = tagFiltered(all);
-  page(header('layers', 'var(--teal)', 'Jederzeit') + tagBar(all) + (list.length ? groupedByProject(list, { star: true }) : emptyState('layers', 'var(--teal)', 'Keine Aufgaben')));
+  page(header(li('anytime'), 'Jederzeit') + tagBar(all) + (list.length ? groupedByProject(list, { star: true }) : emptyState('layers', 'var(--teal)', 'Keine Aufgaben')));
 }
 // Logbuch + Statistik share one menu entry; tabs switch between them
 const lbTabs = (on) => `<div class="seg lb-tabs" role="tablist">${[['logbook', 'Erledigt'], ['stats', 'Statistik']].map(([k, l]) => `<button role="tab" class="${on === k ? 'on' : ''}" aria-selected="${on === k}" data-nav="#/${k}">${l}</button>`).join('')}</div>`;
@@ -656,7 +659,7 @@ let logCache = null;
 async function viewLogbook() {
   const draw = () => {
     if (S.route.name !== 'logbook') return;
-    let html = header('book', 'var(--green)', 'Logbuch') + lbTabs('logbook');
+    let html = header(li('logbook'), 'Logbuch') + lbTabs('logbook');
     if (!logCache) { page(html + '<div class="empty">Lädt …</div>'); return; }
     const groups = new Map();
     for (const t of logCache.filter((x) => !x.parent_id)) {
@@ -682,7 +685,7 @@ function viewProject(id) {
   const someday = top().filter((t) => t.project_id === id && t.someday);
   const open = top().filter((t) => t.project_id === id).length;
   const done = store.get('done.' + id, 0);
-  let html = header(pie(p.color || 'var(--blue)', done, open + done, 30), '', p.name, { raw: true, actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Projekt-Menü">${ic('more')}</button>` });
+  let html = header(pie(p.color || 'var(--blue)', done, open + done, 30), p.name, { actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Projekt-Menü">${ic('more')}</button>` });
   html += `<textarea class="proj-notes" data-proj-notes="${id}" rows="1" placeholder="Notizen">${esc(p.notes || '')}</textarea>`;
   html += tagBar(all);
   const noHead = list.filter((t) => !t.heading_id || !S.headings.some((h) => h.id === t.heading_id));
@@ -700,7 +703,7 @@ function viewArea(id) {
   const a = project(id);
   if (!a) return page(emptyState('cube', 'var(--muted)', 'Bereich nicht gefunden'));
   const loose = tagFiltered(top().filter((t) => t.project_id === id && !t.someday));
-  let html = header('cube', 'var(--muted)', a.name, { actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Bereich-Menü">${ic('more')}</button>` });
+  let html = header(li('areaOpen'), a.name, { actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Bereich-Menü">${ic('more')}</button>` });
   const ps = projectsIn(id);
   if (ps.length) html += `<div class="sec">${ps.map((p) => { const n = top().filter((t) => t.project_id === p.id).length; return `<a class="task" href="#/project/${p.id}" style="align-items:center">${pie(p.color, store.get('done.' + p.id, 0), n + store.get('done.' + p.id, 0), 20)}<div class="tbody"><div class="tt" style="font-weight:600">${esc(p.name)}</div></div><div class="tright">${n || ''}</div></a>`; }).join('')}</div>`;
   html += `<div class="sec"><div class="sec-h">Aufgaben</div>${rows(bySort(loose), { showProject: false })}${addRow({ project_id: id })}</div>`;
@@ -710,7 +713,7 @@ function viewArea(id) {
 
 function viewTag(name) {
   const list = sortTasks(top().filter((t) => t.labels.includes(name) && !t.someday));
-  page(header('tag', 'var(--muted)', name) + (list.length ? rows(list) : emptyState('tag', 'var(--muted)', 'Keine Aufgaben mit diesem Tag')) + addRow({ labels: [name] }));
+  page(header(ic('tag', 'color:var(--muted)'), name) + (list.length ? rows(list) : emptyState('tag', 'var(--muted)', 'Keine Aufgaben mit diesem Tag')) + addRow({ labels: [name] }));
 }
 
 function matchFilter(t, q) {
@@ -733,7 +736,7 @@ function viewFilter(id) {
   const f = S.filters.find((x) => x.id === id);
   if (!f) return page(emptyState('funnel', 'var(--muted)', 'Filter nicht gefunden'));
   const list = sortTasks(top().filter((t) => matchFilter(t, f.query)));
-  page(header('funnel', f.color, f.name, { actions: `<button class="iconbtn" data-act="edit-filter" data-id="${id}" aria-label="Filter bearbeiten">${ic('more')}</button>`, sub: `${list.length} Aufgabe${list.length === 1 ? '' : 'n'}` }) + (list.length ? rows(list) : emptyState('funnel', f.color, 'Keine passenden Aufgaben')));
+  page(header(ic('funnel', `color:${esc(f.color)}`), f.name, { actions: `<button class="iconbtn" data-act="edit-filter" data-id="${id}" aria-label="Filter bearbeiten">${ic('more')}</button>`, sub: `${list.length} Aufgabe${list.length === 1 ? '' : 'n'}` }) + (list.length ? rows(list) : emptyState('funnel', f.color, 'Keine passenden Aufgaben')));
 }
 
 // ---------------------------------------------------------------- task row & card
@@ -788,7 +791,7 @@ function cardHtml(t) {
   if (t.place_id) chips.push(`<button class="c-chip" data-pop="more">${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}</button>`);
   const p = project(t.project_id);
   const h = S.headings.find((x) => x.id === t.heading_id);
-  chips.push(`<button class="c-chip" data-pop="move">${p?.is_main ? ic('cube') : p?.id === 'inbox' ? ic('inbox') : pie(p?.color || 'var(--blue)', 0, 1, 14)}${esc(p ? projectPath(p.id) : 'Eingang')}${h ? ' › ' + esc(h.title) : ''}</button>`);
+  chips.push(`<button class="c-chip" data-pop="move">${p?.is_main ? ic('cube') : p?.id === 'inbox' ? ic('inbox') : pie(p?.color || 'var(--blue)', 0, 1, 14)}${esc(p ? projectPath(p.id) : 'Inbox')}${h ? ' › ' + esc(h.title) : ''}</button>`);
   return `<div class="card" data-card="${t.id}">
     <div class="c-top"><button class="cb p${t.priority}${ticking.has(t.id) ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
     <textarea class="c-notes" rows="1" data-edit="notes" placeholder="Notizen">${esc(t.notes)}</textarea>
@@ -882,7 +885,7 @@ function leaveAnim(el) {
   Object.assign(box.style, { height: '0px', opacity: '0', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' });
 }
 function movedText(t, was) {
-  if (t.project_id !== was.project_id || t.heading_id !== was.heading_id) return `Verschoben nach ${t.project_id === 'inbox' ? 'Eingang' : projectPath(t.project_id) || 'Liste'}`;
+  if (t.project_id !== was.project_id || t.heading_id !== was.heading_id) return `Verschoben nach ${t.project_id === 'inbox' ? 'Inbox' : projectPath(t.project_id) || 'Liste'}`;
   if (t.due_date !== was.due_date || t.evening !== was.evening) {
     if (!t.due_date) return 'Nach Jederzeit verschoben';
     if (t.due_date === S.today) return t.evening ? 'Auf heute Abend verschoben' : 'Auf heute verschoben';
@@ -1213,10 +1216,10 @@ function openTags(t) {
 }
 function openMove(t, onPick) {
   const opt = (pid, hid, label, icon, indent) => `<button class="pop-item${indent ? ' indent' : ''}${t && t.project_id === pid && (t.heading_id || null) === (hid || null) ? ' on' : ''}" data-mv="${pid}|${hid || ''}">${icon}${esc(label)}</button>`;
-  let html = `${popHead('Verschieben nach', t)}${opt('inbox', null, 'Eingang', ic('inbox', 'color:var(--blue)'))}`;
+  let html = `${popHead('Verschieben nach', t)}${opt('inbox', null, 'Inbox', li('inbox'))}`;
   const projBlock = (p, indent) => opt(p.id, null, p.name, pie(p.color, 0, 1), indent) + headingsOf(p.id).map((h) => `<button class="pop-item indent" data-mv="${p.id}|${h.id}" style="padding-left:${indent ? 58 : 34}px">${ic('heading', 'color:var(--muted)')}${esc(h.title)}</button>`).join('');
   html += projectsIn(null).map((p) => projBlock(p)).join('');
-  for (const a of areas()) html += `<div class="pop-sep"></div>${opt(a.id, null, a.name, ic('cube', 'color:var(--muted)'))}${projectsIn(a.id).map((p) => projBlock(p, true)).join('')}`;
+  for (const a of areas()) html += `<div class="pop-sep"></div>${opt(a.id, null, a.name, li('areaOpen'))}${projectsIn(a.id).map((p) => projBlock(p, true)).join('')}`;
   const el = pop(html, { wide: true });
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-mv]');
@@ -1299,14 +1302,14 @@ function openMore(t) {
     tags: () => row('tags', val('tags', t.labels.join(', '), 'Keine')),
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist">${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
-    list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Eingang'}${h ? ' › ' + h.title : ''}`, 'Eingang')); },
+    list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
     top: () => { const e = topList().find((x) => x.task.id === t.id); return row('top', `<button class="ts-val${e ? '' : ' empty'}" data-sub="top">${e ? (e.pinned ? 'Angepinnt – entfernen' : 'Automatisch drin – entfernen') : 'Für heute anpinnen'}${ic(e ? 'x' : 'plus', 'width:15px;height:15px')}</button>`); },
     lock: () => row('lock', `<button class="ts-val${S.liveTask === t.id ? '' : ' empty'}" data-sub="lock">${S.liveTask === t.id ? 'Angepinnt – lösen' : 'Auf Sperrbildschirm anpinnen'}${ic(S.liveTask === t.id ? 'x' : 'plus', 'width:15px;height:15px')}</button>`),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus">${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Fokus starten'}${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
   let arrange = false;
-  const draw = () => `<div class="ts-head"><span class="cb p${t.priority}"></span><div class="ts-ht"><div class="ts-title">${esc(t.title || 'Neue Aufgabe')}</div><div class="ts-sub">${esc(p ? projectPath(p.id) : 'Eingang')}</div></div><button class="ts-arr${arrange ? ' on' : ''}" data-arrange>${arrange ? 'Fertig' : 'Anpassen'}</button></div>
+  const draw = () => `<div class="ts-head"><span class="cb p${t.priority}"></span><div class="ts-ht"><div class="ts-title">${esc(t.title || 'Neue Aufgabe')}</div><div class="ts-sub">${esc(p ? projectPath(p.id) : 'Inbox')}</div></div><button class="ts-arr${arrange ? ' on' : ''}" data-arrange>${arrange ? 'Fertig' : 'Anpassen'}</button></div>
     ${arrange ? `<div class="ts-hint ts-arrhint">Felder am Griff ≡ ziehen – gilt für alle Aufgaben.</div><div class="ts-list">${detailOrder().map((k) => `<div class="ts-row ts-ord" data-k="${k}"><div class="ts-l">${ic(DETAILS[k][0])}${DETAILS[k][1]}</div><span class="ts-grip" aria-label="${DETAILS[k][1]} verschieben">${ic('grip')}</span></div>`).join('')}</div>` : detailOrder().map((k) => fields[k]()).join('')}
     ${arrange ? '' : `<div class="ts-foot"><button class="btn" data-act2="dup">${ic('copy')}Duplizieren</button><button class="btn danger" data-act2="del">${ic('trash')}Löschen</button><button class="btn blue" data-close>Fertig</button></div>`}`;
   const el = pop(draw(), { wide: true });
@@ -1482,7 +1485,7 @@ function viewFocus() {
   const label = status === 'idle' ? 'Bereit' : status === 'paused' ? 'Pausiert' : status === 'ready' ? (work ? 'Nächste Runde' : `${FOCUS_PHASE[phase]} bereit`) : FOCUS_PHASE[phase];
   const sec = st ? fLeft(st) : len * 60;
   const prog = !st || status === 'ready' ? 0 : 1 - sec / st.duration;
-  const meta = (x) => esc(x.project_id && x.project_id !== 'inbox' ? projectPath(x.project_id) : 'Eingang');
+  const meta = (x) => esc(x.project_id && x.project_id !== 'inbox' ? projectPath(x.project_id) : 'Inbox');
   let task;
   if (!work && st) task = t ? `<div class="f-next">Danach weiter mit <b>${esc(t.title)}</b></div>` : '<div class="f-next">Kurz durchatmen 🌿</div>';
   else if (t) task = `<div class="f-task"><button class="f-done" data-fact="done" aria-label="Aufgabe erledigt">${ic('check')}</button><button class="f-task-t" data-fact="pick"><span class="t">${esc(t.title)}</span><span class="m">${meta(t)}${info?.task?.seconds ? ` · bisher ${fmtFocus(info.task.seconds)}` : ''}</span></button></div>`;
@@ -1637,7 +1640,7 @@ function focusPicker() {
       if (it.create) return `<button class="omni-item omni-new" data-fi="${i}"><span class="plus">${ic('plus')}</span><span class="tx"><span class="t">„${esc(parseEntry(q).title || q)}“ anlegen</span><span class="m">neue Aufgabe für heute</span></span></button>`;
       if (it.none) return `<button class="omni-item" data-fi="${i}"><span class="ocb"></span><span class="tx"><span class="t">Ohne Aufgabe fokussieren</span></span></button>`;
       const t = byId(it.id), w = whenLabel(t);
-      return `<button class="omni-item${it.id === cur ? ' cur' : ''}" data-fi="${i}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${esc(t.project_id && t.project_id !== 'inbox' ? projectPath(t.project_id) : 'Eingang')}${w ? `<span class="dot">·</span>${ic(w.icon)}${esc(w.text)}` : ''}</span></span></button>`;
+      return `<button class="omni-item${it.id === cur ? ' cur' : ''}" data-fi="${i}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${esc(t.project_id && t.project_id !== 'inbox' ? projectPath(t.project_id) : 'Inbox')}${w ? `<span class="dot">·</span>${ic(w.icon)}${esc(w.text)}` : ''}</span></span></button>`;
     }).join('') || '<div class="empty">Keine offenen Aufgaben</div>';
     $$('[data-fi]', box).forEach((b, i) => b.classList.toggle('on', i === active && !!q));
   };
@@ -1734,8 +1737,8 @@ function omniRender() {
   const words = raw.toLowerCase().split(/\s+/).filter(Boolean);
   const has = (str) => words.every((w) => str.toLowerCase().includes(w));
   const lists = [
-    ...Object.entries(LISTS).map(([k, v]) => ({ name: v.label, href: '#/' + k, icon: ic(v.icon, `color:${v.color}`) })),
-    ...S.projects.filter((p) => p.id !== 'inbox').map((p) => ({ name: projectPath(p.id), href: `#/${p.is_main ? 'area' : 'project'}/${p.id}`, icon: p.is_main ? ic('cube', 'color:var(--muted)') : pie(p.color || 'var(--blue)', 0, 0) })),
+    ...Object.entries(LISTS).map(([k, name]) => ({ name, href: '#/' + k, icon: li(k) })),
+    ...S.projects.filter((p) => p.id !== 'inbox').map((p) => ({ name: projectPath(p.id), href: `#/${p.is_main ? 'area' : 'project'}/${p.id}`, icon: p.is_main ? li('areaOpen') : pie(p.color || 'var(--blue)', 0, 0) })),
     ...S.filters.map((f) => ({ name: f.name, href: '#/filter/' + f.id, icon: ic('funnel', `color:${esc(f.color)}`) })),
     ...allLabels().map((l) => ({ name: l, href: '#/tag/' + encodeURIComponent(l), icon: ic('tag', 'color:var(--muted)') })),
   ].filter((l) => has(l.name)).slice(0, 4);
@@ -1746,14 +1749,14 @@ function omniRender() {
   if (d.when && !p.when && !p.due_date) chips.push(whenText(d.when));
   if (d.project_id && !p.project_id) chips.push(projectPath(d.project_id));
   for (const l of d.labels || []) if (!(p.labels || []).includes(l)) chips.push('@' + l);
-  if (!p.project_id && !d.project_id && !p.due_date && !p.when && !d.when) chips.push('Eingang');
+  if (!p.project_id && !d.project_id && !p.due_date && !p.when && !d.when) chips.push('Inbox');
   let i = 0;
   let list = '';
   if (lists.length) list += `<div class="omni-sec">Listen</div>` + lists.map((l) => `<button class="omni-item" data-oi="${i++}">${l.icon}<span class="tx"><span class="t">${hl(l.name, words)}</span></span></button>`).join('');
   list += `<div class="omni-sec">${tasks.length ? 'Aufgaben' : lists.length ? 'Keine passende Aufgabe' : 'Nichts gefunden'}</div>`;
   list += tasks.map((t) => {
     const w = whenLabel(t);
-    const meta = [t.project_id && t.project_id !== 'inbox' ? esc(projectPath(t.project_id)) : 'Eingang', w ? `${ic(w.icon)}${esc(w.text)}` : ''].filter(Boolean).join('<span class="dot">·</span>');
+    const meta = [t.project_id && t.project_id !== 'inbox' ? esc(projectPath(t.project_id)) : 'Inbox', w ? `${ic(w.icon)}${esc(w.text)}` : ''].filter(Boolean).join('<span class="dot">·</span>');
     return `<button class="omni-item" data-oi="${i++}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${meta}</span></span></button>`;
   }).join('');
   const create = `<button class="omni-item omni-new" data-oi="${i}"><span class="plus">${ic('plus')}</span><span class="tx"><span class="t">„${esc(p.title || raw)}“ hinzufügen</span>${chips.length ? `<span class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</span>` : ''}</span><span class="key">↵</span></button>`;
@@ -2014,7 +2017,7 @@ function chartTip(e) {
 }
 
 function statsHtml(st) {
-  let html = header('book', 'var(--green)', 'Logbuch') + lbTabs('stats');
+  let html = header(li('logbook'), 'Logbuch') + lbTabs('stats');
   if (!st) return html + '<div class="empty">Lädt …</div>';
   const t = statTotals(st);
   const ym = st.today.slice(0, 7), y = st.today.slice(0, 4);
@@ -2122,7 +2125,7 @@ async function viewStats() {
   };
   draw();
   try { statsData = await api('/stats'); store.set('stats', statsData); draw(); } catch (e) {
-    if (!statsData) page(header('book', 'var(--green)', 'Logbuch') + lbTabs('stats') + `<div class="empty">${e instanceof OfflineError ? 'Statistik ist offline nicht verfügbar' : esc(e.message)}</div>`);
+    if (!statsData) page(header(li('logbook'), 'Logbuch') + lbTabs('stats') + `<div class="empty">${e instanceof OfflineError ? 'Statistik ist offline nicht verfügbar' : esc(e.message)}</div>`);
   }
 }
 
@@ -2293,7 +2296,7 @@ async function viewSettings() {
   if (pushSupported()) { const reg = await navigator.serviceWorker.getRegistration(); sub = reg && (await reg.pushManager.getSubscription()); }
   const s = S.settings;
   const perm = pushSupported() ? Notification.permission : 'unsupported';
-  page(header('gear', 'var(--muted)', 'Einstellungen') + `
+  page(header(ic('gear', 'color:var(--muted)'), 'Einstellungen') + `
   <div class="set" id="app-set"${NATIVE ? '' : ' hidden'}><h2>NTD’s-App <small style="font-weight:500;color:var(--muted)">iPhone & iPad</small></h2>
     <div id="app-box"><small style="color:var(--muted)">Lädt …</small></div>
   </div>
@@ -2488,6 +2491,8 @@ function bindGlobal() {
     const el = e.target;
     if (el.closest('.scrim')) return; // popovers handle their own clicks
     if (el.closest('[data-collapse]')) { e.preventDefault(); return collapse(); }
+    const fold = el.closest('[data-fold]');
+    if (fold) return toggleFold(fold);
     const cb = el.closest('[data-cb]');
     if (cb) {
       e.preventDefault(); e.stopPropagation();

@@ -9,7 +9,7 @@ const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26
 const taskFields = {
   title: { type: 'string' },
   notes: { type: 'string', description: 'Notizen (Markdown erlaubt)' },
-  project: { type: 'string', description: 'Projekt: ID, Name oder Pfad "Bereich/Projekt". Standard: Eingang.' },
+  project: { type: 'string', description: 'Projekt: ID, Name oder Pfad "Bereich/Projekt". Standard: Inbox.' },
   heading: { type: ['string', 'null'], description: 'Überschrift im Projekt (ID oder Titel). null entfernt sie.' },
   when: { type: ['string', 'null'], description: 'Wann: "today", "evening" (Heute Abend), "anytime" (Jederzeit, ohne Datum) oder ein Datum YYYY-MM-DD.' },
   due_date: { type: ['string', 'null'], description: 'Alternativ zu when: Datum YYYY-MM-DD (lokal Europe/Berlin)' },
@@ -96,6 +96,7 @@ function resolveProject(c, ref) {
   if (!ref) return 'inbox';
   const r = String(ref).trim();
   if (c.projects.some((x) => x.id === r)) return r;
+  if (/^(inbox|eingang)$/i.test(r)) return 'inbox'; // „Eingang“ hieß die Inbox bis 12/2026
   const norm = (x) => x.toLowerCase().split('/').map((y) => y.trim()).join('/');
   const byPath = c.projects.filter((x) => norm(projectPath(c, x.id)) === norm(r));
   if (byPath.length === 1) return byPath[0].id;
@@ -315,7 +316,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Eingang, Heute (inkl. Heute Abend), Geplant, Jederzeit (alles ohne Datum); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (alles ohne Datum); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
       });
     case 'ping':
       return result({});

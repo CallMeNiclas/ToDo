@@ -438,7 +438,7 @@ export async function updateProject(env, id, input) {
 }
 /** Deletes a project (or area incl. its projects) with all tasks. */
 export async function deleteProject(env, id) {
-  if (id === 'inbox') throw new InputError('Der Eingang kann nicht gelöscht werden');
+  if (id === 'inbox') throw new InputError('Die Inbox kann nicht gelöscht werden');
   const p = await env.DB.prepare('SELECT id FROM projects WHERE id = ?').bind(id).first();
   if (!p) throw new InputError('Projekt nicht gefunden');
   const { results } = await env.DB.prepare('SELECT id FROM projects WHERE parent_id = ?').bind(id).all();

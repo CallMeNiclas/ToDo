@@ -56,7 +56,7 @@ async function projectNames(env) {
   const byId = new Map(results.map((p) => [p.id, p]));
   const name = (id) => {
     if (!id) return 'Ohne Projekt';
-    if (id === 'inbox') return 'Eingang';
+    if (id === 'inbox') return 'Inbox';
     const p = byId.get(id);
     if (!p) return 'Gelöschtes Projekt';
     const a = p.parent_id ? byId.get(p.parent_id) : null;
