@@ -83,7 +83,8 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 ## Offen / Ideen
 - Widget-Design: „Heute“ (Build 112) und „Fokus“ (Glow + Segmente, 20.12.2026) neu – Rückmeldung von Nic auf dem iPhone steht noch aus
 - Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Habits + Apple Health
-- **Neuer Look (Entwurf 22.12.2026):** Menü, Heute, Overview, Geplant, Aufgabe/Details, Logbuch/Statistik und PC sind eingebaut; Listen (Inbox, Jederzeit, Projekte, Bereiche), Einstellungen, heller Modus folgen Bild für Bild nach Nics Feedback (immer erst Entwurf mit vorher/nachher)
+- **Neuer Look (Entwurf 22.12.2026):** Menü, Heute, Overview, Geplant, Aufgabe/Details, Logbuch/Statistik, PC, Listen (Inbox, Jederzeit, Projekte, Bereiche, Tags, Filter) und Einstellungen sind eingebaut; Widgets, Live-Aktivitäten/Dynamic Island und heller Modus folgen Bild für Bild nach Nics Feedback (immer erst Entwurf mit vorher/nachher)
+- **Karten in Spalten:** `two()`/`zigzag()`/`balanced()` in app.js (ab 1180 px). `balanced()` merkt sich die Spalte jeder Karte, solange die Ansicht offen ist – Abhaken verschiebt keine Karten. Einstellungen werden nach einem Sync nur neu gezeichnet, wenn sich etwas Angezeigtes geändert hat (`settingsSig()`), sonst klappten offene Abschnitte zu
 - **Habit-Tracker – Entwurf 22.12.2026, Look gefällt Nic, noch NICHT bauen** (erst wird die komplette App überarbeitet, dann kommen die Habits). Gemerkt sind die ersten drei Entwürfe:
   1. *Habits-Seite:* eine Karte je Habit mit Farbkachel und Serie; täglich = 7-Tage-Trend, wöchentlich = Monatstrend nach Kalenderwochen; unten Vorschläge aus auffälligen Aufgaben
   2. *Habit anlegen (Blatt von unten):* Kategorie (eigene möglich), Art Abhaken/Zahl/Fokuszeit, täglich/wöchentlich, mehrere Erinnerungszeiten, Fokuszeit, „In Heute zeigen“

@@ -189,6 +189,8 @@ async function freshBootstrap() {
   }
   return null; // still busy: the next sync will do it
 }
+/** What the settings page shows. Unchanged after a sync: no redraw, it would close whatever is folded out there. */
+const settingsSig = () => JSON.stringify([S.settings, S.places, S.google, S.email]);
 async function refresh() {
   if (swReg && Date.now() - swChecked > 15 * 60000) { swChecked = Date.now(); swReg.update().catch(() => {}); }
   reloadIfQuiet();
@@ -198,12 +200,12 @@ async function refresh() {
     if (queue.length) await sync();
     const b = await freshBootstrap();
     if (!b) return;
-    const dayChanged = b.today !== S.today;
+    const dayChanged = b.today !== S.today, before = settingsSig();
     applyBootstrap(b);
     markSynced(b);
     if (dayChanged) S.cal.clear();
     const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
-    if (!typing && !$('.scrim') && !$('.wrapped') && S.route.name !== 'stats') render(); else { renderSide(); focusTicker(); }
+    if (!typing && !$('.scrim') && !$('.wrapped') && S.route.name !== 'stats' && !(S.route.name === 'settings' && before === settingsSig())) render(); else { renderSide(); focusTicker(); }
   } catch { /* offline */ } finally { refreshing = false; }
 }
 
@@ -384,7 +386,7 @@ function route() {
     else S.route = { name: 'today' };
     history.replaceState(null, '', '#/' + S.route.name + (S.route.name === 'project' ? '/' + S.route.arg : ''));
   } else {
-    if (S.route.name !== r.name || S.route.arg !== r.arg) { flushTicks(); S.expanded = null; S.keep = null; S.tagFilter = null; }
+    if (S.route.name !== r.name || S.route.arg !== r.arg) { flushTicks(); S.expanded = null; S.keep = null; S.tagFilter = null; balance.key = ''; }
     if (r.name === 'focus' && S.route.name && S.route.name !== 'focus') S.focusReturn = '#/' + S.route.name + (S.route.arg ? '/' + S.route.arg : '');
     S.route = r;
   }
@@ -438,7 +440,7 @@ function renderSide() {
     return [done, open + done];
   };
   const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${li(k)}<span class="name">${LISTS[k]}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
-  const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}"><span class="nic" style="--c:${esc(p.color || 'var(--blue)')}">${pie(p.color || 'var(--blue)', d, tot, 20)}</span><span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
+  const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${nic(p, d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}${item('overview')}</div>
     <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}</div>
@@ -476,9 +478,12 @@ const page = (html) => { $('#page').innerHTML = html; autosizeAll(); };
 function viewInbox() {
   const list = tagFiltered(bySort(top().filter(keepIn(inInbox))));
   page(header(li('inbox'), 'Inbox') + tagBar(top().filter(inInbox)) +
-    (list.length ? rows(list, { showProject: false }) : emptyState('inbox', 'var(--blue)', 'Inbox ist leer')) + addRow({}));
+    (list.length ? '' : emptyState('inbox', 'var(--blue)', 'Inbox ist leer')) + plain(rows(list, { showProject: false }) + addRow({})));
 }
 
+/** Project ring on a tile in the project's colour, as in the menu. */
+const nic = (p, done = 0, total = 0) => `<span class="nic" style="--c:${esc(p.color || 'var(--blue)')}">${pie(p.color || 'var(--blue)', done, total)}</span>`;
+const plain = (html) => `<div class="sec crd plain">${html}</div>`;
 /** A section as a card of its own: illustrated icon, title, small note on the right (a link when there is a href). */
 const secCard = (icon, title, note, body, { cls = '', href = '' } = {}) => `<div class="sec crd${cls}"><${href ? `a href="${href}"` : 'div'} class="sec-h">${art(icon, S.today)}${title}${note || href ? `<span class="meta">${note}${href ? ic('right') : ''}</span>` : ''}</${href ? 'a' : 'div'}>${body}</div>`;
 const countText = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : '');
@@ -491,7 +496,7 @@ function evColor(e) {
 const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
 
 const topList = () => pickTop3(S.tasks, S.today, S.top3);
-const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats'];
+const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats', 'anytime', 'settings'];
 let drawnWide = false; // layout of the last render, checked on resize
 /** Cards in two columns on a wide window, otherwise one below the other in the given order. parts: [html, column] */
 function two(parts) {
@@ -499,6 +504,13 @@ function two(parts) {
   if (!isWide()) return cards.map(([html]) => html).join('');
   const [a, b] = [0, 1].map((c) => cards.filter(([, col]) => col === c).map(([html]) => html).join(''));
   return a && b ? `<div class="two"><div>${a}</div><div>${b}</div></div>` : a + b;
+}
+let balance = { key: '', col: {} }; // column of each card, kept while the view is open
+/** Cards of very different height: each goes to the column that is shorter so far and stays there, so ticking a task never moves other cards. cards: [html, height, id] */
+function balanced(cards) {
+  const key = S.route.name + '|' + (S.tagFilter || ''), h = [0, 0];
+  if (balance.key !== key) balance = { key, col: {} };
+  return two(cards.map(([html, n, id]) => { const c = (balance.col[id] ??= h[1] < h[0] ? 1 : 0); h[c] += n; return [html, c]; }));
 }
 /** Days alternate between left and right. */
 const zigzag = (cards) => two(cards.map((html, i) => [html, i % 2]));
@@ -672,16 +684,14 @@ function viewUpcoming() {
 }
 
 function groupedByProject(list, opts) {
-  let html = '';
+  const cards = [], card = (href, icon, name, note, ts, o) => cards.push([`<div class="sec crd"><a class="sec-h" href="${href}">${icon}<span>${esc(name)}</span><span class="meta">${note}${ts.length}${ic('right')}</span></a>${rows(bySort(ts), o)}</div>`, ts.length + 1, href]);
   const loose = list.filter((t) => t.project_id === 'inbox');
-  if (loose.length) html += `<div class="sec"><div class="sec-h">${li('inbox')}Inbox</div>${rows(bySort(loose), opts)}</div>`;
-  const ordered = [...projectsIn(null), ...areas().flatMap((a) => [a, ...projectsIn(a.id)])];
-  for (const p of ordered) {
-    const ts = list.filter((t) => t.project_id === p.id);
-    if (!ts.length) continue;
-    html += `<div class="sec"><a class="sec-h" href="#/${p.is_main ? 'area' : 'project'}/${p.id}">${p.is_main ? li('areaOpen') : pie(p.color, 0, 1)}${esc(projectPath(p.id))}<span class="meta">${ts.length}</span></a>${rows(bySort(ts), { ...opts, showProject: false })}</div>`;
+  if (loose.length) card('#/inbox', li('inbox'), 'Inbox', '', loose, opts);
+  for (const p of [...projectsIn(null), ...areas().flatMap((a) => [a, ...projectsIn(a.id)])]) {
+    const ts = list.filter((t) => t.project_id === p.id), a = p.parent_id && project(p.parent_id);
+    if (ts.length) card(`#/${p.is_main ? 'area' : 'project'}/${p.id}`, p.is_main ? li('areaOpen') : nic(p), p.name, a ? `${esc(a.name)} · ` : '', ts, { ...opts, showProject: false });
   }
-  return html;
+  return balanced(cards);
 }
 function viewAnytime() {
   const all = top().filter((t) => !t.someday && t.project_id !== 'inbox');
@@ -723,17 +733,17 @@ function viewProject(id) {
   const someday = top().filter((t) => t.project_id === id && t.someday);
   const open = top().filter((t) => t.project_id === id).length;
   const done = store.get('done.' + id, 0);
-  let html = header(pie(p.color || 'var(--blue)', done, open + done, 30), p.name, { actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Projekt-Menü">${ic('more')}</button>` });
+  let html = header(nic(p, done, open + done), p.name, { sub: [p.parent_id && project(p.parent_id) ? esc(project(p.parent_id).name) : '', `${open} offen`, done ? `${done} erledigt` : ''].filter(Boolean).join(' · '), actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Projekt-Menü">${ic('more')}</button>` });
   html += `<textarea class="proj-notes" data-proj-notes="${id}" rows="1" placeholder="Notizen">${esc(p.notes || '')}</textarea>`;
   html += tagBar(all);
   const noHead = list.filter((t) => !t.heading_id || !S.headings.some((h) => h.id === t.heading_id));
-  html += rows(bySort(noHead), { showProject: false }) + addRow({ project_id: id });
+  html += plain(rows(bySort(noHead), { showProject: false }) + addRow({ project_id: id }));
   for (const h of headingsOf(id)) {
     const ts = bySort(list.filter((t) => t.heading_id === h.id));
-    html += `<div class="sec"><div class="sec-h blue">${esc(h.title)}<span class="meta">${ts.length || ''}</span><button class="iconbtn hx" data-act="heading-menu" data-id="${h.id}" aria-label="Überschrift-Menü">${ic('more')}</button></div>${rows(ts, { showProject: false })}${addRow({ project_id: id, heading_id: h.id }, '')}</div>`;
+    html += `<div class="sec crd"><div class="sec-h">${esc(h.title)}<span class="meta">${ts.length || ''}</span><button class="iconbtn hx" data-act="heading-menu" data-id="${h.id}" aria-label="Überschrift-Menü">${ic('more')}</button></div>${rows(ts, { showProject: false })}${addRow({ project_id: id, heading_id: h.id }, '')}</div>`;
   }
-  if (someday.length) html += `<div class="sec"><div class="sec-h">${ic('box', 'color:var(--tan)')}Irgendwann</div>${rows(bySort(someday), { showProject: false })}</div>`;
-  html += `<div style="margin-top:22px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="add-heading" data-id="${id}">${ic('heading')}Überschrift hinzufügen</button><button class="btn sm ghost" data-act="show-done" data-id="${id}">${ic('book')}Erledigte anzeigen</button></div><div id="proj-done"></div>`;
+  if (someday.length) html += `<div class="sec crd"><div class="sec-h">${li('areaShut')}Irgendwann</div>${rows(bySort(someday), { showProject: false })}</div>`;
+  html += `<div class="c-acts"><button class="c-act" data-act="add-heading" data-id="${id}">${art('clip', S.today)}Überschrift</button><button class="c-act" data-act="show-done" data-id="${id}">${li('logbook')}Erledigte</button></div><div id="proj-done"></div>`;
   page(html);
 }
 
@@ -743,15 +753,15 @@ function viewArea(id) {
   const loose = tagFiltered(top().filter((t) => t.project_id === id && !t.someday));
   let html = header(li('areaOpen'), a.name, { actions: `<button class="iconbtn" data-act="project-menu" data-id="${id}" aria-label="Bereich-Menü">${ic('more')}</button>` });
   const ps = projectsIn(id);
-  if (ps.length) html += `<div class="sec">${ps.map((p) => { const n = top().filter((t) => t.project_id === p.id).length; return `<a class="task" href="#/project/${p.id}" style="align-items:center">${pie(p.color, store.get('done.' + p.id, 0), n + store.get('done.' + p.id, 0), 20)}<div class="tbody"><div class="tt" style="font-weight:600">${esc(p.name)}</div></div><div class="tright">${n || ''}</div></a>`; }).join('')}</div>`;
-  html += `<div class="sec"><div class="sec-h">Aufgaben</div>${rows(bySort(loose), { showProject: false })}${addRow({ project_id: id })}</div>`;
-  html += `<div style="margin-top:18px"><button class="btn sm ghost" data-act="new-project-in" data-id="${id}">${ic('plus')}Neues Projekt in ${esc(a.name)}</button></div>`;
+  if (ps.length) html += `<div class="pjs">${ps.map((p) => { const n = top().filter((t) => t.project_id === p.id).length, d = store.get('done.' + p.id, 0); return `<a class="ct" href="#/project/${p.id}">${nic(p, d, n + d)}<span><b>${esc(p.name)}</b><small>${n ? `${n} offen` : 'nichts offen'}</small></span></a>`; }).join('')}</div>`;
+  html += `<div class="sec crd"><div class="sec-h">${art('clip', S.today)}Aufgaben<span class="meta">${loose.length || ''}</span></div>${rows(bySort(loose), { showProject: false })}${addRow({ project_id: id })}</div>`;
+  html += `<div class="c-acts"><button class="c-act" data-act="new-project-in" data-id="${id}">${li('areaOpen')}Neues Projekt</button></div>`;
   page(html);
 }
 
 function viewTag(name) {
   const list = sortTasks(top().filter((t) => t.labels.includes(name) && !t.someday));
-  page(header(ic('tag', 'color:var(--muted)'), name) + (list.length ? rows(list) : emptyState('tag', 'var(--muted)', 'Keine Aufgaben mit diesem Tag')) + addRow({ labels: [name] }));
+  page(header(art('tag', S.today), name, { sub: countText(list.length, 'Aufgabe', 'Aufgaben') }) + (list.length ? '' : emptyState('tag', 'var(--muted)', 'Keine Aufgaben mit diesem Tag')) + plain(rows(list) + addRow({ labels: [name] })));
 }
 
 function matchFilter(t, q) {
@@ -774,7 +784,7 @@ function viewFilter(id) {
   const f = S.filters.find((x) => x.id === id);
   if (!f) return page(emptyState('funnel', 'var(--muted)', 'Filter nicht gefunden'));
   const list = sortTasks(top().filter((t) => matchFilter(t, f.query)));
-  page(header(ic('funnel', `color:${esc(f.color)}`), f.name, { actions: `<button class="iconbtn" data-act="edit-filter" data-id="${id}" aria-label="Filter bearbeiten">${ic('more')}</button>`, sub: `${list.length} Aufgabe${list.length === 1 ? '' : 'n'}` }) + (list.length ? rows(list) : emptyState('funnel', f.color, 'Keine passenden Aufgaben')));
+  page(header(ic('funnel', `color:${esc(f.color)}`), f.name, { actions: `<button class="iconbtn" data-act="edit-filter" data-id="${id}" aria-label="Filter bearbeiten">${ic('more')}</button>`, sub: `${list.length} Aufgabe${list.length === 1 ? '' : 'n'}` }) + (list.length ? plain(rows(list)) : emptyState('funnel', f.color, 'Keine passenden Aufgaben')));
 }
 
 // ---------------------------------------------------------------- task row & card
@@ -2363,57 +2373,56 @@ async function viewSettings() {
   if (pushSupported()) { const reg = await navigator.serviceWorker.getRegistration(); sub = reg && (await reg.pushManager.getSubscription()); }
   const s = S.settings;
   const perm = pushSupported() ? Notification.permission : 'unsupported';
-  page(header(ic('gear', 'color:var(--muted)'), 'Einstellungen') + `
-  <div class="set" id="app-set"${NATIVE ? '' : ' hidden'}><h2>NTD’s-App <small style="font-weight:500;color:var(--muted)">iPhone & iPad</small></h2>
-    <div id="app-box"><small style="color:var(--muted)">Lädt …</small></div>
-  </div>
-  <div class="set"><h2>Pushover <small style="font-weight:500;color:var(--muted)">empfohlen für iPhone & iPad</small></h2>
-    <div id="po-box"><small style="color:var(--muted)">Lädt …</small></div>
-  </div>
-  <div class="set"${NATIVE ? ' hidden' : ''}><h2>Web-Push</h2>
-    <p>Benachrichtigungen über Browser bzw. Home-Bildschirm-App. Jedes Gerät meldet sich bei jedem Öffnen selbst neu an; fehlgeschlagene Nachrichten werden bis zu 5× neu versucht. Stumm geschaltete Geräte bekommen nur dann etwas, wenn Pushover ausfällt.</p>
-    ${isIos && !standalone ? '<p class="status warn">iPhone/iPad: Push gibt es nur, wenn NTD’s über „Zum Home-Bildschirm“ geöffnet wird.</p>' : ''}
-    <div class="row"><label>Dieses Gerät (${esc(deviceName())})</label>${perm === 'unsupported' ? '<span class="status bad">nicht unterstützt</span>' : perm === 'denied' ? '<span class="status bad">blockiert – in den Systemeinstellungen erlauben</span>' : sub ? `<span class="status ok">aktiv</span><button class="btn sm" data-act="push-test-me">Test</button>` : `<button class="btn sm blue" data-act="push-on">Push aktivieren</button>`}</div>
-    <div class="devlist" id="devlist"><div class="dev"><small>Lädt Gerätestatus …</small></div></div>
-    <div class="row"><label>Alle Kanäle testen</label><button class="btn sm" data-act="push-test">Test an alle</button></div>
-    <details><summary>Zustellprotokoll</summary><div class="log" id="pushlog"></div></details>
-  </div>
-  <div class="set"><h2>Aufgabe bearbeiten</h2>
-    <p>Reihenfolge der Felder in „Alle Details“ und der Schnellknöpfe unter einer geöffneten Aufgabe.</p>
-    <div class="ord" id="detail-order">${detailOrderHtml()}</div>
-  </div>
-  <div class="set"><h2>Erinnerungen</h2>
+  page(header(art('gear', S.today), 'Einstellungen') + balanced([
+[`<div class="sec crd set"><div class="sec-h">${art('bell', S.today)}Erinnerungen</div>
     <div class="row"><label>Aufgaben mit Uhrzeit</label><select class="field" data-setting="default_reminder_min" style="width:auto">${[0, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${+s.default_reminder_min === m ? 'selected' : ''}>${m ? m + ' Min. vorher' : 'zur Uhrzeit'}</option>`).join('')}</select></div>
-    <div class="row"><label>Deadline-Hinweis am Tag um</label><input type="time" class="field" data-setting="deadline_time" value="${esc(s.deadline_time)}" style="width:auto"></div>
-  </div>
-  <div class="set"><h2>Fokus-Modus</h2>
+    <div class="row"><label>Deadline-Hinweis um</label><input type="time" class="field" data-setting="deadline_time" value="${esc(s.deadline_time)}" style="width:auto"></div>
+  </div>`, 3, 'remind'],
+[`<div class="sec crd set"><div class="sec-h">${art('focus', S.today)}Fokus-Modus</div>
     <div class="row"><label>Fokus-Runde</label>${minSelect('focus_min', [15, 20, 25, 30, 45, 50, 60, 90])}</div>
     <div class="row"><label>Kurze Pause</label>${minSelect('short_min', [3, 5, 10, 15])}</div>
     <div class="row"><label>Lange Pause</label>${minSelect('long_min', [10, 15, 20, 30])}</div>
     <div class="row"><label>Lange Pause nach</label><select class="field" data-setting="long_every" style="width:auto">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${+s.long_every === n ? 'selected' : ''}>${n} Runden</option>`).join('')}</select></div>
-    <div class="row"><label>Pausen automatisch starten</label><select class="field" data-setting="auto_break" style="width:auto"><option value="1" ${+s.auto_break ? 'selected' : ''}>Ja</option><option value="0" ${+s.auto_break ? '' : 'selected'}>Nein</option></select></div>
+    <div class="row"><label>Pausen automatisch starten</label><button class="tgl${+s.auto_break ? ' on' : ''}" role="switch" aria-checked="${!!+s.auto_break}" aria-label="Pausen automatisch starten" data-switch="auto_break"></button></div>
     ${NATIVE ? '<p>Die App zeigt den Timer automatisch als Live-Aktivität auf dem Sperrbildschirm und in der Dynamic Island – auch wenn du den Fokus am PC startest.</p>' : `<div class="row"><label>Kurzbefehl beim Start</label><input class="field" data-setting="focus_shortcut" value="${esc(s.focus_shortcut || '')}" placeholder="aus – z. B. NTD Fokus" maxlength="60" style="flex:1;min-width:0"></div>
-    <details><summary>Live-Aktivität auf Sperrbildschirm & Dynamic Island (iPhone)</summary><ol>
+    <details><summary>Timer auf dem Sperrbildschirm</summary><ol>
       <li>App <b>Kurzbefehle</b> → <b>+</b> → Name <b>NTD Fokus</b>.</li>
       <li>Aktion <b>„Timer starten“</b> hinzufügen → Einheit <b>Minuten</b> → als Wert <b>„Kurzbefehleingabe“</b> wählen.</li>
       <li>Optional: Aktion <b>„Fokus festlegen“</b> → z. B. <b>Arbeiten</b> einschalten.</li>
       <li>Oben <b>NTD Fokus</b> eintragen.</li></ol>
       <p>Beim Start springt iOS kurz in die Kurzbefehle-App, danach läuft der Uhr-Timer als Live-Aktivität. Pausieren oder Beenden in NTD’s stoppt diesen Timer nicht – das geht direkt in der Live-Aktivität.</p>
       <p>Mit der NTD’s-App geht das automatisch und ohne Kurzbefehl.</p></details>`}
-  </div>
-  <div class="set"><h2>Google Kalender</h2>
+  </div>`, 7, 'focus'],
+[`<div class="sec crd set"><div class="sec-h">${art('dayplan', S.today)}Google Kalender</div>
     <div class="row"><label>${S.google ? '<span class="status ok">verbunden</span>' : '<span class="status bad">nicht verbunden</span>'}</label><a class="btn sm" href="/auth/login?reconnect=1&next=/%23/settings">${S.google ? 'Neu verbinden' : 'Verbinden'}</a></div>
-  </div>
-  <div class="set"><h2>Orte & Standort-Erinnerungen</h2>
+  </div>`, 2, 'google'],
+[`<div class="sec crd set"><div class="sec-h">${art('place', S.today)}Orte</div>
     <div class="row">${S.places.map((p) => `<span class="chip">${ic('pin')}${esc(p.name)}<button class="iconbtn" data-delplace="${p.id}" style="width:22px;height:22px">${ic('x', 'width:12px;height:12px')}</button></span>`).join('') || '<span style="color:var(--muted)">Noch keine Orte</span>'}</div>
     <div class="row"><input class="field" id="new-place" placeholder="z. B. Zuhause, Büro" style="flex:1"><button class="btn sm" data-act="add-place">Hinzufügen</button></div>
     <details><summary>Kurzbefehl einrichten (iPhone)</summary><ol>
       <li>App <b>Kurzbefehle</b> → <b>Automation</b> → <b>+</b> → <b>Ankommen</b> oder <b>Verlassen</b> → Ort → <b>Sofort ausführen</b>.</li>
       <li>Aktion <b>„Inhalte von URL abrufen“</b>: URL unten, Methode <b>POST</b>, Anfragetext <b>JSON</b> mit <code>token</code>, <code>place</code> (Ortsname wie hier), <code>event</code> (<code>arrive</code>/<code>leave</code>).</li></ol>
       <div class="row"><span class="code" id="hook-url">…</span></div><div class="row"><span class="code" id="hook-token">…</span><button class="btn sm" data-act="copy-token">Kopieren</button></div></details>
-  </div>
-  <div class="set"><h2>Claude</h2><div class="row"><span class="code">${esc(location.origin)}/mcp</span><button class="btn sm" data-copy="${esc(location.origin)}/mcp">Kopieren</button></div></div>
-  <div class="set"><h2>Konto</h2><div class="row"><label>${esc(S.email)}</label><a class="btn sm" href="/auth/logout">Abmelden</a></div></div>`);
+  </div>`, 4, 'places'],
+[`<div class="sec crd set"><div class="sec-h">${art('clip', S.today)}Aufgabe bearbeiten</div>
+    <details><summary>Reihenfolge der Felder</summary><p>Gilt für „Alle Details“ und die Knöpfe unter einer Aufgabe.</p><div class="ord" id="detail-order">${detailOrderHtml()}</div></details>
+  </div>`, 2, 'fields'],
+[`<div class="sec crd set" id="app-set"${NATIVE ? '' : ' hidden'}><div class="sec-h">${art('lockpin', S.today)}NTD’s-App<span class="meta">iPhone & iPad</span></div>
+    <div id="app-box"><small style="color:var(--muted)">Lädt …</small></div>
+  </div>`, 3, 'app'],
+[`<div class="sec crd set"><div class="sec-h">${art('chat', S.today)}Pushover</div>
+    <div id="po-box"><small style="color:var(--muted)">Lädt …</small></div>
+  </div>`, 5, 'po'],
+[`<div class="sec crd set"${NATIVE ? ' hidden' : ''}><div class="sec-h">${art('chat', S.today)}Web-Push</div>
+    ${isIos && !standalone ? '<p class="status warn">iPhone/iPad: Push gibt es nur, wenn NTD’s über „Zum Home-Bildschirm“ geöffnet wird.</p>' : ''}
+    <div class="row"><label>Dieses Gerät (${esc(deviceName())})</label>${perm === 'unsupported' ? '<span class="status bad">nicht unterstützt</span>' : perm === 'denied' ? '<span class="status bad">blockiert – in den Systemeinstellungen erlauben</span>' : sub ? `<span class="status ok">aktiv</span><button class="btn sm" data-act="push-test-me">Test</button>` : `<button class="btn sm blue" data-act="push-on">Push aktivieren</button>`}</div>
+    <div class="devlist" id="devlist"><div class="dev"><small>Lädt Gerätestatus …</small></div></div>
+    <div class="row"><label>Alle Kanäle testen</label><button class="btn sm" data-act="push-test">Test an alle</button></div>
+    <details><summary>So funktioniert Web-Push</summary><p>Benachrichtigungen über Browser bzw. Home-Bildschirm-App. Jedes Gerät meldet sich bei jedem Öffnen selbst neu an; fehlgeschlagene Nachrichten werden bis zu 5× neu versucht. Stumm geschaltete Geräte bekommen nur dann etwas, wenn Pushover ausfällt.</p></details>
+    <details><summary>Zustellprotokoll</summary><div class="log" id="pushlog"></div></details>
+  </div>`, NATIVE ? 0 : 6, 'push'],
+[`<div class="sec crd set"><div class="sec-h">${art('spark', S.today)}Claude</div><div class="row"><span class="code">${esc(location.origin)}/mcp</span><button class="btn sm" data-copy="${esc(location.origin)}/mcp">Kopieren</button></div></div>`, 2, 'claude'],
+[`<div class="sec crd set"><div class="sec-h">${art('person', S.today)}Konto</div><div class="row"><label>${esc(S.email)}</label><a class="btn sm" href="/auth/logout">Abmelden</a></div></div>`, 2, 'account']]));
   api('/location-token').then((d) => { if ($('#hook-url')) { $('#hook-url').textContent = d.url; $('#hook-token').textContent = d.token; } }).catch(() => {});
   loadPushStatus(sub?.endpoint);
   loadAppStatus();
@@ -2423,6 +2432,12 @@ function detailOrderHtml() {
   const o = detailOrder();
   return o.map((k, i) => `<div class="ord-row">${detailArt(k)}<span>${DETAILS[k][1]}</span><button class="iconbtn" data-ord="${k}" data-dir="-1" ${i ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach oben">${ic('up')}</button><button class="iconbtn" data-ord="${k}" data-dir="1" ${i < o.length - 1 ? '' : 'disabled'} aria-label="${DETAILS[k][1]} nach unten">${ic('down')}</button></div>`).join('')
     + (S.settings.detail_order ? '<button class="btn sm" data-ordreset>Standard wiederherstellen</button>' : '');
+}
+/** Switch for a 0/1 setting: moves at once and back again when saving fails. */
+async function flipSetting(b) {
+  const on = !b.classList.contains('on'), show = (v) => { b.classList.toggle('on', v); b.setAttribute('aria-checked', v); };
+  show(on);
+  try { S.settings = await api('/settings', { method: 'PATCH', body: { [b.dataset.switch]: on ? '1' : '0' } }); } catch (err) { show(!on); toast(err.message); }
 }
 async function moveDetail(k, dir) {
   const o = detailOrder();
@@ -2450,7 +2465,7 @@ async function loadAppStatus() {
       const health = !d.push ? '<span class="status warn">Mitteilungen aus</span>' : d.last_ok && (!d.last_error || d.last_error < d.last_ok) ? '<span class="status ok">ok</span>' : d.last_error ? '<span class="status bad">Fehler</span>' : '<span class="status warn">noch nicht getestet</span>';
       return `<div class="dev"><div class="d1">${esc(d.name || 'iPhone')} ${health}<small>${d.app_version ? `App ${esc(d.app_version)} · ` : ''}Live-Aktivität ${d.live ? 'an' : 'aus'} · zuletzt gesehen ${fmt(d.last_seen)} · zuletzt zugestellt ${fmt(d.last_ok)}${d.last_error ? ` · Fehler: ${esc(d.last_error.slice(25, 100))}` : ''}</small></div><button class="btn sm" data-appdel="${esc(d.id)}" aria-label="Gerät entfernen">Entfernen</button></div>`;
     }).join('') || '<div class="dev"><small>Noch kein Gerät angemeldet.</small></div>'}</div>
-    <div class="row"><label>Mitteilungen über</label><select class="field" data-setting="push_channel" style="width:auto">${[['auto', 'App, Pushover nur als Ersatz'], ['both', 'App und Pushover'], ['pushover', 'Nur Pushover']].map(([v, l]) => `<option value="${v}" ${ch === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="row"><label>Mitteilungen</label><select class="field" data-setting="push_channel" style="width:auto">${[['auto', 'App, sonst Pushover'], ['both', 'App und Pushover'], ['pushover', 'Nur Pushover']].map(([v, l]) => `<option value="${v}" ${ch === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="row"><label>Test an die App</label><div style="display:flex;gap:6px">${NATIVE ? '<button class="btn sm" data-act="app-notif">iOS-Einstellungen</button>' : ''}<button class="btn sm" data-act="app-test">Test</button></div></div>`;
 }
 let lastEndpoint;
@@ -2488,8 +2503,8 @@ function renderPushover(po, fmt) {
   const state = healthy ? '<span class="status ok">verbunden · zugestellt</span>' : po.fail_count ? `<span class="status bad">${po.fail_count}× Fehler</span>` : '<span class="status ok">verbunden</span>';
   box.innerHTML = `<div class="row"><label>Status</label>${state}</div>
     <div class="devlist"><div class="dev"><div class="d1">Pushover${po.devices?.length ? ' · ' + po.devices.map(esc).join(', ') : ''}<small>Benutzer ${esc(po.user)} · zuletzt zugestellt ${fmt(po.last_ok)}${po.last_error ? ` · Fehler: ${esc(po.last_error.slice(25, 120))}` : ''}</small></div><button class="btn sm" data-act="po-test">Test</button></div></div>
-    <div class="row"><label>Priorität 1 (❗️)</label><select class="field" data-setting="pushover_p1" style="width:auto">${[['normal', 'Normal'], ['high', 'Hoch – durchbricht Ruhezeiten'], ['emergency', 'Notfall – alle 2 Min. bis bestätigt']].map(([v, l]) => `<option value="${v}" ${S.settings.pushover_p1 === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-    <p>Deadlines und Standort-Erinnerungen kommen mit hoher Priorität. Ein Notfall-Alarm hört auf, sobald du ihn in Pushover bestätigst oder die Aufgabe in NTD’s abhakst (max. 1 Std.). Tipp: In der Pushover-App „Critical Alerts“ erlauben, dann klingelt der Notfall auch auf lautlos.</p>
+    <div class="row"><label>Priorität Hoch</label><select class="field" data-setting="pushover_p1" style="width:auto">${[['normal', 'Normal'], ['high', 'Laut, trotz Ruhezeit'], ['emergency', 'Notfall, bis bestätigt']].map(([v, l]) => `<option value="${v}" ${S.settings.pushover_p1 === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <details><summary>Gut zu wissen</summary><p>Deadlines und Standort-Erinnerungen kommen mit hoher Priorität. Ein Notfall-Alarm hört auf, sobald du ihn in Pushover bestätigst oder die Aufgabe in NTD’s abhakst (max. 1 Std.). Tipp: In der Pushover-App „Critical Alerts“ erlauben, dann klingelt der Notfall auch auf lautlos.</p></details>
     <div class="row"><button class="btn sm red" data-act="po-off" style="margin-left:auto">Trennen</button></div>`;
 }
 
@@ -2638,7 +2653,7 @@ function bindGlobal() {
           const done = (await api('/tasks/completed?limit=300')).tasks.filter((t) => t.project_id === id && !t.parent_id);
           store.set('done.' + id, done.length);
           S.route.name = 'logbook-in-project';
-          box.innerHTML = `<div class="sec"><div class="sec-h">Erledigt<span class="meta">${done.length}</span></div>${done.map((t) => rowHtml(t, { done: true, showProject: false }).replace('data-cb=', 'data-uncb=')).join('') || '<div class="empty">Noch nichts erledigt</div>'}</div>`;
+          box.innerHTML = `<div class="sec crd"><div class="sec-h">${li('logbook')}Erledigt<span class="meta">${done.length}</span></div>${done.map((t) => rowHtml(t, { done: true, showProject: false }).replace('data-cb=', 'data-uncb=')).join('') || '<div class="empty">Noch nichts erledigt</div>'}</div>`;
           S.route.name = 'project';
         } catch (err) { box.innerHTML = ''; toast(err.message); }
         return;
@@ -2692,6 +2707,8 @@ function bindGlobal() {
     }
     const od = el.closest('[data-ord]');
     if (od) return moveDetail(od.dataset.ord, +od.dataset.dir);
+    const sw = el.closest('[data-switch]');
+    if (sw) return flipSetting(sw);
     if (el.closest('[data-ordreset]')) { S.settings.detail_order = ''; $('#detail-order').innerHTML = detailOrderHtml(); return api('/settings', { method: 'PATCH', body: { detail_order: '' } }).catch((e) => toast(e.message)); }
     const ad = el.closest('[data-appdel]');
     if (ad) { if (!confirm('Gerät entfernen? Die App muss sich dort dann neu anmelden.')) return; await api('/native/devices/' + ad.dataset.appdel, { method: 'DELETE' }).catch((err) => toast(err.message)); return loadAppStatus(); }
