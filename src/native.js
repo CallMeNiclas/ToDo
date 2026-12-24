@@ -85,8 +85,8 @@ export async function handleNativeApi(request, env) {
       const res = await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' });
       return json(res);
     }
-    if (path === '/live-task' && method === 'POST') return json(await setLiveTask(env, body.task_id || null));
-    if (path === '/live-task' && method === 'GET') return json({ live: JSON.parse((await T.getSetting(env, 'live_task')) || 'null') });
+    if (path === '/live-task' && method === 'POST') return json(await setLiveTask(env, body.task_id || null, body.on !== false));
+    if (path === '/live-task' && method === 'GET') return json(liveView(await getPins(env)));
     if (path === '/probe' && method === 'GET') return json({ ...(await apnsProbe()), configured: apnsConfigured(env), auth: await apnsAuthCheck(env, BUNDLE(env)) });
     return json({ error: 'not found' }, 404);
   } catch (e) {
@@ -138,7 +138,10 @@ async function activityToken(env, device, { session_id, push_token, ended }) {
   await env.DB.prepare(`INSERT INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(device_id, session_id) DO UPDATE SET push_token = excluded.push_token`).bind(device.id, session_id, push_token.toLowerCase(), nowIso()).run();
   // the activity may have missed changes while its token was unknown (or the session is already over)
-  if (session_id.startsWith('task:')) await liveTaskSync(env);
+  if (session_id.startsWith('task:')) {
+    const pin = (await getPins(env)).find((p) => 'task:' + p.id === session_id);
+    await liveTaskSync(env, { only: pin?.task_id || 'none' });
+  }
   else await liveActivitySync(env, JSON.parse((await T.getSetting(env, 'focus')) || 'null'));
   return { ok: true };
 }
@@ -256,7 +259,7 @@ export async function liveActivitySync(env, st) {
       }
       stmts.push(env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id));
     } else if (a.push_token) {
-      const aps = { timestamp: ts, event: 'update', 'content-state': content };
+      const aps = { timestamp: ts, event: 'update', 'content-state': content, 'relevance-score': FOCUS_RANK };
       if (content.status === 'running') aps['stale-date'] = Math.ceil(content.endsAt) + 120;
       jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps } }).then((r) => {
         if (r.gone) return env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id).run();
@@ -272,7 +275,7 @@ export async function liveActivitySync(env, st) {
       const aps = {
         timestamp: ts, event: 'start',
         'attributes-type': 'FocusAttributes', attributes: { sessionId: st.id },
-        'content-state': content,
+        'content-state': content, 'relevance-score': FOCUS_RANK,
         alert: { title: st.phase === 'focus' ? '🍅 Fokus läuft' : '☕️ Pause läuft', body: title || `${mins} Minuten` },
       };
       if (content.status === 'running') aps['stale-date'] = Math.ceil(content.endsAt) + 120;
@@ -441,47 +444,56 @@ ${ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? xml(product) + ' · ' : '
   return new Response('Not found', { status: 404 });
 }
 
-// ---------------------------------------------------------------- task pinned to the lock screen (Live Activity "TaskAttributes")
-// Setting live_task = { id (pin session), task_id, started_at }. Rows in live_activities use session_id "task:<id>".
+// ---------------------------------------------------------------- tasks pinned to the lock screen (Live Activity "TaskAttributes")
+// Setting live_task = [{ id (pin session), task_id, started_at, day, rank }], one Live Activity per pin. Rows in live_activities use
+// session_id "task:<id>". rank = relevance: iOS lists the newest pin first and shows it in the Dynamic Island (the focus timer beats them all).
 // iOS ends a Live Activity after 8 hours – the cron starts a fresh one (not at night) while the task stays pinned.
 const LIVE_MAX_MS = (7 * 60 + 45) * 60e3;
+export const MAX_PINS = 4;
+const FOCUS_RANK = 1000;
 
-export async function setLiveTask(env, taskId) {
-  if (taskId) {
+export async function getPins(env) {
+  const raw = JSON.parse((await T.getSetting(env, 'live_task')) || '[]');
+  return (Array.isArray(raw) ? raw : [raw]).filter(Boolean); // until 12/2026 a single object
+}
+const savePins = (env, pins) => (pins.length ? T.setSetting(env, 'live_task', JSON.stringify(pins)) : env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run());
+
+/** Pins a task next to the ones already there, or releases it (on = false). Without a task: releases all. */
+export async function setLiveTask(env, taskId, on = true) {
+  let pins = await getPins(env);
+  if (!taskId) pins = [];
+  else if (!on) pins = pins.filter((p) => p.task_id !== taskId);
+  else if (!pins.some((p) => p.task_id === taskId)) {
     const t = await T.getTask(env, taskId);
     if (!t || t.completed_at) throw new T.InputError('Aufgabe nicht gefunden');
-    await T.setSetting(env, 'live_task', JSON.stringify({ id: T.uid(), task_id: taskId, started_at: Date.now(), day: localNow(env.TIMEZONE).date }));
-  } else {
-    await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
+    if (pins.length >= MAX_PINS) throw new T.InputError(`Höchstens ${MAX_PINS} Aufgaben gleichzeitig auf dem Sperrbildschirm`);
+    pins.push({ id: T.uid(), task_id: taskId, started_at: Date.now(), day: localNow(env.TIMEZONE).date, rank: Math.max(0, ...pins.map((p) => p.rank || 0)) + 1 });
   }
-  await liveTaskSync(env);
-  return { live: JSON.parse((await T.getSetting(env, 'live_task')) || 'null') };
+  await savePins(env, pins);
+  await liveTaskSync(env, { only: taskId || 'none' });
+  return liveView(await getPins(env));
 }
+/** `live` = the newest pin, for app versions that know only one. */
+export const liveView = (pins) => ({ live: pins.at(-1) || null, lives: pins });
 
 /** After a task changed: refresh the lock-screen activity if it shows this task; `done` = just ticked (a repeating task stays open, but its pin ends too). */
 export async function touchLiveTask(env, taskId, { done = false } = {}) {
-  const raw = await T.getSetting(env, 'live_task');
-  if (raw && JSON.parse(raw).task_id === taskId) await liveTaskSync(env, { done }).catch((e) => console.error('live task', e));
+  if ((await getPins(env)).some((p) => p.task_id === taskId)) await liveTaskSync(env, { only: taskId, done: done ? taskId : null }).catch((e) => console.error('live task', e));
 }
 
 /** Cron: task done elsewhere (e.g. Claude) → end; after ~8 h → start a fresh activity (07:00–23:00 only); new day → "noch 4 Tage". */
 export async function liveTaskCron(env) {
-  const raw = await T.getSetting(env, 'live_task');
-  if (!raw) return;
-  const st = JSON.parse(raw);
+  const pins = await getPins(env);
+  if (!pins.length) return;
   const { date: day, time } = localNow(env.TIMEZONE);
-  const hour = +time.slice(0, 2);
-  if (Date.now() - st.started_at > LIVE_MAX_MS && hour >= 7 && hour < 23) {
-    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, id: T.uid(), started_at: Date.now(), day }));
-    await liveTaskSync(env);
-    return;
-  }
-  const t = await env.DB.prepare('SELECT completed_at FROM tasks WHERE id = ?').bind(st.task_id).first();
-  if (!t || t.completed_at) await liveTaskSync(env);
-  else if (st.day !== day) {
-    await T.setSetting(env, 'live_task', JSON.stringify({ ...st, day }));
-    await liveTaskSync(env);
-  }
+  const hour = +time.slice(0, 2), awake = hour >= 7 && hour < 23;
+  const { results } = await env.DB.prepare(`SELECT id FROM tasks WHERE completed_at IS NULL AND id IN (${pins.map(() => '?').join(',')})`).bind(...pins.map((p) => p.task_id)).all();
+  const open = new Set(results.map((r) => r.id));
+  const old = (p) => awake && Date.now() - p.started_at > LIVE_MAX_MS;
+  if (pins.every((p) => open.has(p.task_id) && !old(p) && p.day === day)) return;
+  const newDay = pins.some((p) => p.day !== day);
+  await savePins(env, pins.map((p) => (old(p) ? { ...p, id: T.uid(), started_at: Date.now(), day } : { ...p, day })));
+  await liveTaskSync(env, { only: newDay ? null : 'none' });
 }
 
 /** ContentState of the pinned task – keys must match TaskAttributes.ContentState (ios/Shared/LiveTask.swift); `sub` is for app versions before the new look. */
@@ -503,15 +515,16 @@ async function taskContent(env, task) {
   };
 }
 
-export async function liveTaskSync(env, { done = false } = {}) {
-  let st = JSON.parse((await T.getSetting(env, 'live_task')) || 'null');
-  const task = st ? await T.getTask(env, st.task_id) : null;
-  let over = null; // the pin that ends now because its task is done: shows the tick for a moment
-  if (st && (!task || task.completed_at || done)) {
-    await env.DB.prepare("DELETE FROM settings WHERE key = 'live_task'").run();
-    if (task) over = 'task:' + st.id;
-    st = null;
-  }
+/**
+ * Brings the Live Activities of the pinned tasks in line: starts missing ones, ends those whose pin is gone or whose task is done.
+ * Running ones get an update if `only` is null or their task id (iOS limits how often an activity may be updated).
+ */
+export async function liveTaskSync(env, { only = null, done = null } = {}) {
+  const pins = await getPins(env);
+  const list = await Promise.all(pins.map(async (pin) => ({ pin, sid: 'task:' + pin.id, task: await T.getTask(env, pin.task_id) })));
+  const isOver = (x) => !x.task || !!x.task.completed_at || x.task.id === done;
+  const keep = list.filter((x) => !isOver(x));
+  if (keep.length !== list.length) await savePins(env, keep.map((x) => x.pin));
   if (!apnsConfigured(env)) return;
   const [{ results: devices }, { results: acts }] = await env.DB.batch([
     env.DB.prepare('SELECT id, la_task_token, la_enabled, apns_env FROM native_devices'),
@@ -519,31 +532,32 @@ export async function liveTaskSync(env, { done = false } = {}) {
   ]);
   const ts = Math.floor(Date.now() / 1000);
   const topic = BUNDLE(env) + '.push-type.liveactivity';
-  const content = st ? await taskContent(env, task) : null;
-  const bye = over ? { ...(await taskContent(env, task)), done: true, left: await badgeCount(env) } : null;
-  const sid = st ? 'task:' + st.id : null;
+  const running = new Map(keep.map((x) => [x.sid, x]));
+  const over = new Map(list.filter((x) => x.task && isOver(x)).map((x) => [x.sid, x])); // just done: shows the tick for a moment
+  for (const x of keep) x.content = await taskContent(env, x.task);
+  for (const x of over.values()) x.content = { ...(await taskContent(env, x.task)), done: true, left: await badgeCount(env) };
   const byId = new Map(devices.map((d) => [d.id, d]));
   const stmts = [];
   const jobs = [];
+  const del = (a) => env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id);
   for (const a of acts) {
     const d = byId.get(a.device_id);
-    const del = () => stmts.push(env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id));
-    if (!d) { del(); continue; }
-    const sandbox = d.apns_env === 'sandbox';
-    if (a.session_id !== sid) {
-      if (a.push_token) jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'end', 'content-state': (a.session_id === over && bye) || content || { title: '', sub: '', priority: 4, done: true }, 'dismissal-date': a.session_id === over ? ts + 4 : ts } } }));
-      del();
-    } else if (a.push_token) {
-      jobs.push(apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox, payload: { aps: { timestamp: ts, event: 'update', 'content-state': content } } }).then((r) => {
-        if (r.gone) return env.DB.prepare('DELETE FROM live_activities WHERE device_id = ? AND session_id = ?').bind(a.device_id, a.session_id).run();
-      }));
+    if (!d) { stmts.push(del(a)); continue; }
+    const send = (aps) => apnsSend(env, a.push_token, { type: 'liveactivity', topic, sandbox: d.apns_env === 'sandbox', payload: { aps: { timestamp: ts, ...aps } } });
+    const x = running.get(a.session_id);
+    if (!x) {
+      const bye = over.get(a.session_id);
+      if (a.push_token) jobs.push(send({ event: 'end', 'content-state': bye?.content || { title: '', sub: '', priority: 4, done: true }, 'dismissal-date': bye ? ts + 4 : ts }));
+      stmts.push(del(a));
+    } else if (a.push_token && (!only || only === x.task.id)) {
+      jobs.push(send({ event: 'update', 'content-state': x.content, 'relevance-score': x.pin.rank || 1 }).then((r) => { if (r.gone) return del(a).run(); }));
     }
   }
-  if (st) {
-    const has = new Set(acts.filter((a) => a.session_id === sid).map((a) => a.device_id));
+  const has = new Set(acts.map((a) => a.device_id + '|' + a.session_id));
+  for (const { pin, sid, task, content } of keep) {
     for (const d of devices) {
-      if (!d.la_task_token || !d.la_enabled || has.has(d.id)) continue;
-      const aps = { timestamp: ts, event: 'start', 'attributes-type': 'TaskAttributes', attributes: { pinId: st.id, taskId: task.id }, 'content-state': content, alert: { title: '📌 Angepinnt', body: task.title } };
+      if (!d.la_task_token || !d.la_enabled || has.has(d.id + '|' + sid)) continue;
+      const aps = { timestamp: ts, event: 'start', 'attributes-type': 'TaskAttributes', attributes: { pinId: pin.id, taskId: task.id }, 'content-state': content, 'relevance-score': pin.rank || 1, alert: { title: '📌 Angepinnt', body: task.title } };
       stmts.push(env.DB.prepare('INSERT OR IGNORE INTO live_activities (device_id, session_id, push_token, started_at) VALUES (?, ?, NULL, ?)').bind(d.id, sid, nowIso()));
       jobs.push(apnsSend(env, d.la_task_token, { type: 'liveactivity', topic, sandbox: d.apns_env === 'sandbox', payload: { aps } }).then((r) => {
         if (r.gone) return env.DB.prepare('UPDATE native_devices SET la_task_token = NULL WHERE id = ?').bind(d.id).run();

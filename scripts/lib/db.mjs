@@ -19,3 +19,12 @@ export function testEnv() {
   };
   return { db, env };
 }
+
+/** Fakes Apple's push server: { env, take } – take() returns the payloads sent since the last call. */
+export async function fakeApns(env) {
+  const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pem = Buffer.from(await crypto.subtle.exportKey('pkcs8', privateKey)).toString('base64');
+  let got = [];
+  globalThis.fetch = async (url, o) => { if (!String(url).startsWith('https://apns.test/')) throw new Error('no network in tests: ' + url); got.push({ ...JSON.parse(o.body), to: String(url).split('/').pop() }); return new Response(null, { status: 200 }); };
+  return { env: { ...env, APNS_KEY_P8: `-----BEGIN PRIVATE KEY-----\n${pem}\n-----END PRIVATE KEY-----`, APNS_KEY_ID: 'K', APPLE_TEAM_ID: 'T', APNS_HOST: 'https://apns.test' }, take: () => { const l = got; got = []; return l; } };
+}

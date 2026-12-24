@@ -127,7 +127,7 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
-    liveTask: b.liveTask || null, habits: b.habits || [],
+    liveTasks: b.liveTasks || [], habits: b.habits || [],
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
   for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
@@ -634,8 +634,8 @@ function viewOverview() {
       <a class="ov-tile" href="#/today">${ring(S.doneToday, total)}<div><div class="ov-big">${S.doneToday}<span>/${total}</span></div><div class="ov-sub">${!total ? 'nichts geplant' : todayAll.length ? `noch ${todayAll.length} offen` : 'alles erledigt'}</div>${overdue ? `<div class="ov-sub"><b class="red">${overdue} überfällig</b></div>` : ''}</div></a>
       <a class="ov-tile" href="#/focus">${art('focus', S.today)}<div>${fst ? `<div class="ov-big" data-ftime>${clock(fLeft(fst))}</div><div class="ov-sub">${fst.status === 'running' ? (fst.phase === 'focus' ? 'Fokus läuft' : 'Pause') : 'pausiert'}</div>` : `<div class="ov-big">${fi?.today?.seconds ? fmtFocus(fi.today.seconds) : '–'}</div><div class="ov-sub">${fi?.today?.rounds ? `${fi.today.rounds} ${fi.today.rounds === 1 ? 'Runde' : 'Runden'} Fokus` : 'Fokus starten'}</div>`}</div></a>
     </div>`;
-    const pinned = S.tasks.find((t) => t.id === S.liveTask);
-    const pinCard = pinned ? secCard('lockpin', 'Angepinnt', 'Sperrbildschirm', rows([pinned], { inToday: isToday(pinned) }), { cls: ' pinned' }) : '';
+    const pinned = S.liveTasks.map((id) => S.tasks.find((t) => t.id === id)).filter(Boolean).reverse(); // newest first, as on the lock screen
+    const pinCard = pinned.length ? secCard('lockpin', 'Angepinnt', 'Sperrbildschirm', pinned.map((t) => rows([t], { inToday: isToday(t) })).join(''), { cls: ' pinned' }) : '';
     const now = day(data?.events, S.today), tm = day(data?.events, tomorrow);
     const note = !data ? '<div class="ov-empty">Lade Kalender …</div>' : !data.connected ? '<div class="ov-empty">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/overview">verbinden</a></div>' : '';
     const planCard = secCard('dayplan', 'Tagesplan', countText(now.timed.length, 'Termin', 'Termine'), note || alldayHtml(now.all) + timeline(now.timed), { cls: ' ov-plan' });
@@ -1372,7 +1372,7 @@ function openMore(t) {
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist"><span>${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}</span>${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
-    lock: () => sw('lock', S.liveTask === t.id),
+    lock: () => sw('lock', S.liveTasks.includes(t.id)),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus"><span>${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Starten'}</span>${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
@@ -1418,8 +1418,8 @@ function openMore(t) {
     if (sub === 'list') return openMove(t);
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
     if (sub === 'lock') {
-      const on = S.liveTask === t.id;
-      try { S.liveTask = (await api('/native/live-task', { method: 'POST', body: { task_id: on ? null : t.id } })).live?.task_id || null; } catch (err) { redraw(); return toast(err.message); }
+      const on = S.liveTasks.includes(t.id);
+      try { S.liveTasks = (await api('/native/live-task', { method: 'POST', body: { task_id: t.id, on: !on } })).lives.map((x) => x.task_id); } catch (err) { redraw(); return toast(err.message); }
       toast(on ? 'Vom Sperrbildschirm gelöst' : '📌 Kommt gleich auf den Sperrbildschirm');
       return redraw();
     }

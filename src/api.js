@@ -7,7 +7,7 @@ import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } fr
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
-import { touchLiveTask, nativeRefreshWidgets, badgeSync } from './native.js';
+import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
 import * as H from './habits.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -32,13 +32,13 @@ export async function handleApi(request, env) {
       const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
-        T.getSetting(env, 'live_task'),
+        getPins(env),
         H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
-        liveTask: JSON.parse(live || 'null')?.task_id || null, habits,
+        liveTasks: live.map((p) => p.task_id), habits,
       });
     }
 
