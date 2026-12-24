@@ -97,6 +97,33 @@ enum Sample {
     ] + days + [days[0]])
     static let calm = data([tops[0], rest[3], rest[4]].map { var t = $0; if t.id != "1" { t.top = false }; return t }, [])
     static let finished = data([], [evening], done: 11)
+
+    static func habit(_ id: String, _ name: String, _ icon: String, _ color: String, _ p: Double, _ sub: String, kind: String = "check", focus: Int? = nil, done: Bool? = nil) -> WidgetHabit {
+        WidgetHabit(id: id, name: name, icon: icon, color: color, kind: kind, focus_min: focus, p: p, done: done ?? (p >= 1), sub: sub, flip: nil)
+    }
+
+    static func habits(_ list: [WidgetHabit], chart: HabitChart? = WidgetStore.sampleChart, running: String? = nil) -> WidgetData {
+        var d = data([], [])
+        d.habits = list
+        d.habit_chart = chart
+        if let running {
+            d.focus = WidgetFocus(id: "f", phase: "focus", status: "running", ends_at: Date().addingTimeInterval(571).timeIntervalSince1970 * 1000, remaining: 571, duration: 600, round: 1, task_title: "Lesen", habit_id: running)
+        }
+        return d
+    }
+
+    static let longHabits = [
+        habit("1", "Schritte", "shoe", "#2fa858", 1, "12.136 geschafft", kind: "number"),
+        habit("2", "Wochenrückblick schreiben", "anytime", "#4a8cf7", 0, "Woche: 0/5"),
+        habit("3", "Lesen", "reader", "#a463d6", 0.2, "noch 16 Min.", kind: "focus"),
+        habit("4", "Magnesium", "pill", "#e0821f", 1, "erledigt 21:04"),
+        habit("5", "Meditieren", "heart", "#d64f6b", 0, "10 Min. Fokus", focus: 10),
+        habit("6", "Wasser", "drop", "#1f9fc4", 0.4, "noch 1.800", kind: "number"),
+        habit("7", "Früh aufstehen", "sunrise", "#e0821f", 0, "offen"),
+    ]
+    static let dotChart = HabitChart(name: "Magnesium", icon: "pill", color: "#e0821f", dots: true, value: "3", goal: "von 4 Tagen", streak: "2 Tage", line: nil, bars: [
+        ("Fr", false, false, true), ("Sa", false, false, true), ("So", false, false, true), ("Mo", true, false, false), ("Di", false, false, false), ("Mi", true, false, false), ("Do", true, true, false),
+    ].map { HabitChart.Bar(label: $0.0, v: $0.1 ? 1 : 0, done: $0.1, now: $0.2, off: $0.3) })
 }
 
 struct Gallery: View {
@@ -141,6 +168,32 @@ struct Gallery: View {
             today(.systemMedium, Sample.normal, 364, 170)
             today(.systemLarge, Sample.normal, 364, 382)
             plan(Sample.normal, 364, 170)
+        case "habits", "habits-hell", "habits-glas":
+            HStack(spacing: 10) {
+                habits(.systemSmall, Sample.habits(WidgetStore.sampleHabits))
+                habits(.systemSmall, Sample.habits(Array(Sample.longHabits.prefix(2))))
+            }
+            habits(.systemMedium, Sample.habits(WidgetStore.sampleHabits))
+            habits(.systemLarge, Sample.habits(WidgetStore.sampleHabits))
+        case "habits-voll":
+            HStack(spacing: 10) {
+                habits(.systemSmall, Sample.habits(Array(Sample.longHabits.prefix(3))), 148, 148)
+                habits(.systemSmall, Sample.habits([]), 148, 148)
+            }
+            habits(.systemMedium, Sample.habits(Array(Sample.longHabits.prefix(4)), running: "3"), 321, 148)
+            habits(.systemLarge, Sample.habits(Sample.longHabits, chart: Sample.dotChart), 321, 324)
+        case "habits-gross": // Pro Max sizes
+            habits(.systemMedium, Sample.habits(Array(Sample.longHabits[1...3])), 364, 170)
+            habits(.systemMedium, Sample.habits(Array(Sample.longHabits[4...5])), 364, 170)
+            habits(.systemLarge, Sample.habits(Array(Sample.longHabits.prefix(3))), 364, 382)
+        case "habits-sperre":
+            HStack(spacing: 20) {
+                HabitWidgetView(entry: entry(Sample.habits(WidgetStore.sampleHabits)), family: .accessoryCircular).frame(width: 72, height: 72).clipShape(Circle())
+                HabitWidgetView(entry: entry(Sample.habits([Sample.longHabits[0]])), family: .accessoryCircular).frame(width: 72, height: 72).clipShape(Circle())
+            }
+            HabitWidgetView(entry: entry(Sample.habits(WidgetStore.sampleHabits)), family: .accessoryRectangular).frame(width: 160, height: 72)
+            HabitWidgetView(entry: entry(Sample.habits(Array(Sample.longHabits[1...2]))), family: .accessoryRectangular).frame(width: 160, height: 72)
+            HabitWidgetView(entry: entry(Sample.habits([Sample.longHabits[0]])), family: .accessoryRectangular).frame(width: 160, height: 72)
         case "plan", "plan-hell", "plan-glas":
             plan(Sample.normal)
             plan(Sample.busy)
@@ -194,6 +247,15 @@ struct Gallery: View {
             .frame(width: w ?? size(f).width, height: h ?? size(f).height)
             .background { back }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func habits(_ f: WidgetFamily, _ d: WidgetData, _ w: CGFloat? = nil, _ h: CGFloat? = nil) -> some View {
+        HabitWidgetView(entry: entry(d), family: f)
+            .frame(width: w ?? size(f).width, height: h ?? size(f).height)
+            .background { back }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("widget")
     }
 
     private func plan(_ d: WidgetData, _ w: CGFloat = 348, _ h: CGFloat = 164) -> some View {

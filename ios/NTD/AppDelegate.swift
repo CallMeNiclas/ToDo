@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     private func habit(_ id: String, _ what: String, _ body: [String: Any]) async {
         do { try await API.request("/habits/\(id)\(what)", method: "POST", body: body) } catch { await habitFailed(id) }
+        WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
     }
 
     /// Nothing may get lost silently: say so and lead to the entry in the app.

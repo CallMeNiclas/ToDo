@@ -21,10 +21,35 @@ final class PreviewUITests: XCTestCase {
     }
 
     func test1Pages() {
-        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "heute-hell", "plan-hell", "heute-glas", "plan-glas"] {
+        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
             launch(["-page", page]).terminateAfter { shot("seite-" + page) }
         }
     }
+
+    /// Positions of all texts and buttons as numbers: nothing may leave its widget or lie on top of another text.
+    func test0HabitLayout() {
+        for page in ["habits", "habits-voll", "habits-gross", "habits-sperre"] {
+            let app = launch(["-page", page])
+            let boxes = app.otherElements.matching(identifier: "widget").allElementsBoundByIndex.map(\.frame)
+            let texts = app.staticTexts.allElementsBoundByIndex.map { ($0.label, $0.frame) }
+            for (i, b) in boxes.enumerated() { print("LAYOUT \(page) widget\(i) \(short(b))") }
+            for q in [("text", app.staticTexts), ("knopf", app.buttons), ("schalter", app.switches), ("link", app.links)] {
+                for e in q.1.allElementsBoundByIndex { print("LAYOUT \(page) \(q.0) '\(e.label)' \(short(e.frame))") }
+            }
+            for (label, f) in texts where !boxes.isEmpty {
+                XCTAssertTrue(boxes.contains { $0.insetBy(dx: 6, dy: 6).contains(f) }, "\(page): '\(label)' ragt heraus")
+            }
+            for (i, a) in texts.enumerated() {
+                for b in texts.dropFirst(i + 1) {
+                    let hit = a.1.intersection(b.1)
+                    XCTAssertFalse(!hit.isNull && hit.width > 2 && hit.height > 3 && a.0 != b.0, "\(page): '\(a.0)' liegt auf '\(b.0)'")
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    private func short(_ f: CGRect) -> String { "\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))" }
 
     func test2Live() {
         for name in ["focus", "break", "task", "focus+task"] {

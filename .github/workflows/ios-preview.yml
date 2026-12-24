@@ -47,7 +47,7 @@ jobs:
         run: |
           cd ios/preview
           xcrun simctl bootstatus "$DEV" -b
-          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd test-without-building 2>&1 | tee test.log | grep -E "error:|Test Case|LIVE ERROR|TEST" || true
+          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd test-without-building 2>&1 | tee test.log | grep -E "error:|Test Case|LIVE ERROR|LAYOUT|TEST" || true
           ls -la /tmp/ntd-shots
 
       - uses: actions/upload-artifact@v4
