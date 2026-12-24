@@ -11,3 +11,4 @@ ios/build/
 # simulator preview (ios/preview)
 ios/preview/build/
 ios/preview/*.log
+__pycache__/

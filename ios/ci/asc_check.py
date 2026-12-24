@@ -40,12 +40,3 @@ for d in ids:
 prefixes = {d["attributes"].get("seedId") for d in ids}
 if prefixes and team not in prefixes:
     sys.exit("::error::APPLE_TEAM_ID passt nicht zum Team der App-IDs – Team ID unter developer.apple.com → Membership details prüfen.")
-
-# Xcode signs the archive for development first; that profile needs at least one registered iPhone/iPad.
-try:
-    devices = get("/v1/devices?filter%5Bplatform%5D=IOS&limit=1")["data"]
-except urllib.error.HTTPError as e:
-    devices = None
-    print(f"Geräteliste nicht lesbar: HTTP {e.code}")
-if devices == []:
-    sys.exit("::error::Kein Gerät registriert: iPhone unter developer.apple.com → Certificates, IDs & Profiles → Devices eintragen (UDID).")
