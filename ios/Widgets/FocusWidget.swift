@@ -506,7 +506,7 @@ struct FocusWidgetView: View {
         if let dl = t.dl_long ?? t.dl {
             DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 12)
         } else {
-            let text = [t.time, t.dur, t.list].compactMap { $0 }.joined(separator: " · ")
+            let text = [t.when, t.list].compactMap { $0 }.joined(separator: " · ")
             if !text.isEmpty { Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(FW.dim).lineLimit(1) }
         }
     }

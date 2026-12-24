@@ -53,7 +53,7 @@ enum Sample {
     }()
 
     static let pinnedTimed = TaskAttributes.ContentState(
-        title: "Zahnarzt anrufen", sub: "", priority: 1, done: false, dl: "", urgent: false, meta: "22:30 · 15 Min.", badge: "22:30", badgeDl: false)
+        title: "Zahnarzt anrufen", sub: "", priority: 1, done: false, dl: "", urgent: false, meta: "22:30–22:45", badge: "22:30", badgeDl: false)
 
     static let pinnedUrgent = TaskAttributes.ContentState(
         title: "Reifenwechsel buchen", sub: "", priority: 2, done: false, dl: "Deadline heute", urgent: true, meta: "Auto", badge: "heute", badgeDl: true)
@@ -63,8 +63,8 @@ enum Sample {
         DayClock.calendar.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date()
     }
 
-    static func task(_ id: String, _ title: String, _ p: Int, time: String? = nil, top: Bool = false, dl: (String, String, Bool)? = nil, dur: String? = nil, list: String? = nil, overdue: Bool = false) -> WidgetTask {
-        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_urgent: dl?.2, dur: dur, list: list)
+    static func task(_ id: String, _ title: String, _ p: Int, time: String? = nil, top: Bool = false, dl: (String, String, Bool)? = nil, dur: String? = nil, end: String? = nil, list: String? = nil, overdue: Bool = false) -> WidgetTask {
+        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_urgent: dl?.2, dur: dur, end: end, list: list)
     }
 
     static func data(_ tasks: [WidgetTask], _ events: [WidgetEvent], done: Int = 3) -> WidgetData {
@@ -74,11 +74,11 @@ enum Sample {
 
     static let tops = [
         task("1", "Unterlagen für die Steuer zusammensuchen", 3, top: true, dl: ("5 Tage", "noch 5 Tage", false), dur: "1 Std.", list: "Privat"),
-        task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, list: "Privat"),
+        task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, dur: "15 Min.", end: "22:45", list: "Privat"),
         task("3", long, 2, top: true, dur: "30 Min.", list: "Umbau"),
     ]
     static let rest = [
-        task("4", "Kopfhörer sauber machen", 4, time: "19:30"),
+        task("4", "Kopfhörer sauber machen", 4, time: "19:30", dur: "45 Min.", end: "20:15"),
         task("5", "Posteingang leeren und Antworten schreiben", 4, time: "20:15"),
         task("6", "Schritte eintragen", 4, time: "22:30"),
         task("7", "Wäsche aufhängen", 4),

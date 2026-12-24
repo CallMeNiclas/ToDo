@@ -11,7 +11,7 @@ struct TaskAttributes: ActivityAttributes {
         var done: Bool
         var dl: String? = nil      // "noch 5 Tage"
         var urgent: Bool? = nil    // deadline today or over
-        var meta: String? = nil    // time · duration · list
+        var meta: String? = nil    // "17:00–17:15" (or time or duration) · list
         var badge: String? = nil   // the one fact next to the camera: "5 Tage", "22:30"
         var badgeDl: Bool? = nil   // … is it the deadline?
         var left: Int? = nil       // open tasks today, sent once the task is done

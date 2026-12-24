@@ -8,7 +8,7 @@ import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { topTasks, TOP_NAME, movedMark } from '../public/js/rules.js';
+import { topTasks, TOP_NAME, movedMark, endTime, timeSpan } from '../public/js/rules.js';
 import { listEvents } from './google.js';
 import { listHabits, widgetHabits, widgetChart } from './habits.js';
 
@@ -375,7 +375,7 @@ export async function widgetData(env) {
     // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
     tasks: ordered.slice(0, 30).map((t) => ({
-      id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
+      id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
       moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
       ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
@@ -509,9 +509,9 @@ async function taskContent(env, task) {
   const short = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
   const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : short(task.due_date)) : '';
   const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + short(task.deadline) : ''].filter(Boolean).join(' · ');
-  const l = dlLabel(task.deadline, today), dur = durLabel(task.duration_min);
+  const l = dlLabel(task.deadline, today), dur = endTime(task) ? '' : durLabel(task.duration_min);
   const day = !task.due_date || task.due_date === today ? '' : daysTo(task.due_date, today) === 1 ? 'morgen' : when;
-  const at = [day, task.due_time].filter(Boolean).join(' ');
+  const at = [day, timeSpan(task)].filter(Boolean).join(' ');
   // the one thing next to the camera: a deadline that is due, else the time, else the deadline, else the duration
   const useDl = !!l.dl && (l.dl_urgent || !task.due_time);
   return {

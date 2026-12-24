@@ -22,6 +22,16 @@ export const postponedPrio = (n, prio) => (n >= MOVED_P1 ? 1 : n >= MOVED_P2 ? M
 /** Mark in front of the checkbox: 2 = neon exclamation mark, 1 = arrow, 0 = none. */
 export const movedMark = (t) => (t.recurrence || t.completed_at || !t.postponed ? 0 : t.postponed >= MOVED_P1 ? 2 : t.postponed >= MOVED_P2 ? 1 : 0);
 
+// ---- a task with a time and a duration shows from when to when, not how long it takes
+/** „17:15“ for 17:00 + 15 minutes; null without a time or a duration. */
+export function endTime(t) {
+  if (!t.due_time || !t.duration_min || t.duration_min >= 1440) return null;
+  const [h, m] = t.due_time.split(':').map(Number), n = (h * 60 + m + t.duration_min) % 1440;
+  return `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+}
+/** „17:00–17:15“, without a duration „17:00“, without a time ''. */
+export const timeSpan = (t) => { const end = endTime(t); return end ? `${t.due_time}–${end}` : t.due_time || ''; };
+
 // ---- habits: categories, their colours (checked for colour blindness) and the icons to choose from
 export const HABIT_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
 export const HABIT_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // for own categories

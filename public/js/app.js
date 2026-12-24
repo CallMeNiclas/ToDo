@@ -1,6 +1,7 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
 import { topTasks, TOP_NAME, isAnytime, movedMark, MOVED_P1, MOVED_P2, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
+import * as RULES from './rules.js';
 import { art, leaf } from './icons.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
@@ -811,10 +812,10 @@ function rowHtml(t, opts = {}) {
   const p = project(t.project_id);
   if (S.focus && S.focus.task_id === t.id) m(`${ic('timer')}Fokus`, 'fmark');
   if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); m(`${ic('target')}${d.t}`, `dl ${d.cls}`); }
-  if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) m(`${relShort(t.due_date)}${t.due_time ? ' ' + t.due_time : ''}`, t.due_date < S.today ? 'overdue' : '');
+  if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) m(`${relShort(t.due_date)}${t.due_time ? ' ' + timeText(t) : ''}`, t.due_date < S.today ? 'overdue' : '');
   else if (opts.inToday && t.due_date && t.due_date < S.today) m(relShort(t.due_date), 'overdue');
-  if ((opts.inToday || opts.inDay) && t.due_time && !opts.plan) m(t.due_time);
-  if (t.duration_min) m(fmtDuration(t.duration_min));
+  if ((opts.inToday || opts.inDay) && t.due_time && (!opts.plan || endTime(t))) m(timeText(t)); // in the plan the start is also on the left
+  if (t.duration_min && (opts.done || !endTime(t))) m(fmtDuration(t.duration_min));
   if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) m(`<span title="${esc(projectPath(p.id))}">${esc(p.name)}</span>`);
   const cl = checklistOf(t.id);
   if (cl.length) m(`${ic('list')}${cl.filter((c) => c.completed_at).length}/${cl.length}`);
@@ -833,6 +834,10 @@ function rowHtml(t, opts = {}) {
 
 /** In front of the checkbox of a one-off task: moved 5–9 times = arrow, from 10 times on = neon exclamation mark. */
 const movedHtml = (t) => ['', `<span class="mv" title="${t.postponed}× verschoben"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 18a8.5 8.5 0 0 1 15.6-4.6"/><path d="M20.5 6.5v7.8h-7.8"/></svg></span>`, `<span class="mv max" title="${t.postponed}× verschoben">!</span>`][movedMark(t)];
+// via RULES: right after an update an old cached rules.js without these must not stop the app from starting
+const endTime = (t) => RULES.endTime?.(t) || null;
+/** „17:00–17:15 Uhr“ (never broken over two lines), without a duration „17:00“. */
+const timeText = (t) => (endTime(t) ? `${t.due_time}\u2060–\u2060${endTime(t)}\u00a0Uhr` : t.due_time || '');
 const PRIO = ['', 'Hoch', 'Mittel', 'Niedrig', 'Keine'];
 const PRIO_COLOR = ['', 'var(--red)', '#f59f00', 'var(--blue)', '#8e8e93'];
 const flagArt = (n) => art('flag', S.today).replace('<svg', `<svg style="--fc:${PRIO_COLOR[n]}"`);
@@ -843,7 +848,7 @@ function cardHtml(t) {
   const w = whenLabel(t), cl = checklistOf(t.id), a = (n) => art(n, S.today);
   const tile = (icon, label, value, pop, cls = '') => `<button class="ct${cls}" data-pop="${pop}">${icon}<span><small>${label}</small><b>${value}</b></span></button>`;
   const p = project(t.project_id), h = S.headings.find((x) => x.id === t.heading_id), tiles = [];
-  if (w) tiles.push(tile(whenArt(t), 'Wann', `${w.text}${t.due_time ? ' · ' + t.due_time : ''}`, 'when', t.due_date && t.due_date < S.today ? ' red' : ''));
+  if (w) tiles.push(tile(whenArt(t), 'Wann', `${w.text}${t.due_time ? ' · ' + timeText(t) : ''}`, 'when', t.due_date && t.due_date < S.today ? ' red' : ''));
   if (t.recurrence) tiles.push(tile(a('repeat'), 'Wiederholt', esc(recurrenceLabel(t.recurrence)), 'when', ' cap'));
   if (t.deadline) tiles.push(tile(a('target'), 'Deadline', relShort(t.deadline), 'deadline', t.deadline <= S.today ? ' red' : ''));
   if (t.priority < 4) tiles.push(tile(flagArt(t.priority), 'Priorität', PRIO[t.priority], 'more'));
@@ -1379,7 +1384,7 @@ function openMore(t) {
   const val = (k, text, empty) => `<button class="ts-val${text ? '' : ' empty'}" data-sub="${k}"><span>${text ? esc(text) : empty}</span>${ic('right', 'width:15px;height:15px')}</button>`;
   const fields = {
     prio: () => row('prio', `<div class="ts-seg">${[1, 2, 3, 4].map((n) => `<button class="${t.priority === n ? 'on' : ''}" aria-pressed="${t.priority === n}" data-prio="${n}">${flagArt(n)}${PRIO[n]}</button>`).join('')}</div>`),
-    when: () => { const w = whenLabel(t); return row('when', val('when', w ? `${w.text}${t.due_time ? ' · ' + t.due_time : ''}${t.recurrence ? ' · ' + recurrenceLabel(t.recurrence) : ''}` : '', 'Festlegen')); },
+    when: () => { const w = whenLabel(t); return row('when', val('when', w ? `${w.text}${t.due_time ? ' · ' + timeText(t) : ''}${t.recurrence ? ' · ' + recurrenceLabel(t.recurrence) : ''}` : '', 'Festlegen')); },
     deadline: () => row('deadline', val('deadline', t.deadline ? relShort(t.deadline) : '', 'Keine')),
     reminders: () => row('reminders', `<div class="ts-chips">${t.reminders.map((r, i) => `<span class="c-chip on">${ic('bell')}${esc(remLabel(r))}<button class="iconbtn" data-remdel="${i}" aria-label="Erinnerung entfernen">${ic('x', 'width:13px;height:13px')}</button></span>`).join('')}
       ${!t.reminders.length && t.due_time ? '<span class="ts-hint">Standard: zur Uhrzeit</span>' : ''}</div>

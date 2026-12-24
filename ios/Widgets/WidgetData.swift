@@ -17,7 +17,13 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var dl_urgent: Bool? = nil
     var moved: Int? = nil      // postponed again and again: 1 = 5 times or more, 2 = 10 times or more
     var dur: String? = nil     // "30 Min."
+    var end: String? = nil     // "17:15", only with a time and a duration
     var list: String? = nil    // list name, nil for the inbox
+
+    /// "17:00–17:15", without a duration "17:00".
+    var span: String? { time.map { t in end.map { "\(t)–\($0)" } ?? t } }
+    /// Time or, without one, the duration.
+    var when: String? { span ?? dur }
 }
 
 /// A calendar event of today (local times, already cut to the day by the server).
@@ -107,7 +113,7 @@ enum WidgetStore {
     static var sample: WidgetData {
         WidgetData(today: DayClock.dayString(Date()), tasks: [
             WidgetTask(id: "1", title: "Angebot für den Umbau prüfen", time: nil, priority: 1, evening: false, overdue: false, deadline: true, top: true, dl: "Deadline heute", dl_long: "Deadline heute", dl_urgent: true, dur: "1 Std.", list: "Arbeit"),
-            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: "22:30", priority: 2, evening: false, overdue: false, deadline: false, top: true, list: "Arbeit"),
+            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: "22:30", priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: "23:15", list: "Arbeit"),
             WidgetTask(id: "3", title: "Steuererklärung abschicken", time: nil, priority: 3, evening: false, overdue: false, deadline: false, top: true, dl: "5 Tage", dl_long: "noch 5 Tage", dl_urgent: false, dur: "30 Min.", list: "Privat"),
             WidgetTask(id: "4", title: "Zahnarzt anrufen", time: "23:15", priority: 4, evening: false, overdue: false, deadline: false),
             WidgetTask(id: "5", title: "Einkaufsliste schreiben", time: "23:40", priority: 4, evening: false, overdue: false, deadline: false),

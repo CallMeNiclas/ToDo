@@ -243,10 +243,10 @@ struct TaskLine: View {
             DeadlineTag(text: dl, urgent: task.dl_urgent == true).fixedSize()
         } else if task.overdue {
             note("überfällig").foregroundStyle(Look.red)
-        } else if showTime, let time = task.time {
-            note(time).foregroundStyle(Color.secondary)
-        } else if showTime, let dur = task.dur {
-            note(dur).foregroundStyle(Color.secondary)
+        } else if showTime, let when = task.when {
+            note(when).foregroundStyle(Color.secondary)
+        } else if !showTime, let end = task.end { // the start is on the left
+            note("bis \(end)").foregroundStyle(Color.secondary)
         }
     }
 

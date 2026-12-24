@@ -84,7 +84,7 @@ struct TodayWidgetView: View {
             Spacer(minLength: 4)
             if let d = entry.data, let n = d.next(at: d.now(entry.date)) {
                 Text(nextLabel(n, now: d.now(entry.date)))
-                    .font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.bottom, 5)
                 switch n.kind {
                 case .event(let e):
@@ -107,6 +107,7 @@ struct TodayWidgetView: View {
 
     private func nextLabel(_ n: PlanItem, now: Int) -> String {
         if case .event(let e) = n.kind, n.start <= now { return "Jetzt · bis \(e.end ?? "")" }
+        if case .task(let t) = n.kind, t.end != nil, let span = t.span { return "Als Nächstes · \(span)" }
         return n.time.map { "Als Nächstes · \($0)" } ?? "Als Nächstes"
     }
 
@@ -169,7 +170,7 @@ struct TodayWidgetView: View {
     /// 🎯 noch 5 Tage · 1 Std. · Liste
     private func details(_ t: WidgetTask) -> some View {
         let dl = t.dl_long ?? t.dl
-        let rest = [t.overdue && dl == nil ? "überfällig" : nil, t.time, t.dur, t.list].compactMap { $0 }.joined(separator: " · ")
+        let rest = [t.overdue && dl == nil ? "überfällig" : nil, t.when, t.list].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 3) {
             if let dl { DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 11.5).fixedSize() }
             Text(dl != nil && !rest.isEmpty ? "· " + rest : rest)
