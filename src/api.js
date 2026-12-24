@@ -7,6 +7,7 @@ import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } fr
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
+import { taskHistory } from './history.js';
 import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
 import * as H from './habits.js';
 
@@ -45,6 +46,11 @@ export async function handleApi(request, env) {
     // tasks
     if (path === '/tasks' && method === 'GET') return json({ tasks: await T.listOpenTasks(env), today: localNow(env.TIMEZONE).date });
     if (path === '/tasks/completed' && method === 'GET') return json({ tasks: await T.listCompleted(env, Math.min(300, +url.searchParams.get('limit') || 100)) });
+    if ((r = path.match(/^\/tasks\/([\w-]+)\/history$/)) && method === 'GET') {
+      const t = await T.getTask(env, r[1]);
+      if (!t) throw new T.InputError('Aufgabe nicht gefunden');
+      return json(await taskHistory(env, t));
+    }
     if (path === '/tasks' && method === 'POST') return json(await T.createTask(env, body), 201);
     if ((r = m(/^\/tasks\/([\w-]+)$/))) {
       if (method === 'GET') return json(await T.getTask(env, r[1]));

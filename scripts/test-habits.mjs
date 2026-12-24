@@ -178,9 +178,7 @@ const ok = (name) => { n++; console.log('✓', name); };
   await H.dismissSuggestion(env, 'pflanzen gießen'); await H.dismissSuggestion(env, 'bericht schicken');
   at('2026-12-30T08:00:00Z'); assert.equal(await H.suggestHabit(env), null);
   const k = await createTask(env, { title: 'Keller aufräumen', due_date: '2026-12-30' });
-  for (const d of ['31', '30']) await updateTask(env, k.id, { due_date: '2026-12-' + d });
-  assert.equal(db.prepare('SELECT postponed FROM tasks WHERE id = ?').get(k.id).postponed, 1, 'vorziehen zählt nicht');
-  for (const d of ['30', '31', '30', '31']) await updateTask(env, k.id, { due_date: '2026-12-' + d });
+  for (const [h, d] of [['09', '2026-12-31'], ['10', '2027-01-01'], ['11', '2027-01-02']]) { at(`2026-12-30T${h}:00:00Z`); await updateTask(env, k.id, { due_date: d }); }
   assert.match((await H.suggestHabit(env)).text, /schon 3× verschoben/);
   await completeTask(env, k.id); assert.equal(await H.suggestHabit(env), null);
   ok('Vorschläge: Wiederholung, 3× angelegt, 3× verschoben, Nein danke');

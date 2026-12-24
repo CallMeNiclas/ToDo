@@ -5,6 +5,7 @@ import { localNow, addDays, zonedToUtc } from './time.js';
 import { touchLiveTask } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
+import { taskHistory } from './history.js';
 import { isAnytime, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -46,12 +47,14 @@ const TOOLS = [
         view: { type: 'string', enum: ['today', 'evening', 'upcoming', 'anytime', 'inbox', 'overdue', 'all'] },
         project: { type: 'string', description: 'Projekt oder Bereich (ID/Name/Pfad), Bereiche schließen ihre Projekte ein' },
         label: { type: 'string' }, priority: { type: 'integer' }, search: { type: 'string' },
+        min_postponed: { type: 'integer', description: 'Nur einmalige Aufgaben, die mindestens so oft verschoben wurden' },
         from_date: { type: 'string' }, to_date: { type: 'string' }, limit: { type: 'integer', default: 100 },
       },
     },
     annotations: { readOnlyHint: true },
   },
   { name: 'get_task', description: 'Eine Aufgabe inkl. Notizen und Checkliste.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
+  { name: 'get_task_history', description: 'Historie einer Aufgabe: wer sie wann angelegt hat (Nic oder Claude), wie oft und von wem sie verschoben wurde (altes → neues Datum). Gezählt wird bei einmaligen Aufgaben jeder Wechsel auf ein späteres Datum; ab 5 wird sie automatisch P2, ab 10 P1. Geht auch für erledigte Aufgaben.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
   {
     name: 'add_tasks',
     description: 'Aufgaben anlegen. checklist: Liste von Checklistenpunkten (Texte).',
@@ -170,6 +173,7 @@ function view(c, t, all) {
   if (t.deadline) out.deadline = t.deadline;
   if (t.duration_min) out.duration_min = t.duration_min;
   if (t.recurrence) out.recurrence = t.recurrence;
+  else if (t.postponed) out.postponed = t.postponed;
   if (t.labels.length) out.labels = t.labels;
   if (t.reminders.length) out.reminders = t.reminders;
   if (t.notes) out.notes = t.notes.length > 300 ? t.notes.slice(0, 300) + '…' : t.notes;
@@ -236,6 +240,7 @@ export async function callTool(env, name, a = {}) {
       if (v === 'anytime') list = list.filter(isAnytime);
       if (a.project) { const ids = subtree(c, resolveProject(c, a.project)); list = list.filter((t) => ids.has(t.project_id)); }
       if (a.label) list = list.filter((t) => t.labels.some((l) => l.toLowerCase() === a.label.replace(/^[@#]/, '').toLowerCase()));
+      if (a.min_postponed) list = list.filter((t) => !t.recurrence && t.postponed >= a.min_postponed);
       if (a.priority) list = list.filter((t) => t.priority === a.priority);
       if (a.from_date) list = list.filter((t) => t.due_date && t.due_date >= a.from_date);
       if (a.to_date) list = list.filter((t) => t.due_date && t.due_date <= a.to_date);
@@ -248,11 +253,22 @@ export async function callTool(env, name, a = {}) {
       const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE parent_id = ? ORDER BY sort, created_at').bind(t.id).all();
       return { ...view(c, t), notes: t.notes, checklist: results.map(T.rowToTask).map((s) => ({ id: s.id, title: s.title, done: !!s.completed_at })) };
     }
+    case 'get_task_history': {
+      const t = await T.getTask(env, a.id);
+      if (!t) throw new T.InputError('Aufgabe nicht gefunden');
+      const h = await taskHistory(env, t), WHO = { nic: 'Nic', claude: 'Claude', auto: 'automatisch' };
+      const local = (iso) => { const n = localNow(env.TIMEZONE, new Date(iso)); return `${n.date} ${n.time}`; };
+      return {
+        id: h.id, title: h.title, created_at: local(h.created_at), created_by: WHO[h.created_by] || 'unbekannt (vor dem 24.12.2026 angelegt)', postponed: h.recurring ? undefined : h.postponed,
+        completed_at: h.completed_at ? local(h.completed_at) : undefined,
+        events: h.events.map((e) => ({ at: local(e.at), by: WHO[e.who], what: e.kind === 'move' ? 'verschoben' : 'Priorität geändert', from: e.kind === 'prio' ? 'P' + e.from : e.from, to: e.kind === 'prio' ? 'P' + e.to : e.to })),
+      };
+    }
     case 'add_tasks': {
       const created = [], failures = [];
       for (const [i, item] of (a.tasks || []).entries()) {
         try {
-          const t = await T.createTask(env, toInput(c, item));
+          const t = await T.createTask(env, toInput(c, item), 'claude');
           const out = view(c, t);
           for (const cl of item.checklist || []) await T.createTask(env, { title: String(cl), parent_id: t.id });
           if (item.checklist?.length) out.checklist = item.checklist.length;
@@ -269,7 +285,7 @@ export async function callTool(env, name, a = {}) {
       for (const item of a.tasks || []) {
         try {
           const existing = await T.getTask(env, item.id);
-          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing))));
+          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing), 'claude')));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id: item.id, error: e.message });

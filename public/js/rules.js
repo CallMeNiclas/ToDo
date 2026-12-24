@@ -15,6 +15,13 @@ export function topTasks(tasks, today) {
 export const ANYTIME_TAG = 'jederzeit';
 export const isAnytime = (t) => (!t.due_date && t.project_id !== 'inbox') || (t.labels || []).some((l) => l.toLowerCase() === ANYTIME_TAG);
 
+// ---- one-off tasks that keep being moved to a later day: 5–9 times → at least P2, from 10 times on → P1 (and so into the Top 2)
+export const MOVED_P2 = 5;
+export const MOVED_P1 = 10;
+export const postponedPrio = (n, prio) => (n >= MOVED_P1 ? 1 : n >= MOVED_P2 ? Math.min(prio, 2) : prio);
+/** Mark in front of the checkbox: 2 = neon exclamation mark, 1 = arrow, 0 = none. */
+export const movedMark = (t) => (t.recurrence || t.completed_at || !t.postponed ? 0 : t.postponed >= MOVED_P1 ? 2 : t.postponed >= MOVED_P2 ? 1 : 0);
+
 // ---- habits: categories, their colours (checked for colour blindness) and the icons to choose from
 export const HABIT_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
 export const HABIT_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // for own categories

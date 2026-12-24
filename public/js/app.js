@@ -1,6 +1,6 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
-import { topTasks, TOP_NAME, isAnytime, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
+import { topTasks, TOP_NAME, isAnytime, movedMark, MOVED_P1, MOVED_P2, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
 import { art, leaf } from './icons.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
@@ -826,11 +826,13 @@ function rowHtml(t, opts = {}) {
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
   const tk = ticking.has(t.id);
   return `<div class="task${t._pending ? ' pending' : ''}${S.expanded === t.id ? ' open' : ''}${tk ? ' ticking' : ''}" data-open="${t.id}">
-    <button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"${t.priority < 4 ? ` title="Priorität: ${PRIO[t.priority]}"` : ''}><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
+    ${opts.done ? '' : movedHtml(t)}<button class="cb p${t.priority}${opts.done || tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="${opts.done ? 'Wiederherstellen' : 'Erledigen'}"${t.priority < 4 ? ` title="Priorität: ${PRIO[t.priority]}"` : ''}><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button>
     <div class="tbody"><div class="tt">${star}${moon}${esc(t.title)}</div>${meta.length ? `<div class="tmeta">${meta.join('')}</div>` : ''}</div>
   </div>`;
 }
 
+/** In front of the checkbox of a one-off task: moved 5–9 times = arrow, from 10 times on = neon exclamation mark. */
+const movedHtml = (t) => ['', `<span class="mv" title="${t.postponed}× verschoben"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 18a8.5 8.5 0 0 1 15.6-4.6"/><path d="M20.5 6.5v7.8h-7.8"/></svg></span>`, `<span class="mv max" title="${t.postponed}× verschoben">!</span>`][movedMark(t)];
 const PRIO = ['', 'Hoch', 'Mittel', 'Niedrig', 'Keine'];
 const PRIO_COLOR = ['', 'var(--red)', '#f59f00', 'var(--blue)', '#8e8e93'];
 const flagArt = (n) => art('flag', S.today).replace('<svg', `<svg style="--fc:${PRIO_COLOR[n]}"`);
@@ -851,7 +853,7 @@ function cardHtml(t) {
   if (t.place_id) tiles.push(tile(a('place'), 'Ort', esc(S.places.find((x) => x.id === t.place_id)?.name || ''), 'more'));
   tiles.push(tile(listArt(t), 'Liste', `${esc(p ? p.name : 'Inbox')}${h ? ' › ' + esc(h.title) : ''}`, 'move'));
   return `<div class="card" data-card="${t.id}">
-    <div class="c-top"><button class="cb p${t.priority}${ticking.has(t.id) ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
+    <div class="c-top">${movedHtml(t)}<button class="cb p${t.priority}${ticking.has(t.id) ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><textarea class="c-title" rows="1" data-edit="title" placeholder="Neue Aufgabe">${esc(t.title)}</textarea><button class="c-done" data-collapse>Fertig</button></div>
     <textarea class="c-notes" rows="1" data-edit="notes" placeholder="Notizen">${esc(t.notes)}</textarea>
     ${cl.length ? `<div class="checklist">${cl.map((c) => `<div class="cl-item${c.completed_at ? ' done' : ''}"><button class="cb${c.completed_at ? ' checked' : ''}" data-clcb="${c.id}"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><input value="${esc(c.title)}" data-clinput="${c.id}"><button class="iconbtn x" data-cldel="${c.id}" aria-label="Entfernen">${ic('x', 'width:14px;height:14px')}</button></div>`).join('')}<div class="cl-item"><span style="width:15px"></span><input placeholder="+ Punkt hinzufügen" data-clnew="${t.id}"></div></div>` : ''}
     <div class="cts">${tiles.join('')}</div>
@@ -863,7 +865,7 @@ function cardHtml(t) {
 const DETAILS = {
   prio: ['flag', 'Priorität'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
   duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['clip', 'Checkliste'], place: ['place', 'Ort'],
-  list: ['areaShut', 'Liste'], focus: ['focus', 'Fokus'],
+  list: ['areaShut', 'Liste'], focus: ['focus', 'Fokus'], history: ['clock', 'Historie'],
 };
 /** Icon of a field; with a task it shows the date, the priority colour and the kind of list. */
 const detailArt = (k, t) => (k === 'when' ? (t ? whenArt(t) : leaf(S.today)) : k === 'prio' && t ? flagArt(t.priority) : k === 'list' && t ? listArt(t) : art(DETAILS[k][0], S.today));
@@ -1352,6 +1354,24 @@ function dragOrder(el, done) {
     document.addEventListener('pointercancel', up);
   });
 }
+/** Who created the task and when, and every time it was moved. */
+async function openHistory(t) {
+  let h;
+  try { h = await api(`/tasks/${t.id}/history`); } catch (err) { return toast(navigator.onLine ? err.message : 'Die Historie braucht Internet'); }
+  const WHO = { nic: 'Nic', claude: 'Claude', auto: 'Automatisch' }, by = (w) => (w ? `<span class="hi-who by-${w}">${WHO[w]}</span>` : '<span class="hi-who">unbekannt</span>');
+  const stamp = (iso) => `${fmtDate(localDateOf(iso))}${localDateOf(iso).slice(0, 4) !== S.today.slice(0, 4) ? ' ' + localDateOf(iso).slice(0, 4) : ''}, ${timeOf(iso)}`;
+  const item = (icon, title, iso, who) => `<div class="hi">${icon}<div><b>${title}</b><small>${stamp(iso)}</small></div>${who}</div>`;
+  const list = h.events.map((e) => (e.kind === 'move' ? item(leaf(e.to), `${relShort(e.from)} → ${relShort(e.to)}`, e.at, by(e.who)) : item(flagArt(+e.to), `Priorität auf ${PRIO[e.to]}`, e.at, by(e.who))));
+  list.unshift(item(art('spark', S.today), 'Angelegt', h.created_at, by(h.created_by)));
+  if (h.completed_at) list.push(item(art('habits', S.today), 'Erledigt', h.completed_at, ''));
+  const n = h.postponed, next = n >= MOVED_P1 ? 'Ist dadurch automatisch auf Hoch' : n >= MOVED_P2 ? `Ab ${MOVED_P1}× automatisch Hoch` : `Ab ${MOVED_P2}× automatisch Mittel, ab ${MOVED_P1}× Hoch`;
+  const el = pop(`${popHead('Historie', t)}
+    ${h.recurring ? '<div class="hi-n"><span>Wiederkehrende Aufgabe, Verschiebungen werden nicht gezählt</span></div>' : `<div class="hi-n">${movedHtml({ postponed: n })}<b>${n}×</b><span>verschoben<small>${next}</small></span></div>`}
+    <div class="hi-l">${list.reverse().join('')}</div>${h.created_by ? '' : '<div class="ts-hint">Wer angelegt hat, wird seit dem 24. Dez. 2026 gespeichert.</div>'}
+    <div class="ts-foot"><button class="btn" data-hback>${ic('left')}Details</button><button class="btn blue" data-close>Fertig</button></div>`, { wide: true });
+  el.classList.add('hist');
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-hback]')) openMore(fresh(t)); else if (e.target.closest('[data-close]')) closePop(); });
+}
 function openMore(t) {
   const ico = (k) => detailArt(k, t);
   const row = (k, body) => `<div class="ts-row${['prio', 'reminders', 'duration'].includes(k) ? ' stack' : ''}"><div class="ts-l">${ico(k)}${DETAILS[k][1]}</div><div class="ts-c">${body}</div></div>`;
@@ -1373,6 +1393,7 @@ function openMore(t) {
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
     lock: () => sw('lock', S.liveTasks.includes(t.id)),
+    history: () => row('history', val('history', t.postponed && !t.recurrence ? `${t.postponed}× verschoben` : 'Ansehen')),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus"><span>${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Starten'}</span>${ic('right', 'width:15px;height:15px')}</button>`),
   };
   const p = project(t.project_id);
@@ -1416,6 +1437,7 @@ function openMore(t) {
     if (sub === 'deadline') return openDeadline(t);
     if (sub === 'tags') return openTags(t);
     if (sub === 'list') return openMove(t);
+    if (sub === 'history') return openHistory(t);
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
     if (sub === 'lock') {
       const on = S.liveTasks.includes(t.id);

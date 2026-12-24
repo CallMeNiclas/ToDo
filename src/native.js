@@ -8,7 +8,7 @@ import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { topTasks, TOP_NAME } from '../public/js/rules.js';
+import { topTasks, TOP_NAME, movedMark } from '../public/js/rules.js';
 import { listEvents } from './google.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
@@ -371,7 +371,7 @@ export async function widgetData(env) {
     tasks: ordered.slice(0, 30).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-      dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
+      moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
       ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
     })),
   };

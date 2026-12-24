@@ -3,7 +3,9 @@ import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { testEnv } from './lib/db.mjs';
 import { callTool } from '../src/mcp.js';
-import { topTasks, isAnytime } from '../public/js/rules.js';
+import * as T from '../src/tasks.js';
+import { widgetData } from '../src/native.js';
+import { topTasks, isAnytime, movedMark } from '../public/js/rules.js';
 
 const at = (iso) => mock.timers.setTime(Date.parse(iso));
 mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T08:00:00Z') });
@@ -48,6 +50,54 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.deepEqual(await claude('manage_habit', { action: 'delete', habit: 'Dehnen' }), { deleted: 'Dehnen' });
   assert.deepEqual((await claude('get_habits')).habits.map((x) => x.name), ['Schritte', 'AG1', 'Lesen']);
   ok('Claude: Habit anlegen, ändern, löschen');
+}
+
+{
+  const day = (i) => new Date(Date.UTC(2026, 11, 24 + i)).toISOString().slice(0, 10);
+  const nic = await T.createTask(env, { title: 'Keller', due_date: day(0), due_time: '09:00' }), id = nic.id;
+  const move = (i, who) => (who === 'claude' ? claude('update_tasks', { tasks: [{ id, due_date: day(i) }] }) : T.updateTask(env, id, { due_date: day(i) }));
+  const now = async () => { const t = await T.getTask(env, id); return [t.postponed, t.priority, movedMark(t)]; };
+  at('2026-12-24T09:00:00Z'); await T.updateTask(env, id, { due_time: '18:00' });
+  assert.deepEqual(await now(), [0, 4, 0], 'nur die Uhrzeit zählt nicht');
+  await move(1); at('2026-12-24T09:05:00Z'); await move(3);
+  assert.deepEqual(await now(), [1, 4, 0], 'gleich danach korrigiert = eine Verschiebung');
+  at('2026-12-24T09:06:00Z'); await move(0);
+  assert.deepEqual([await now(), (await claude('get_task_history', { id })).events], [[0, 4, 0], []], 'Rückgängig zählt nicht');
+  for (let i = 1; i <= 4; i++) { at(day(i) + 'T10:00:00Z'); await move(i, i === 2 ? 'claude' : 'nic'); }
+  at(day(4) + 'T12:00:00Z'); await move(3); // earlier
+  assert.deepEqual(await now(), [4, 4, 0]);
+  at(day(5) + 'T10:00:00Z'); await move(5);
+  assert.deepEqual(await now(), [5, 2, 1], 'ab 5: P2 und Pfeil');
+  at(day(5) + 'T10:01:00Z'); await move(3);
+  assert.deepEqual(await now(), [4, 4, 0], 'Rückgängig nimmt auch P2 zurück');
+  at(day(6) + 'T10:00:00Z'); await move(6);
+  await T.updateTask(env, id, { priority: 3 }); // changed by hand …
+  at(day(7) + 'T10:00:00Z'); await move(7);
+  assert.deepEqual(await now(), [6, 2, 1], '… bis zur nächsten Verschiebung');
+  for (let i = 8; i <= 11; i++) { at(day(i) + 'T10:00:00Z'); await move(i); }
+  assert.deepEqual(await now(), [10, 1, 2], 'ab 10: P1 und Ausrufezeichen');
+  assert.deepEqual(topTasks(await T.listOpenTasks(env), day(11)).map((t) => t.title), ['Keller']);
+  assert.deepEqual((await widgetData(env)).tasks.filter((t) => t.top).map((t) => [t.title, t.moved]), [['Keller', 2]]);
+  const h = await claude('get_task_history', { id });
+  assert.match(h.created_at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.deepEqual([h.created_by, h.postponed, h.events.length], ['Nic', 10, 13]);
+  assert.deepEqual(h.events.slice(0, 2), [{ at: '2026-12-25 11:00', by: 'Nic', what: 'verschoben', from: day(0), to: day(1) }, { at: '2026-12-26 11:00', by: 'Claude', what: 'verschoben', from: day(1), to: day(2) }]);
+  assert.deepEqual(h.events.at(-1), { at: '2027-01-04 11:00', by: 'automatisch', what: 'Priorität geändert', from: 'P2', to: 'P1' });
+  assert.deepEqual((await claude('find_tasks', { min_postponed: 5 })).tasks.map((t) => [t.title, t.postponed]), [['Keller', 10]]);
+  ok('Verschieben: zählen, P2 ab 5, P1 ab 10, Historie');
+
+  const rep = await T.createTask(env, { title: 'Müll', due_date: day(11), recurrence: { freq: 'week' } });
+  await T.updateTask(env, rep.id, { due_date: day(12) });
+  assert.equal((await T.getTask(env, rep.id)).postponed, 0, 'wiederkehrende zählen nicht');
+  const c = (await claude('add_tasks', { tasks: [{ title: 'von Claude', checklist: ['x'] }] })).created[0];
+  assert.equal((await claude('get_task_history', { id: c.id })).created_by, 'Claude');
+  db.prepare("INSERT INTO tasks (id, title, project_id) VALUES ('alt', 'alt', 'inbox')").run();
+  assert.match((await claude('get_task_history', { id: 'alt' })).created_by, /unbekannt/);
+  await T.completeTask(env, id);
+  assert.ok((await claude('get_task_history', { id })).completed_at);
+  await claude('delete_tasks', { ids: [id] });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM task_log WHERE task_id = ?').get(id).n, 0);
+  ok('Historie: Urheber, alte Aufgaben, erledigt, gelöscht');
 }
 
 console.log(`\n${n} Gruppen ok`);
