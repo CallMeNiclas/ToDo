@@ -2,14 +2,14 @@
    rounded square checkboxes, to-dos that open into cards. Light & dark follow the system. */
 :root {
   --bg: #ffffff;
-  --page: #f2f2f7; /* behind the cards */
+  --page: #eeeff4; /* behind the cards */
   --side: #ffffff;
   --card: #ffffff;
   --tile: color-mix(in srgb, var(--fg) 6%, var(--card)); /* a tile on a card */
   --fg: #1d1d1f;
   --fg2: #3a3a3c;
-  --muted: #8e8e93;
-  --faint: #c7c7cc;
+  --muted: #696970; /* readable: ≥ 4.5:1 on cards and on the page */
+  --faint: #a4a4ac;
   --line: #e9e9ee;
   --hover: #f2f3f5; --hover-page: #e7e8ed; --hover-card: #f2f3f5;
   --sel: #dfe9fb;
@@ -18,7 +18,7 @@
   --red: #f0524c;
   --teal: #35b2a6;
   --tan: #c4a36b;
-  --green: #45b05a;
+  --green: #2f9e47;
   --moon: #6a83c4;
   --purple: #a463d6;
   --orange: #ff8a1c;
@@ -31,7 +31,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1e1e20; --page: #1e1e20; --side: #252527; --card: #2c2c2f; --fg: #f2f2f7; --fg2: #d1d1d6; --muted: #98989f; --faint: #5a5a5f;
-    --line: #36363a; --hover: #2a2a2d; --hover-page: #2a2a2d; --hover-card: #37373b; --sel: #23365a; --blue: #4a8cf7; --red: #ff5f57;
+    --line: #36363a; --hover: #2a2a2d; --hover-page: #2a2a2d; --hover-card: #37373b; --sel: #23365a; --blue: #4a8cf7; --red: #ff5f57; --green: #45b05a;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 28px rgba(0,0,0,.45); --shadow-lg: 0 18px 60px rgba(0,0,0,.7);
     color-scheme: dark;
   }
@@ -869,3 +869,15 @@ body.sheet-open .main { overflow: hidden; }
   .fold::after { content: ''; position: absolute; inset: -7px; }
   .fold svg.i { width: 18px; height: 18px; }
 }
+
+/* ---------- light mode: cards lift off the page, white switch knobs ---------- */
+@media (prefers-color-scheme: light) {
+  :root { --lift: 0 0 0 .5px rgba(20,22,40,.07), 0 1px 2px rgba(20,22,40,.05), 0 4px 14px rgba(20,22,40,.05); }
+  .main :is(.crd, .ov-tile, .wk, .pjs .ct, .tagbar .chip:not(.on), .kpi) { box-shadow: var(--lift); }
+  .main .crd.st .kpi { box-shadow: none; }
+  .seg, .ts-seg { background: #ebecf1; }
+  :is(.seg, .ts-seg) button.on { background: #fff; box-shadow: 0 0 0 .5px rgba(20,22,40,.06), 0 1px 4px rgba(20,22,40,.16); }
+  .seg.lb-tabs { background: #e0e2ea; }
+  .status.ok { color: #1f7a35; }
+}
+@media (prefers-color-scheme: light) and (max-width: 820px) { .nav-group:not(:empty) { box-shadow: var(--lift); } }
