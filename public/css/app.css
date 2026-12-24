@@ -788,10 +788,11 @@ body.no-scroll { overflow: hidden; }
 .crd .sec-h .art { width: 26px; height: 26px; }
 .crd .sec-h > span:not(.meta, .nic, .leaf) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crd .sec-h .meta { flex: none; }
+.crd .sec-h > span > small { font-size: 14px; font-weight: 500; color: var(--muted); }
 .crd .sec-h .nic { width: 26px; height: 26px; border-radius: 8px; }
 .crd .sec-h .nic svg.i { width: 16px !important; height: 16px !important; }
 .crd.plain { padding: 8px; }
-.crd.top3 { background: color-mix(in srgb, var(--orange) 8%, var(--card)); }
+.crd.tops { background: color-mix(in srgb, var(--orange) 8%, var(--card)); }
 .crd .task { border-radius: 12px; }
 .pl { display: flex; align-items: flex-start; border-radius: 12px; color: inherit; text-decoration: none; }
 .pl > .task { flex: 1; min-width: 0; }

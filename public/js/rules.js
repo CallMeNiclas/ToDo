@@ -1,0 +1,28 @@
+// Rules shared by the web app (public/js/app.js) and the Worker (src/native.js, src/mcp.js).
+
+// ---- Top 2: what really matters today. Deadlines that are due (or over) first, then P1 tasks planned for today or overdue.
+export const TOP_N = 2;
+export const TOP_NAME = 'Top 2'; // shown in the app and, sent by the server, in the widgets
+export function topTasks(tasks, today) {
+  const due = (t) => !!t.deadline && t.deadline <= today;
+  const rank = (a, b) => due(b) - due(a) || (due(a) ? a.deadline.localeCompare(b.deadline) : 0) || a.priority - b.priority
+    || (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.sort || 0) - (b.sort || 0);
+  return tasks.filter((t) => !t.parent_id && !t.completed_at && !t.someday && (due(t) || (t.priority === 1 && t.due_date && t.due_date <= today)))
+    .sort(rank).slice(0, TOP_N);
+}
+
+// ---- Jederzeit: tasks without a date (outside the inbox) and every task with the tag „jederzeit“
+export const ANYTIME_TAG = 'jederzeit';
+export const isAnytime = (t) => (!t.due_date && t.project_id !== 'inbox') || (t.labels || []).some((l) => l.toLowerCase() === ANYTIME_TAG);
+
+// ---- habits: categories, their colours (checked for colour blindness) and the icons to choose from
+export const HABIT_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
+export const HABIT_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // for own categories
+export const HABIT_ICONS = ['habits', 'shoe', 'dumbbell', 'heart', 'drink', 'pill', 'drop', 'scale', 'reader', 'anytime', 'moon', 'sunrise', 'target', 'clock', 'spark', 'cup'];
+/** [name, colour] of a category: as it already exists, else with the first colour that is still free. */
+export function habitCategory(category, habits) {
+  const cats = new Map(HABIT_CATS);
+  for (const h of habits) if (h.category) cats.set(h.category, h.color);
+  const known = [...cats].find(([k]) => k.toLowerCase() === String(category).trim().toLowerCase());
+  return known || [String(category).trim(), HABIT_MORE.find((c) => ![...cats.values()].includes(c)) || HABIT_MORE[0]];
+}

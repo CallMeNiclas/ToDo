@@ -1,9 +1,8 @@
 // Habits: rules, streaks, goal history, focus time, reminders, suggestions, statistics. Runs on an in-memory
 // SQLite with the real migrations – no server needed:  node scripts/test-habits.mjs
-import { DatabaseSync } from 'node:sqlite';
 import { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { testEnv } from './lib/db.mjs';
 import * as H from '../src/habits.js';
 import * as R from '../public/js/habits.js';
 import { focusAction, focusCron } from '../src/focus.js';
@@ -14,20 +13,7 @@ import { createTask, updateTask, completeTask } from '../src/tasks.js';
 const at = (iso) => mock.timers.setTime(Date.parse(iso));
 mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T08:00:00Z') });
 
-const db = new DatabaseSync(':memory:');
-const dir = new URL('../migrations/', import.meta.url);
-for (const f of readdirSync(dir).sort()) db.exec(readFileSync(new URL(f, dir), 'utf8'));
-class Stmt {
-  constructor(sql, args = []) { this.sql = sql; this.args = args; }
-  bind(...a) { return new Stmt(this.sql, a.map((x) => (x === undefined ? null : typeof x === 'boolean' ? +x : x))); }
-  async all() { return { results: db.prepare(this.sql).all(...this.args).map((r) => ({ ...r })) }; }
-  async first() { return (await this.all()).results[0] || null; }
-  async run() { const r = db.prepare(this.sql).run(...this.args); return { meta: { changes: Number(r.changes) } }; }
-}
-const env = {
-  TIMEZONE: 'Europe/Berlin', OWNER_EMAIL: 'test@example.com',
-  DB: { prepare: (s) => new Stmt(s), batch: async (l) => { const o = []; for (const s of l) o.push(/^\s*SELECT/i.test(s.sql) ? await s.all() : await s.run()); return o; } },
-};
+const { db, env } = testEnv();
 const sent = [];
 const deliver = async (_e, m) => { sent.push(m); return { devices: 1, ok: 1, gone: 0, retryable: 0, errors: [] }; };
 const log = async () => {};

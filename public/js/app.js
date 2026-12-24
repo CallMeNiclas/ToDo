@@ -1,6 +1,6 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
-import { top3 as pickTop3, TOP_N } from './top3.js';
+import { topTasks, TOP_NAME, isAnytime, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
 import { art, leaf } from './icons.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
@@ -127,7 +127,7 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
-    top3: b.top3 || null, liveTask: b.liveTask || null, habits: b.habits || [],
+    liveTask: b.liveTask || null, habits: b.habits || [],
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
   for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
@@ -503,7 +503,6 @@ function evColor(e) {
 }
 const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
 
-const topList = () => pickTop3(S.tasks, S.today, S.top3);
 const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats', 'anytime', 'settings', 'habits'];
 let drawnWide = false; // layout of the last render, checked on resize
 /** Cards in two columns on a wide window, otherwise one below the other in the given order. parts: [html, column] */
@@ -523,7 +522,7 @@ function balanced(cards) {
 /** Days alternate between left and right. */
 const zigzag = (cards) => two(cards.map((html, i) => [html, i % 2]));
 function viewToday() {
-  const tops = topList().map((x) => x.task);
+  const tops = topTasks(S.tasks, S.today);
   const topIds = new Set(tops.map((t) => t.id));
   const all = top().filter(keepIn(isToday));
   const list = tagFiltered(all).filter((t) => !topIds.has(t.id));
@@ -543,7 +542,7 @@ function viewToday() {
     const n = [tops, free].filter((x) => x.length).length;
     html += two([
       [habitTile(), 0],
-      [tops.length && secCard('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), { cls: ' top3' }), 0],
+      [tops.length && secCard('pin', TOP_NAME, 'für heute', rows(tops, { inToday: true }), { cls: ' tops' }), 0],
       [plan.length && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' }), 1],
       [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !plan.length && n > 1 ? 1 : 0],
       [!day.length && !eve.length && !tops.length && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
@@ -693,17 +692,17 @@ function viewUpcoming() {
 }
 
 function groupedByProject(list, opts) {
-  const cards = [], card = (href, icon, name, note, ts, o) => cards.push([`<div class="sec crd"><a class="sec-h" href="${href}">${icon}<span>${esc(name)}</span><span class="meta">${note}${ts.length}${ic('right')}</span></a>${rows(bySort(ts), o)}</div>`, ts.length + 1, href]);
+  const cards = [], card = (href, icon, area, name, ts, o) => cards.push([`<div class="sec crd"><a class="sec-h" href="${href}">${icon}<span>${area ? `<small>${esc(area)} ›</small> ` : ''}${esc(name)}</span><span class="meta">${ts.length}${ic('right')}</span></a>${rows(bySort(ts), o)}</div>`, ts.length + 1, href]);
   const loose = list.filter((t) => t.project_id === 'inbox');
-  if (loose.length) card('#/inbox', li('inbox'), 'Inbox', '', loose, opts);
+  if (loose.length) card('#/inbox', li('inbox'), '', 'Inbox', loose, opts);
   for (const p of [...projectsIn(null), ...areas().flatMap((a) => [a, ...projectsIn(a.id)])]) {
     const ts = list.filter((t) => t.project_id === p.id), a = p.parent_id && project(p.parent_id);
-    if (ts.length) card(`#/${p.is_main ? 'area' : 'project'}/${p.id}`, p.is_main ? li('areaOpen') : nic(p), p.name, a ? `${esc(a.name)} · ` : '', ts, { ...opts, showProject: false });
+    if (ts.length) card(`#/${p.is_main ? 'area' : 'project'}/${p.id}`, p.is_main ? li('areaOpen') : nic(p), a ? a.name : '', p.name, ts, { ...opts, showProject: false });
   }
   return balanced(cards);
 }
 function viewAnytime() {
-  const all = top().filter((t) => !t.someday && t.project_id !== 'inbox');
+  const all = top().filter(keepIn(isAnytime));
   const list = tagFiltered(all);
   page(header(li('anytime'), 'Jederzeit') + tagBar(all) + (list.length ? groupedByProject(list, { star: true }) : emptyState('layers', 'var(--teal)', 'Keine Aufgaben')));
 }
@@ -862,7 +861,7 @@ function cardHtml(t) {
 }
 // ---------------------------------------------------------------- task details: fields, order (setting detail_order)
 const DETAILS = {
-  prio: ['flag', 'Priorität'], top: ['pin', 'Top 3'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
+  prio: ['flag', 'Priorität'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
   duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['clip', 'Checkliste'], place: ['place', 'Ort'],
   list: ['areaShut', 'Liste'], focus: ['focus', 'Fokus'],
 };
@@ -1373,7 +1372,6 @@ function openMore(t) {
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist"><span>${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}</span>${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
-    top: () => { const e = topList().find((x) => x.task.id === t.id); return sw('top', !!e, e && !e.pinned ? 'automatisch' : ''); },
     lock: () => sw('lock', S.liveTask === t.id),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus"><span>${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Starten'}</span>${ic('right', 'width:15px;height:15px')}</button>`),
   };
@@ -1419,12 +1417,6 @@ function openMore(t) {
     if (sub === 'tags') return openTags(t);
     if (sub === 'list') return openMove(t);
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
-    if (sub === 'top') {
-      const inTop = topList().some((x) => x.task.id === t.id);
-      try { S.top3 = await api('/top3', { method: 'POST', body: { action: inTop ? 'remove' : 'pin', task_id: t.id } }); } catch (err) { redraw(); return toast(err.message); }
-      toast(inTop ? 'Aus den Top 3 genommen' : '📌 In den Top 3');
-      render(); return redraw();
-    }
     if (sub === 'lock') {
       const on = S.liveTask === t.id;
       try { S.liveTask = (await api('/native/live-task', { method: 'POST', body: { task_id: on ? null : t.id } })).live?.task_id || null; } catch (err) { redraw(); return toast(err.message); }
@@ -1742,9 +1734,6 @@ function focusPicker() {
 }
 
 // ================================================================ habits (rules in habits.js, server in src/habits.js)
-const HAB_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
-const HAB_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // colours for own categories
-const HAB_ICONS = ['habits', 'shoe', 'dumbbell', 'heart', 'drink', 'pill', 'drop', 'scale', 'reader', 'anytime', 'moon', 'sunrise', 'target', 'clock', 'spark', 'cup'];
 const HAB_MIN = [5, 10, 15, 20, 25, 30, 45, 60, 90];
 const CK = '<svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.5L19 7.5"/></svg>';
 const habit = (id) => S.habits.find((h) => h.id === id);

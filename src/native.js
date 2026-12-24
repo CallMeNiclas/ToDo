@@ -8,7 +8,7 @@ import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { top3 } from '../public/js/top3.js';
+import { topTasks, TOP_NAME } from '../public/js/rules.js';
 import { listEvents } from './google.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
@@ -350,7 +350,7 @@ export async function widgetData(env) {
   const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
   const isEve = (t) => t.evening && t.due_date === today;
   const sort = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort;
-  const tops = top3(tasks, today, JSON.parse((await T.getSetting(env, 'top3')) || 'null')).map((x) => x.task);
+  const tops = topTasks(tasks, today);
   const topIds = new Set(tops.map((t) => t.id));
   const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
   const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
@@ -364,7 +364,7 @@ export async function widgetData(env) {
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
-    events,
+    events, top_name: TOP_NAME,
     tasks: ordered.slice(0, 30).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),

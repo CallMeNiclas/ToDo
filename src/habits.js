@@ -330,7 +330,8 @@ export function habitView(h, today) {
   return {
     id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,
     value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`,
-    reminders: h.times.length ? h.times : undefined,
+    reminders: h.times.length ? h.times : undefined, days: h.days.length ? h.days : undefined, focus_min: h.focus_min || undefined,
+    show_in_today: h.in_today ? undefined : false,
   };
 }
 export { habitState, weekStart };
