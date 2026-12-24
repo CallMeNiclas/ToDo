@@ -21,6 +21,7 @@ struct Look: DynamicProperty {
 
     var dark: Bool { scheme == .dark }
     var flat: Bool { mode != .fullColor }
+    var page: Color { dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
     var card: Color { flat ? .white.opacity(0.12) : dark ? Color(hex: 0x2c2c2e) : .white }
     var topCard: Color { flat ? .white.opacity(0.18) : dark ? Color(hex: 0x3d332d) : Color(hex: 0xfff0e0) }
     var track: Color { .primary.opacity(0.14) }
@@ -33,7 +34,7 @@ struct Look: DynamicProperty {
 /// Page colour behind the cards.
 struct PageBackground: View {
     var look = Look()
-    var body: some View { look.dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
+    var body: some View { look.page }
 }
 
 /// Same colours as the checkboxes in the app (P1 red, P2 orange, P3 blue, none grey).

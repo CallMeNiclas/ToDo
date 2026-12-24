@@ -394,10 +394,10 @@ function route() {
     S.route = r;
   }
   render();
-  if (r.name === 'habits' && r.arg) { // from a reminder: straight to entering the number
+  if (r.name === 'habits' && r.arg) { // from a reminder or the widget: straight to entering the number
     const h = habit(r.arg);
     history.replaceState(null, '', '#/habits'); S.route = { name: 'habits', arg: '' };
-    if (h?.kind === 'number' && !hst(h).done) openHabitLog(h);
+    if (h?.kind === 'number') openHabitLog(h);
   }
   if (!S.expanded) $('#main').scrollTop = 0;
   else if (!isMobile()) $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });

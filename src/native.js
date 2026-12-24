@@ -10,6 +10,7 @@ import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { topTasks, TOP_NAME, movedMark } from '../public/js/rules.js';
 import { listEvents } from './google.js';
+import { listHabits, widgetHabits, widgetChart } from './habits.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
@@ -206,11 +207,13 @@ export async function nativeAlert(env, { title, body, tag, path = '/', badge, pr
   return out;
 }
 
-/** Silent push: the app refreshes its widgets. Best effort, no logging. */
+/** Silent push: the app refreshes its widgets. Best effort, never fails; iOS allows only a few per hour. */
 export async function nativeRefreshWidgets(env) {
   if (!apnsConfigured(env)) return;
-  const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-  await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 } }, sandbox: d.apns_env === 'sandbox' })));
+  try {
+    const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
+    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 } }, sandbox: d.apns_env === 'sandbox' })));
+  } catch (e) { console.error('widgets', e); }
 }
 
 // ---------------------------------------------------------------- Live Activity (focus timer)
@@ -344,11 +347,12 @@ async function widgetEvents(env, today) {
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-  const [events, projects, tasks, settings, focusRaw, done, focusToday] = await Promise.all([
+  const [events, projects, tasks, settings, focusRaw, done, focusToday, habits] = await Promise.all([
     widgetEvents(env, today), T.listProjects(env),
     T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.completionsSince(env, startOfToday),
     env.DB.prepare('SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log WHERE ended_at >= ?')
       .bind(startOfToday).first(),
+    listHabits(env, today).catch((e) => { console.error('widget habits', e); return []; }),
   ]);
   const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
   const isEve = (t) => t.evening && t.due_date === today;
@@ -362,12 +366,14 @@ export async function widgetData(env) {
   let focus = null;
   if (st) {
     const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
-    focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, task_title: t?.title || null };
+    focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
   }
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
     events, top_name: TOP_NAME,
+    // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
+    habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
     tasks: ordered.slice(0, 30).map((t) => ({
       id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
       overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
