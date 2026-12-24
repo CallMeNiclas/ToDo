@@ -44,3 +44,6 @@ console.log('get_task:', JSON.stringify(await call('get_task', { id })).slice(0,
 console.log('update:', JSON.stringify(await call('update_tasks', { tasks: [{ id, when: 'today' }] })).slice(0, 150));
 console.log('complete:', JSON.stringify(await call('complete_tasks', { ids: [id] })).slice(0, 150));
 console.log('done:', JSON.stringify(await call('find_completed_tasks', {})).slice(0, 150));
+console.log('get_habits:', JSON.stringify(await call('get_habits', {})).slice(0, 300));
+console.log('log_habit:', JSON.stringify(await call('log_habit', { habit: 'schritte', value: 7000 })).slice(0, 200));
+console.log('overview habits:', (await call('get_overview', {})).habits?.length);

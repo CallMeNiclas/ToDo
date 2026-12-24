@@ -4,6 +4,7 @@
 // (found with a handful of Intl calls instead of one per row).
 import { localNow, offsetMin, zonedToUtc, addDays } from './time.js';
 import { getSetting, setSetting, InputError } from './tasks.js';
+import { habitStats, wrappedHabits } from './habits.js';
 
 const DAY = 86400000;
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
@@ -47,9 +48,10 @@ export const fmtDur = (sec) => {
   const m = Math.round(sec / 60);
   return m >= 60 ? `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}` : `${m} Min.`;
 };
-// Focus time per task; the current task title wins over the one logged (tasks can be renamed).
-const focusTasks = (cols = '') => `SELECT ${cols}f.task_id AS id, COALESCE(MAX(t.title), MAX(f.title), 'Gelöschte Aufgabe') AS title,
-  SUM(f.seconds) AS s, SUM(f.completed) AS r FROM focus_log f LEFT JOIN tasks t ON t.id = f.task_id`;
+// Focus time per task or habit; the current title wins over the one logged (both can be renamed).
+const FID = 'COALESCE(f.task_id, f.habit_id)';
+const focusTasks = (cols = '') => `SELECT ${cols}${FID} AS id, COALESCE(MAX(t.title), MAX(h.name), MAX(f.title), 'Gelöschte Aufgabe') AS title,
+  SUM(f.seconds) AS s, SUM(f.completed) AS r FROM focus_log f LEFT JOIN tasks t ON t.id = f.task_id LEFT JOIN habit_items h ON h.id = f.habit_id`;
 
 async function projectNames(env) {
   const { results } = await env.DB.prepare('SELECT id, name, color, parent_id, is_main FROM projects').all();
@@ -69,13 +71,14 @@ async function projectNames(env) {
 export async function getStats(env) {
   const segs = await segsFor(env);
   const L = localExpr(segs), LF = localExpr(segs, 'f.ended_at');
-  const [days, hours, months, fdays, ftasks, names] = await Promise.all([
+  const [days, hours, months, fdays, ftasks, names, habits] = await Promise.all([
     env.DB.prepare(`SELECT substr(${L}, 1, 10) AS d, COUNT(*) AS n FROM completions GROUP BY d ORDER BY d`).all(),
     env.DB.prepare(`SELECT CAST(substr(${L}, 12, 2) AS INTEGER) AS h, COUNT(*) AS n FROM completions GROUP BY h`).all(),
     env.DB.prepare(`SELECT substr(${L}, 1, 7) AS m, project_id AS p, COUNT(*) AS n FROM completions GROUP BY m, p`).all(),
     env.DB.prepare(`SELECT substr(${LF}, 1, 10) AS d, SUM(seconds) AS s, SUM(completed) AS r FROM focus_log f GROUP BY d ORDER BY d`).all(),
-    env.DB.prepare(`${focusTasks(`substr(${LF}, 1, 7) AS m, `)} GROUP BY m, f.task_id`).all(),
+    env.DB.prepare(`${focusTasks(`substr(${LF}, 1, 7) AS m, `)} GROUP BY m, ${FID}`).all(),
     projectNames(env),
+    habitStats(env),
   ]);
   const hourArr = Array(24).fill(0);
   for (const r of hours.results) hourArr[r.h] = r.n;
@@ -94,6 +97,7 @@ export async function getStats(env) {
       days: Object.fromEntries(fdays.results.map((r) => [r.d, [r.s, r.r]])),
       tasks: ftasks.results.map((r) => ({ m: r.m, id: r.id, title: r.id ? r.title : 'Ohne Aufgabe', s: r.s, r: r.r })),
     },
+    habits,
   };
 }
 
@@ -159,10 +163,10 @@ export async function getWrapped(env, ym) {
     q(`SELECT title, ${L} AS at FROM completions WHERE ${W} ORDER BY completed_at LIMIT 1`, from, to),
     q(`SELECT COALESCE(SUM(seconds), 0) AS s, COALESCE(SUM(completed), 0) AS r, COUNT(DISTINCT substr(${LF}, 1, 10)) AS days FROM focus_log f WHERE ${WF}`, from, to),
     q(`SELECT substr(${LF}, 1, 10) AS d, SUM(seconds) AS s FROM focus_log f WHERE ${WF} GROUP BY d ORDER BY s DESC LIMIT 1`, from, to),
-    q(`${focusTasks()} WHERE ${WF} AND f.task_id IS NOT NULL GROUP BY f.task_id ORDER BY s DESC LIMIT 3`, from, to),
+    q(`${focusTasks()} WHERE ${WF} AND ${FID} IS NOT NULL GROUP BY ${FID} ORDER BY s DESC LIMIT 3`, from, to),
     q(`SELECT COALESCE(SUM(seconds), 0) AS s FROM focus_log f WHERE ${WF}`, pFrom, from),
   ]);
-  const names = await projectNames(env);
+  const [names, habits] = await Promise.all([projectNames(env), habitStats(env)]);
   const s = sums.results[0] || {};
   const total = s.n || 0;
   const dayList = days.results;
@@ -203,6 +207,7 @@ export async function getWrapped(env, ym) {
     longest_wait: longest.results[0] && longest.results[0].age >= 7 ? longest.results[0] : null,
     first: first.results[0] ? { title: first.results[0].title, date: first.results[0].at.slice(0, 10) } : null,
     focus,
+    habits: wrappedHabits(habits, ym, today),
   };
 }
 

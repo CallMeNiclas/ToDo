@@ -2,10 +2,11 @@
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
 import { top3 as pickTop3, TOP_N } from './top3.js';
 import { art, leaf } from './icons.js';
+import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
 // ================================================================ state & helpers
 const S = {
-  tasks: [], projects: [], headings: [], filters: [], places: [], settings: {}, today: '', doneToday: 0,
+  tasks: [], projects: [], headings: [], filters: [], places: [], habits: [], settings: {}, today: '', doneToday: 0,
   google: false, vapid: '', email: '', route: { name: 'today' }, expanded: null, tagFilter: null, cal: new Map(),
 };
 const $ = (s, el = document) => el.querySelector(s);
@@ -67,7 +68,7 @@ Object.defineProperty(P, 'today', {
   get: () => `<rect x="2.5" y="2.8" width="19" height="18.7" rx="4" fill="#fff" stroke="rgba(0,0,0,.16)" stroke-width="1"/><path d="M2.5 6.8a4 4 0 0 1 4-4h11a4 4 0 0 1 4 4V8.8h-19z" style="fill:var(--red)" stroke="none"/><text x="12" y="19.1" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1c1c1e" stroke="none" font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">${Number(S.today.slice(8, 10)) || new Date().getDate()}</text>`,
 });
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
-const LISTS = { inbox: 'Inbox', overview: 'Overview', today: 'Heute', upcoming: 'Geplant', anytime: 'Jederzeit', logbook: 'Logbuch', stats: 'Statistik', focus: 'Fokus' };
+const LISTS = { inbox: 'Inbox', overview: 'Overview', today: 'Heute', upcoming: 'Geplant', anytime: 'Jederzeit', logbook: 'Logbuch', stats: 'Statistik', habits: 'Habits', focus: 'Fokus' };
 /** Icon of a list, for the menu, page headers and search. Areas: `areaOpen` / `areaShut`. */
 const li = (k) => (k === 'today' ? leaf(S.today) : art(k === 'stats' ? 'logbook' : k, S.today));
 function pie(color, done, total, size = 18) {
@@ -126,10 +127,11 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
-    top3: b.top3 || null, liveTask: b.liveTask || null,
+    top3: b.top3 || null, liveTask: b.liveTask || null, habits: b.habits || [],
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
   for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
+  for (const q of queue) if (q.op === 'habit' && habit(q.id)) setHabitDay(habit(q.id), q.day, q.value);
 }
 function markSynced(b) {
   net.lastSync = new Date().toISOString();
@@ -220,6 +222,7 @@ async function sync() {
       try {
         if (q.op === 'create') await api('/tasks', { method: 'POST', body: { ...q.input, id: q.id } });
         if (q.op === 'complete') await api(`/tasks/${q.id}/complete`, { method: 'POST' });
+        if (q.op === 'habit') await api(`/habits/${q.id}/log`, { method: 'POST', body: { day: q.day, value: q.value } });
         sent++;
       } catch (e) {
         if (e instanceof OfflineError) break;
@@ -373,7 +376,7 @@ function parseRoute() {
   if (!name) return { name: isMobile() ? 'home' : 'today' };
   if (name === 'task' && arg) return { name: 'task', id: arg };
   if (name === 'someday') return { name: 'anytime' };
-  if (['home', 'overview', 'inbox', 'today', 'upcoming', 'anytime', 'logbook', 'stats', 'settings', 'focus'].includes(name)) return { name, arg };
+  if (['home', 'overview', 'inbox', 'today', 'upcoming', 'anytime', 'logbook', 'stats', 'settings', 'focus', 'habits'].includes(name)) return { name, arg };
   if (name === 'wrapped' && /^\d{4}-\d{2}$/.test(arg)) return { name, arg };
   if (['project', 'area', 'tag', 'filter'].includes(name) && arg) return { name, arg };
   return { name: 'today' };
@@ -391,6 +394,11 @@ function route() {
     S.route = r;
   }
   render();
+  if (r.name === 'habits' && r.arg) { // from a reminder: straight to entering the number
+    const h = habit(r.arg);
+    history.replaceState(null, '', '#/habits'); S.route = { name: 'habits', arg: '' };
+    if (h?.kind === 'number' && !hst(h).done) openHabitLog(h);
+  }
   if (!S.expanded) $('#main').scrollTop = 0;
   else if (!isMobile()) $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });
 }
@@ -407,7 +415,7 @@ function render() {
   $('#page').classList.toggle('ov-page', r.name === 'overview');
   $('#page').classList.toggle('wide', TWO_COLS.includes(r.name));
   drawnWide = isWide();
-  const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
+  const views = { home: () => {}, overview: viewOverview, inbox: viewInbox, today: viewToday, upcoming: viewUpcoming, anytime: viewAnytime, logbook: viewLogbook, project: () => viewProject(r.arg), area: () => viewArea(r.arg), tag: () => viewTag(r.arg), filter: () => viewFilter(r.arg), settings: viewSettings, stats: viewStats, habits: viewHabits, focus: viewFocus, wrapped: () => { viewStats(); openWrapped(r.arg); } };
   const fst = S.focus;
   $('#topbar').innerHTML = `<button class="back" data-nav="#/home">${ic('left')}Listen</button><span class="sp"></span>${fst && r.name !== 'focus' ? `<a class="fchip${fst.phase === 'focus' ? '' : ' brk'}${fst.status === 'running' ? '' : ' idle'}" href="#/focus">${ic(fst.status === 'paused' ? 'pause' : 'timer')}<span data-ftime>${clock(fLeft(fst))}</span></a>` : ''}<span data-sync></span>`;
   (views[r.name] || viewToday)();
@@ -444,7 +452,7 @@ function renderSide() {
   let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}${item('overview')}</div>
     <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}</div>
-    <div class="nav-group">${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${li('focus')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
+    <div class="nav-group">${item('habits', openHabits())}${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${li('focus')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
     <div class="nav-group">${projectsIn(null).map((p) => projItem(p)).join('')}</div>`;
   for (const a of areas()) {
     const kids = projectsIn(a.id), shut = !kids.length || folded().includes(a.id);
@@ -496,7 +504,7 @@ function evColor(e) {
 const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
 
 const topList = () => pickTop3(S.tasks, S.today, S.top3);
-const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats', 'anytime', 'settings'];
+const TWO_COLS = ['today', 'upcoming', 'logbook', 'stats', 'anytime', 'settings', 'habits'];
 let drawnWide = false; // layout of the last render, checked on resize
 /** Cards in two columns on a wide window, otherwise one below the other in the given order. parts: [html, column] */
 function two(parts) {
@@ -534,6 +542,7 @@ function viewToday() {
     // two columns: tasks on the left, the plan on the right; without a plan the task cards share the space
     const n = [tops, free].filter((x) => x.length).length;
     html += two([
+      [habitTile(), 0],
       [tops.length && secCard('pin', `Top ${TOP_N}`, 'für heute', rows(tops, { inToday: true }), { cls: ' top3' }), 0],
       [plan.length && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' }), 1],
       [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !plan.length && n > 1 ? 1 : 0],
@@ -1550,7 +1559,9 @@ function viewFocus() {
   const prog = !st || status === 'ready' ? 0 : 1 - sec / st.duration;
   const meta = (x) => esc(x.project_id && x.project_id !== 'inbox' ? projectPath(x.project_id) : 'Inbox');
   let task;
-  if (!work && st) task = t ? `<div class="f-next">Danach weiter mit <b>${esc(t.title)}</b></div>` : '<div class="f-next">Kurz durchatmen 🌿</div>';
+  const hb = st?.habit_id ? habit(st.habit_id) : null;
+  if (st?.habit_id) task = `<div class="f-task f-hab">${hb ? habArt(hb) : art('habits', S.today)}<span class="f-task-t"><span class="t">${esc(hb?.name || 'Habit')}</span><span class="m">${hb?.kind === 'focus' ? `Ziel ${goalOn(hb, S.today)} Min.` : 'zählt, wenn der Timer durch ist'}</span></span></div>`;
+  else if (!work && st) task = t ? `<div class="f-next">Danach weiter mit <b>${esc(t.title)}</b></div>` : '<div class="f-next">Kurz durchatmen 🌿</div>';
   else if (t) task = `<div class="f-task"><button class="f-done" data-fact="done" aria-label="Aufgabe erledigt">${ic('check')}</button><button class="f-task-t" data-fact="pick"><span class="t">${esc(t.title)}</span><span class="m">${meta(t)}${info?.task?.seconds ? ` · bisher ${fmtFocus(info.task.seconds)}` : ''}</span></button></div>`;
   else if (taskId) task = `<button class="f-pick" data-fact="pick">✓ Erledigt – nächste Aufgabe wählen</button>`;
   else task = `<button class="f-pick" data-fact="pick">${ic('plus')}Woran arbeitest du?</button>`;
@@ -1562,17 +1573,17 @@ function viewFocus() {
       <div class="f-ctrls">${btn('start', 'play', 'Fokus starten', 'primary')}</div>`;
   } else {
     const main = status === 'running' ? btn('pause', 'pause', 'Pause', 'primary') : status === 'paused' ? btn('resume', 'play', 'Weiter', 'primary') : btn('start', 'play', work ? 'Runde starten' : 'Pause starten', 'primary');
-    const skip = status === 'ready' && work ? '<div class="f-ctl ghost"></div>' : btn('skip', 'skip', work ? 'Runde beenden' : 'Pause überspringen');
+    const skip = st.habit_id || (status === 'ready' && work) ? '<div class="f-ctl ghost"></div>' : btn('skip', 'skip', work ? 'Runde beenden' : 'Pause überspringen');
     ctrls = `<div class="f-ctrls">${btn('stop', 'stop', 'Stopp')}${main}${skip}</div>`;
   }
   const today = info?.today;
   page(`<div class="focus ${work ? 'f-work' : 'f-break'} f-${status}" id="focus">
-    <div class="f-top"><button class="f-icon" data-fact="close" aria-label="Schließen">${ic('down')}</button><span class="f-title">${work ? `Runde ${round} von ${every}` : FOCUS_PHASE[phase]}</span><button class="f-icon" data-nav="#/settings" aria-label="Fokus-Einstellungen">${ic('gear')}</button></div>
+    <div class="f-top"><button class="f-icon" data-fact="close" aria-label="Schließen">${ic('down')}</button><span class="f-title">${st?.habit_id ? 'Habit' : work ? `Runde ${round} von ${every}` : FOCUS_PHASE[phase]}</span><button class="f-icon" data-nav="#/settings" aria-label="Fokus-Einstellungen">${ic('gear')}</button></div>
     <div class="f-mid">
       ${task}
       <div class="f-ring"><svg viewBox="0 0 260 260"><defs><linearGradient id="f-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc24a"/><stop offset="1" stop-color="#ff6a00"/></linearGradient></defs>
         <circle class="f-track" cx="130" cy="130" r="120"/><circle class="f-prog" id="f-prog" cx="130" cy="130" r="120" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C * (1 - prog)}" transform="rotate(-90 130 130)"/></svg>
-        <div class="f-center"><div class="f-label">${label}</div><div class="f-time" data-ftime>${clock(sec)}</div><div class="f-dots">${dots}</div></div></div>
+        <div class="f-center"><div class="f-label">${label}</div><div class="f-time" data-ftime>${clock(sec)}</div><div class="f-dots">${st?.habit_id ? '' : dots}</div></div></div>
       ${ctrls}
     </div>
     <div class="f-sum">${today ? `Heute: ${today.rounds} ${today.rounds === 1 ? 'Runde' : 'Runden'} · ${fmtFocus(today.seconds)} Fokus` : '&nbsp;'}</div>
@@ -1588,11 +1599,21 @@ async function loadFocusInfo() {
   } catch { /* offline */ }
 }
 function applyFocus(r) {
+  const hab = S.focus?.habit_id;
+  if (hab && hab !== r.state?.habit_id) habitFocusOver(hab);
   S.focus = r.state;
   S.focusSkew = r.now - Date.now();
   S.focusInfo = { today: r.today, task: r.task, at: Date.now() };
   if (S.focus) S.focusTask = null;
   render();
+}
+/** The timer of a habit ended: fetch what it counted, back to the habits once it is done. */
+async function habitFocusOver(id) {
+  const was = habit(id) && hst(habit(id)).done;
+  try { S.habits = (await api('/habits')).habits; } catch { return; }
+  const h = habit(id);
+  if (h && !was && hst(h).done) { toast(`🎉 ${h.name} geschafft${hst(h).streak > 1 ? ` · ${streakText(h, hst(h).streak)} in Folge` : ''}`); if (S.route.name === 'focus') return go('#/habits'); }
+  if (!$('.scrim') && !S.expanded) render();
 }
 let fTimer = null, fBusy = false, actx = null, wakeLock = null;
 function focusTick() {
@@ -1718,6 +1739,473 @@ function focusPicker() {
   box.addEventListener('click', (e) => { const b = e.target.closest('[data-fi]'); if (b) pick(items[Number(b.dataset.fi)]); });
   draw();
   if (!isMobile()) setTimeout(() => inp.focus(), 30);
+}
+
+// ================================================================ habits (rules in habits.js, server in src/habits.js)
+const HAB_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
+const HAB_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // colours for own categories
+const HAB_ICONS = ['habits', 'shoe', 'dumbbell', 'heart', 'drink', 'pill', 'drop', 'scale', 'reader', 'anytime', 'moon', 'sunrise', 'target', 'clock', 'spark', 'cup'];
+const HAB_MIN = [5, 10, 15, 20, 25, 30, 45, 60, 90];
+const CK = '<svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.5L19 7.5"/></svg>';
+const habit = (id) => S.habits.find((h) => h.id === id);
+const hst = (h) => habitState(h, S.today);
+const habArt = (h) => art(HAB_ICONS.includes(h.icon) ? h.icon : 'habits', S.today);
+const habUnit = (h) => (h.kind === 'focus' ? 'Min.' : h.unit && h.unit !== h.name ? h.unit : '');
+const dMon = (d) => fmtDate(d).split(', ')[1]; // 24. Dez.
+const nfd = (n) => Number(n).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+/** Short goal on a chart line: 8k, 10, 2×. */
+const goalShort = (h, g) => (h.kind === 'check' ? `${g}×` : g >= 1000 ? nfd(Math.round(g / 100) / 10) + 'k' : nfd(g));
+const streakText = (h, n) => `${n} ${h.period === 'week' ? (n === 1 ? 'Woche' : 'Wochen') : n === 1 ? 'Tag' : 'Tage'}`;
+const habRuns = (h) => S.focus?.habit_id === h.id;
+/** In the „Heute“ card: daily ones; weekly ones until the week's goal was reached on an earlier day, with fixed weekdays from the first of them on. */
+const todayHabits = () => S.habits.filter((h) => { if (!h.in_today) return false; if (h.period === 'day') return true; const s = hst(h); return s.dayValue > 0 || (!s.done && (!h.days.length || isoWeekday(S.today) >= h.days[0])); });
+/** Nothing left to do today: goal reached, or a weekly habit ticked for today. */
+const habDone = (h, s = hst(h)) => s.done || (h.period === 'week' && h.kind === 'check' && s.dayValue > 0);
+const openHabits = () => S.habits.filter((h) => h.period === 'day' && !hst(h).done).length;
+
+function habSub(h, s) {
+  if (habRuns(h)) return `läuft · <span data-ftime>${clock(fLeft(S.focus))}</span>`;
+  const week = h.period === 'week';
+  if (h.kind === 'check') return week ? `Woche: ${s.value}/${s.goal}` : s.done ? `erledigt${s.at ? ' ' + timeOf(s.at) : ''}` : h.focus_min ? `${h.focus_min} Min. Fokus` : 'offen';
+  if (!s.goal) return s.done ? `${nfd(week ? s.value : s.dayValue)}${habUnit(h) ? ' ' + esc(habUnit(h)) : ''}` : week ? 'diese Woche' : 'offen';
+  if (s.done) return h.kind === 'number' ? `${nfd(s.value)} geschafft` : `erledigt${s.at ? ' ' + timeOf(s.at) : ''}`;
+  return `noch ${nfd(h.kind === 'focus' ? Math.ceil(s.left) : s.left)}${h.kind === 'focus' ? ' Min.' : ''}`;
+}
+function habRing(h, s) {
+  const r = 21, c = 2 * Math.PI * r, done = habDone(h, s), p = done && s.done ? 1 : s.goal ? Math.min(1, s.value / s.goal) : s.done ? 1 : 0;
+  return `<span class="hab-r"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="${r}"/>${p ? `<circle class="on" cx="24" cy="24" r="${r}" stroke-dasharray="${p * c} ${c}" transform="rotate(-90 24 24)"/>` : ''}</svg>${habArt(h)}${done ? `<b>${CK}</b>` : ''}</span>`;
+}
+/** Card on top of „Heute“; one line once everything is done. */
+function habitTile() {
+  const list = todayHabits();
+  if (!list.length || S.tagFilter) return '';
+  const st = list.map((h) => [h, hst(h)]), n = st.filter(([h, s]) => habDone(h, s)).length;
+  const head = (note, mini = '') => `<a href="#/habits" class="sec-h">${art('habits', S.today)}Habits${mini}<span class="meta">${note}${ic('right')}</span></a>`;
+  if (n === list.length) return `<div class="sec crd hab-all">${head(n > 3 ? `alle ${n} geschafft` : 'alle geschafft', `<span class="hab-min">${list.slice(0, 3).map((h) => `<i style="--c:${esc(h.color)}">${habArt(h)}<b>${CK}</b></i>`).join('')}</span>`)}</div>`;
+  return `<div class="sec crd habs">${head(`${n} von ${list.length}`)}<div class="hab-g${list.length === 1 ? ' one' : ''}">${st.map(([h, s]) => `<button class="hab${habDone(h, s) ? ' done' : ''}" style="--c:${esc(h.color)}" data-hab="${h.id}">${habRing(h, s)}<span class="hab-t"><b>${esc(h.name)}</b><small>${habSub(h, s)}</small></span></button>`).join('')}</div></div>`;
+}
+/** Tap on a habit: tick, enter the value or start the focus timer. */
+function habitTap(id) {
+  const h = habit(id);
+  if (!h) return;
+  const s = hst(h);
+  if (h.kind === 'number') return openHabitLog(h);
+  if (h.kind === 'focus') return s.done ? go('#/habits') : habitFocus(id);
+  return habitLog(id, s.dayValue ? 0 : 1);
+}
+async function habitFocus(id) {
+  if (habRuns(habit(id))) return go('#/focus');
+  if (await focusDo('start', { habit_id: id })) go('#/focus');
+}
+
+const putHabit = (h) => { const i = S.habits.findIndex((x) => x.id === h.id); if (i < 0) S.habits.push(h); else S.habits[i] = h; };
+function setHabitDay(h, day, value) {
+  if (value > 0) h.log[day] = [value, h.log[day]?.[1] || (day === S.today ? new Date().toISOString() : null)]; else delete h.log[day];
+}
+/** Enters a day's value: shown at once, saved after; without a connection it waits in the queue. */
+async function habitLog(id, value, day = S.today) {
+  const h = habit(id), before = h.log[day], was = periodState(h, periodOf(h, day)).done;
+  setHabitDay(h, day, value);
+  render();
+  let done = false;
+  try {
+    const r = await api(`/habits/${id}/log`, { method: 'POST', body: { day, value } });
+    putHabit(r); store.set('stats', null);
+    done = !was && periodState(r, periodOf(r, day)).done;
+    render();
+  } catch (e) {
+    if (e instanceof OfflineError) {
+      queue = [...queue.filter((q) => !(q.op === 'habit' && q.id === id && q.day === day)), { op: 'habit', id, day, value }];
+      saveQueue(); renderSync();
+    } else {
+      if (before) h.log[day] = before; else delete h.log[day];
+      render(); return toast(e.message);
+    }
+  }
+  const n = hst(habit(id)).streak, when = day === S.today ? '' : ` · ${relShort(day)}`;
+  const text = done ? `🎉 ${h.name} geschafft${n > 1 ? ` · ${streakText(h, n)} in Folge` : when}` : h.kind === 'check' ? (value ? `${h.name} erledigt${when}` : `${h.name} wieder offen${when}`) : value ? `${h.name}: ${nfd(value)}${habUnit(h) ? ' ' + habUnit(h) : ''}${when}` : `${h.name}: Eintrag gelöscht${when}`;
+  toast(text, 'Rückgängig', () => habitLog(id, before?.[0] || 0, day));
+}
+
+/** Sheet to enter a number (today or an earlier day). */
+function openHabitLog(h, day = S.today) {
+  const cur = h.log[day]?.[0] || 0, goal = h.period === 'day' ? goalOn(h, day) : 0, unit = habUnit(h) || (h.kind === 'number' ? h.unit : '');
+  const step = goal ? [500, 250, 100, 50, 25, 10, 5, 2, 1].find((x) => x <= goal / 12) || 0 : 0; // 8.000 → + 500 / 1.000 / 2.000
+  const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${esc(h.name)}</b><small>${day === S.today ? 'Heute' : esc(relShort(day))}${goal ? ` · Ziel ${nfd(goal)}` : ''}</small></div></div>
+    <div class="hl-in"><input id="hl-v" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="${cur ? nfd(cur) : '0'}" aria-label="${esc(h.name)}: Stand">${unit ? `<span>${esc(unit)}</span>` : ''}</div>
+    <div class="hl-note" id="hl-n"></div>
+    ${step ? `<div class="hl-add">${[1, 2, 4].map((k) => `<button class="c-chip" data-plus="${k * step}">+ ${nfd(k * step)}</button>`).join('')}${cur < goal ? '<button class="c-chip" data-goal>Ziel erreicht</button>' : ''}</div>` : ''}
+    <div class="hl-foot">${cur ? '<button class="btn danger" data-clear>Löschen</button>' : '<button class="btn" data-close>Abbrechen</button>'}<button class="btn blue" data-ok>Sichern</button></div>`, { wide: true });
+  el.classList.add('hl');
+  const inp = $('#hl-v', el), note = $('#hl-n', el);
+  const val = () => { const s = inp.value.trim().replace(/\s/g, ''); if (!s) return null; const n = +(/^\d{1,3}(\.\d{3})+(,\d*)?$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+  const draw = () => {
+    const v = val(), n = v ?? cur;
+    note.textContent = Number.isNaN(v) ? 'Bitte eine Zahl eingeben' : !goal ? (cur && v === null ? `Letzter Stand: ${nfd(cur)}` : '') : n >= goal ? 'Ziel erreicht 🎉' : `${v === null && cur ? `Letzter Stand: ${nfd(cur)} · ` : ''}noch ${nfd(goal - n)}`;
+  };
+  const save = () => { const v = val(); if (v === null) return closePop(); if (Number.isNaN(v)) return draw(); closePop(); if (v !== cur) habitLog(h.id, v, day); };
+  inp.addEventListener('input', draw);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  el.addEventListener('click', (e) => {
+    const plus = e.target.closest('[data-plus]');
+    if (plus) { inp.value = nfd((val() || cur) + +plus.dataset.plus); return draw(); }
+    if (e.target.closest('[data-goal]')) { inp.value = nfd(goal); return draw(); }
+    if (e.target.closest('[data-clear]')) { closePop(); return habitLog(h.id, 0, day); }
+    if (e.target.closest('[data-close]')) return closePop();
+    if (e.target.closest('[data-ok]')) save();
+  });
+  draw();
+  inp.focus();
+}
+/** The seven days of a week, to correct entries of a weekly habit. */
+function openHabitWeek(h, start) {
+  const end = addDays(start, 6);
+  const draw = () => `<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${esc(h.name)}</b><small>KW ${isoWeek(start)} · ${dMon(start)} – ${dMon(end)}</small></div></div>
+    <div class="d7 wk7" style="--c:${esc(h.color)}">${[...Array(7)].map((_, i) => { const d = addDays(start, i), v = h.log[d]?.[0] || 0; return `<button data-wd="${d}" ${d > S.today ? 'disabled' : ''} aria-label="${WDL[i + 1]}${v ? ', eingetragen' : ''}"><i class="${v ? 'on' : d > S.today ? 'fut' : ''}">${v ? (h.kind === 'check' ? CK : nfd(v)) : ''}</i><span class="${d === S.today ? 'on' : ''}">${WD[i + 1]}</span></button>`; }).join('')}</div>
+    <div class="hl-foot"><button class="btn blue" data-close>Fertig</button></div>`;
+  const el = pop(draw(), { wide: true });
+  el.classList.add('hl');
+  el.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-close]')) return closePop();
+    const b = e.target.closest('[data-wd]');
+    if (!b) return;
+    if (h.kind !== 'check') return openHabitLog(h, b.dataset.wd);
+    const p = habitLog(h.id, h.log[b.dataset.wd]?.[0] ? 0 : 1, b.dataset.wd);
+    el.innerHTML = draw();
+    await p; h = habit(h.id); if (el.isConnected) el.innerHTML = draw();
+  });
+}
+
+// ---- the page
+const barLabel = (h, p) => (h.period === 'week' ? `KW ${isoWeek(p.start)}` : WD[isoWeekday(p.start)]);
+const barTitle = (h, p) => `${h.period === 'week' ? barLabel(h, p) : relShort(p.start)}: ${nfd(p.value)}${habUnit(h) ? ' ' + esc(habUnit(h)) : ''}`;
+/** Bars per day or week with the goal as a dashed line; pale = goal missed. */
+function habitBars(h, list = lastPeriods(h, S.today, h.period === 'week' ? 5 : 7)) {
+  const goal = list.at(-1)?.goal;
+  if (!goal) return habitLine(h, list);
+  const week = h.period === 'week', H = week ? 52 : 60, top = Math.max(...list.map((p) => p.value), ...list.map((p) => p.goal)) * 1.12;
+  return `<div class="b7${week ? ' wkb' : ''}" style="--h:${H}px;--c:${esc(h.color)}"><div class="goal" style="bottom:${20 + (goal / top) * H}px"><span>${goalShort(h, goal)}</span></div>${list.map((p) => `<button data-hday="${h.id}|${p.start}" title="${barTitle(h, p)}" aria-label="${barTitle(h, p)}">${week && p.current && p.value ? `<em>${nfd(p.value)}</em>` : ''}<i class="${p.done ? '' : 'low'}" style="height:${p.value ? Math.max(3, (p.value / top) * H) : 0}px"></i><span class="${p.current ? 'on' : ''}">${barLabel(h, p)}</span></button>`).join('')}</div>`;
+}
+/** Numbers without a goal (weight …): what matters is the change, so a line with the values on it. */
+function habitLine(h, list) {
+  const H = 64, vals = list.map((p) => p.value).filter(Boolean), min = Math.min(...vals), span = Math.max(...vals) - min;
+  const y = (v) => (span ? 12 + ((v - min) / span) * (H - 32) : (H - 20) / 2);
+  const pts = list.map((p, i) => (p.value ? `${i + .5},${H - y(p.value)}` : '')).filter(Boolean).join(' ');
+  return `<div class="b7 ln" style="--h:${H}px;--c:${esc(h.color)}"><svg viewBox="0 0 ${list.length} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>${list.map((p) => `<button data-hday="${h.id}|${p.start}" title="${barTitle(h, p)}" aria-label="${barTitle(h, p)}">${p.value ? `<i style="bottom:${20 + y(p.value)}px"></i><em style="bottom:${28 + y(p.value)}px">${nfd(p.value)}</em>` : ''}<span class="${p.current ? 'on' : ''}">${barLabel(h, p)}</span></button>`).join('')}</div>`;
+}
+function habitDots(h) {
+  return `<div class="d7">${lastPeriods(h, S.today, 7).map((p) => `<button data-hday="${h.id}|${p.start}" aria-label="${relShort(p.start)}: ${p.done ? 'geschafft' : 'offen'}"><i class="${p.done ? 'on' : p.current ? 'now' : p.off ? 'off' : ''}">${p.done ? CK : ''}</i><span class="${p.current ? 'on' : ''}">${WD[isoWeekday(p.start)]}</span></button>`).join('')}</div>`;
+}
+/** Next reminder today, only while there is something to do. */
+function nextReminder(h, s) {
+  if (habDone(h, s) || (h.days.length && !h.days.includes(isoWeekday(S.today)))) return '';
+  const t = h.times.find((x) => x > nowHM());
+  return t ? `<span>${ic('bell')}nächste ${t}</span>` : '';
+}
+function habitCard(h) {
+  const s = hst(h), week = h.period === 'week', num = h.kind === 'number', unit = habUnit(h);
+  const what = week ? (num && !s.goal ? '1× pro Woche' : `${nfd(s.value)} von ${nfd(s.goal)}${h.kind === 'focus' ? ' Min.' : ''} diese Woche`)
+    : h.kind === 'focus' ? `${s.value && !s.done ? `${nfd(Math.floor(s.value))} von ` : ''}${s.goal} Min. Fokus` : h.kind === 'check' ? (s.done ? habSub(h, s) : h.focus_min ? `${h.focus_min} Min. Fokus` : '') : '';
+  const sub = [week ? '' : esc(h.category), habRuns(h) ? habSub(h, s) : what].filter(Boolean).join(' · ') || esc(h.category);
+  const start = `<button class="btn blue hc-go" data-hfocus="${h.id}">${ic(habRuns(h) ? 'timer' : 'play')}${habRuns(h) ? 'Läuft' : 'Start'}</button>`;
+  const ticked = week ? s.dayValue > 0 : s.done;
+  const right = num ? '' : h.kind === 'focus' ? (s.done ? `<span class="hc-tick on" aria-label="geschafft">${CK}</span>` : start)
+    : `${h.focus_min && !ticked ? start : ''}<button class="hc-tick${ticked ? ' on' : ''}" data-hab="${h.id}" aria-pressed="${ticked}" aria-label="${esc(h.name)} abhaken">${ticked ? CK : ''}</button>`;
+  let body = '';
+  if (num) {
+    const last = Object.keys(h.log).sort().at(-1);
+    body = `<div class="hc-big"><b>${s.goal ? nfd(s.value) : last ? nfd(h.log[last][0]) : '–'}</b><span>${s.goal ? `von ${nfd(s.goal)}${unit ? ' ' + esc(unit) : ''}` : [esc(unit), last && (last === S.today ? 'heute' : relShort(last))].filter(Boolean).join(' · ')}</span>${h.focus_min && !s.done ? start : ''}<button class="btn blue" data-hab="${h.id}">${s.goal ? 'Stand eintragen' : 'Eintragen'}</button></div>`;
+    if (s.goal) body += `<div class="hc-bar"><i style="width:${Math.min(100, (s.value / s.goal) * 100)}%"></i></div>`;
+  }
+  body += week || num ? habitBars(h) : habitDots(h);
+  const past = lastPeriods(h, S.today, week ? 5 : 7).filter((p) => p.value && (!p.current || p.done));
+  const avg = num && past.length > 1 ? `${week ? '5 Wochen' : '7 Tage'} · Ø ${nfd(past.reduce((a, p) => a + p.value, 0) / past.length >= 100 ? Math.round(past.reduce((a, p) => a + p.value, 0) / past.length) : Math.round(past.reduce((a, p) => a + p.value, 0) / past.length * 10) / 10)}` : '';
+  const next = nextReminder(h, s);
+  if (avg || next) body += `<div class="hc-note"><span>${avg}</span>${next}</div>`;
+  return `<div class="sec crd hc" style="--c:${esc(h.color)}"><div class="hc-h"><button class="hc-l" data-hedit="${h.id}" aria-label="${esc(h.name)} bearbeiten"><span class="hc-ic">${habArt(h)}</span><span class="hc-n"><span class="hc-t"><b>${esc(h.name)}</b>${s.streak > 1 ? `<span class="fire">${art('flame', S.today)}${streakText(h, s.streak)}</span>` : ''}</span><small>${sub}</small></span></button>${right}</div>${body}</div>`;
+}
+let sugAt = 0;
+async function loadSuggestion() {
+  if (Date.now() - sugAt < 10 * 60000 || !net.online) return;
+  sugAt = Date.now();
+  try { S.habSug = (await api('/habits/suggestion')).suggestion; } catch { sugAt = 0; return; }
+  if (S.route.name === 'habits' && !$('.scrim')) render();
+}
+function viewHabits() {
+  const daily = S.habits.filter((h) => h.period === 'day'), weekly = S.habits.filter((h) => h.period === 'week');
+  const done = daily.filter((h) => hst(h).done).length;
+  loadSuggestion();
+  const sug = S.habSug ? `<div class="sec crd hc-sug"><div class="sec-h">${art('spark', S.today)}Vorschlag</div><p>${esc(S.habSug.text)}</p><div><button class="btn blue" data-hsug="yes">Als Habit tracken</button><button class="btn" data-hsug="no">Nein danke</button></div></div>` : '';
+  let html = header(li('habits'), 'Habits', { sub: fmtDate(S.today) + (daily.length ? ` · ${done} von ${daily.length} heute geschafft` : ''), actions: `<button class="hc-add" data-hnew aria-label="Neuer Habit">${ic('plus')}</button>` });
+  if (!S.habits.length) html += `<div class="empty"><div class="big">${art('habits', S.today)}</div>Noch keine Habits<br><button class="btn blue" data-hnew style="margin-top:14px">Habit anlegen</button></div>`;
+  const right = weekly.length || sug ? 1 : 0;
+  page(html + two([
+    ...daily.map((h, i) => [habitCard(h), weekly.length ? 0 : i % 2]),
+    [weekly.length && `<div class="hc-lab">Diese Woche</div>`, right], ...weekly.map((h) => [habitCard(h), daily.length ? 1 : 0]),
+    [sug, right]]));
+}
+
+// ---- create / edit
+function habitCats() {
+  const m = new Map(HAB_CATS);
+  for (const h of S.habits) if (h.category) m.set(h.category, h.color);
+  return m;
+}
+function openHabit(h, preset = null) {
+  const today = h ? goalOn(h, S.today) : 1;
+  const d = h ? { ...h, goal: today } : { name: '', icon: '', category: 'Bewegung', color: HAB_CATS[0][1], kind: 'check', period: 'day', goal: 1, unit: '', times: [], days: [], focus_min: null, in_today: true, ...(preset?.preset || {}) };
+  if (!h && preset) d.icon = guessIcon(d.name);
+  if (d.icon === 'scale' && preset) Object.assign(d, { kind: 'number', unit: 'kg', goal: '' }); // weighing is about the number
+  const locked = !!h && (h.run_end || Object.keys(h.log).length > 0);
+  let icons = false, newCat = false, drop = true;
+  const seg = (attr, items, on, dis) => `<div class="seg">${items.map(([k, l]) => `<button class="${k === on ? 'on' : ''}" data-${attr}="${k}" aria-pressed="${k === on}" ${dis && k !== on ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+  const row = (icon, label, body, stack = true) => `<div class="ts-row${stack ? ' stack' : ''}"><div class="ts-l">${icon === 'today' ? leaf(S.today) : art(icon, S.today)}${label}</div><div class="ts-c">${body}</div></div>`;
+  const icon = () => d.icon || guessIcon(d.name) || 'habits';
+  const minSel = (id, v, none) => `<span class="ts-pick2"><select class="field" id="${id}" aria-label="Minuten">${none ? `<option value="">${none}</option>` : ''}${[...new Set([...HAB_MIN, ...(v ? [+v] : [])])].sort((a, b) => a - b).map((m) => `<option value="${m}" ${+v === m ? 'selected' : ''}>${m} Min.</option>`).join('')}</select></span>`;
+  const timeChips = () => d.times.map((t) => `<span class="c-chip on">${ic('bell')}${t}<button class="iconbtn" data-tdel="${t}" aria-label="${t} entfernen">${ic('x', 'width:13px;height:13px')}</button></span>`).join('');
+  const catChips = () => {
+    const cats = habitCats();
+    if (d.category && !cats.has(d.category)) cats.set(d.category, d.color);
+    return [...cats].map(([n, c]) => `<button class="c-chip cat${n === d.category ? ' on' : ''}" style="--c:${esc(c)}" data-cat="${esc(n)}" data-col="${esc(c)}"><i></i>${esc(n)}</button>`).join('') + (newCat ? '<input class="field he-new" id="he-cat" maxlength="30" placeholder="Name" autocomplete="off" enterkeyhint="done">' : '<button class="c-chip add" data-newcat>+ Neue</button>');
+  };
+  const draw = () => {
+    const week = d.period === 'week';
+    const goalRow = d.kind === 'number' ? row('target', week ? 'Wochenziel' : 'Tagesziel', `<div class="he-goal"><input class="field" id="he-goal" inputmode="decimal" autocomplete="off" value="${typeof d.goal === 'string' ? esc(d.goal) : d.goal ? nfd(d.goal) : ''}" placeholder="ohne"><input class="field" id="he-unit" autocomplete="off" maxlength="20" value="${esc(d.unit)}" placeholder="Einheit"></div>`, false)
+      : d.kind === 'focus' ? row('target', week ? 'Wochenziel' : 'Tagesziel', minSel('he-min', d.goal > 1 ? d.goal : 10), false)
+        : week ? row('target', 'Wie oft pro Woche?', `<div class="ts-chips he-n">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<button class="c-chip${+d.goal === n ? ' on' : ''}" data-n="${n}">${n}×</button>`).join('')}</div>`) : '';
+    return `<div class="he-head"><button data-close>Abbrechen</button><b>${h ? 'Habit bearbeiten' : 'Neuer Habit'}</b><button class="ok" data-ok>${h ? 'Sichern' : 'Fertig'}</button></div>
+    <div class="ts-list he-name" style="--c:${esc(d.color)}"><button class="hc-ic" data-icons aria-label="Icon wählen">${art(icon(), S.today)}</button><input id="he-name" value="${esc(d.name)}" placeholder="z. B. Schritte" maxlength="60" autocomplete="off" enterkeyhint="done"><button class="he-ich" data-icons>Icon</button></div>
+    ${icons ? `<div class="ts-list he-icons">${HAB_ICONS.map((k) => `<button class="${k === icon() ? 'on' : ''}" data-icon="${k}" aria-label="${k}">${art(k, S.today)}</button>`).join('')}</div>` : ''}
+    <div class="ts-list">
+      ${row('tag', 'Kategorie', `<div class="ts-chips" id="he-cats">${catChips()}</div>`)}
+      ${row('clip', 'Was zählt?', seg('kind', [['check', 'Abhaken'], ['number', 'Zahl'], ['focus', 'Fokuszeit']], d.kind, locked))}
+      ${row('repeat', 'Wie oft?', seg('period', [['day', 'Täglich'], ['week', 'Wöchentlich']], d.period, locked) + (locked ? '<div class="ts-hint">Art und Rhythmus stehen fest, sobald es Einträge gibt.</div>' : ''))}
+      ${goalRow}${h && d.kind !== 'check' ? `<div class="ts-row he-hint"><div class="ts-hint">Ein neues Ziel gilt ab ${d.period === 'week' ? 'dieser Woche' : 'heute'}, Vergangenes bleibt.</div></div>` : ''}
+    </div>
+    <div class="ts-list">
+      ${row('bell', 'Erinnern', `<div class="ts-chips">${timeChips()}<label class="c-chip add ts-pick" id="he-tadd"><span>+ Uhrzeit</span><input type="time" id="he-time" aria-label="Uhrzeit hinzufügen"></label></div>
+      ${week ? `<div class="he-days"${d.times.length ? '' : ' hidden'}>${WD.slice(1).map((w, i) => { const on = !d.days.length || d.days.includes(i + 1); return `<button class="${on ? 'on' : ''}" data-wday="${i + 1}" aria-pressed="${on}">${w}</button>`; }).join('')}</div>` : ''}
+      <div class="ts-hint">Nur solange das Ziel offen ist. Danach ist Ruhe.</div>`)}
+      ${d.kind === 'focus' ? '' : row('focus', 'Fokuszeit', minSel('he-fmin', d.focus_min, 'Aus'), false)}
+      ${row('today', 'In „Heute“ zeigen', `<button class="tgl${d.in_today ? ' on' : ''}" role="switch" aria-checked="${!!d.in_today}" aria-label="In Heute zeigen" data-tog="today"></button>`, false)}
+      ${preset?.tasks?.length ? row('clip', 'Todo danach löschen', `<button class="tgl${drop ? ' on' : ''}" role="switch" aria-checked="${drop}" aria-label="Todo danach löschen" data-tog="drop"></button>`, false) : ''}
+    </div>
+    ${h ? `<div class="ts-foot">${S.habits.indexOf(habit(h.id)) > 0 ? `<button class="btn" data-up>${ic('up')}Nach oben</button>` : ''}<button class="btn danger" data-del>${ic('trash')}Löschen</button></div>` : ''}`;
+  };
+  const el = pop(draw(), { wide: true });
+  el.classList.add('ts', 'he');
+  const keep = () => {
+    d.name = $('#he-name', el).value;
+    if ($('#he-goal', el)) { d.goal = $('#he-goal', el).value.trim(); d.unit = $('#he-unit', el).value.trim(); }
+    if ($('#he-min', el)) d.goal = +$('#he-min', el).value;
+    if ($('#he-fmin', el)) d.focus_min = +$('#he-fmin', el).value || null;
+  };
+  const redraw = () => { const y = el.scrollTop; el.innerHTML = draw(); bind(); el.scrollTop = y; };
+  const addCat = () => {
+    const n = $('#he-cat', el)?.value.trim();
+    newCat = false;
+    if (n) { const cats = habitCats(), used = new Set(cats.values()), same = [...cats.keys()].find((k) => k.toLowerCase() === n.toLowerCase()); d.category = same || n; d.color = same ? cats.get(same) : HAB_MORE.find((c) => !used.has(c)) || HAB_MORE[cats.size % HAB_MORE.length]; }
+  };
+  const bind = () => {
+    $('#he-name', el).addEventListener('input', (e) => { d.name = e.target.value; if (!d.icon) $('.he-name .hc-ic', el).innerHTML = art(icon(), S.today); });
+    const time = $('#he-time', el), add = $('#he-tadd', el);
+    // iOS reports every turn of the wheel: the chosen time shows on the button and counts once the field is left
+    time.addEventListener('input', () => { add.classList.toggle('on', !!time.value); $('span', add).textContent = time.value.slice(0, 5) || '+ Uhrzeit'; });
+    time.addEventListener('blur', addTime);
+  };
+  const addTime = () => {
+    const time = $('#he-time', el), add = $('#he-tadd', el), t = time.value.slice(0, 5);
+    if (!t) return;
+    time.value = '';
+    add.classList.remove('on');
+    $('span', add).textContent = '+ Uhrzeit';
+    d.times = [...new Set([...d.times, t])].sort().slice(0, 8);
+    while (add.previousSibling) add.previousSibling.remove();
+    add.insertAdjacentHTML('beforebegin', timeChips());
+    const days = $('.he-days', el);
+    if (days) days.hidden = false;
+  };
+  const catDone = () => {
+    if (!newCat) return;
+    addCat(); // at once, the tap that took the focus away may redraw the sheet
+    setTimeout(() => {
+      if (!el.isConnected || newCat) return;
+      $('#he-cats', el).innerHTML = catChips();
+      $('.he-name', el).style.setProperty('--c', d.color);
+    });
+  };
+  const save = async () => {
+    keep();
+    addTime();
+    if (newCat) addCat();
+    if (!d.name.trim()) { redraw(); $('#he-name', el).focus(); return toast('Bitte einen Namen eingeben'); }
+    const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today };
+    try {
+      putHabit(await api(h ? '/habits/' + h.id : '/habits', { method: h ? 'PATCH' : 'POST', body }));
+      if (preset) {
+        S.habSug = null; sugAt = 0;
+        if (drop) for (const id of preset.tasks) { await api('/tasks/' + id, { method: 'DELETE' }); S.tasks = S.tasks.filter((t) => t.id !== id && t.parent_id !== id); }
+      }
+      closePop(); render(); toast(h ? 'Gespeichert' : `${body.name} ist dabei`);
+    } catch (e) { toast(e instanceof OfflineError ? 'Das geht nur mit Internet' : e.message); }
+  };
+  bind();
+  el.addEventListener('focusout', (e) => { if (e.target.id === 'he-cat') catDone(); });
+  if (!h && !preset) $('#he-name', el).focus();
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); } });
+  el.addEventListener('click', async (e) => {
+    const t = (sel) => e.target.closest(sel);
+    if (t('[data-close]')) return closePop();
+    if (t('[data-ok]')) return save();
+    if (t('.ts-row input, .ts-row select, #he-name')) return;
+    keep();
+    if (t('[data-icon]')) { d.icon = t('[data-icon]').dataset.icon; icons = false; return redraw(); }
+    if (t('[data-icons]')) { icons = !icons; return redraw(); }
+    if (t('[data-cat]')) { d.category = t('[data-cat]').dataset.cat; d.color = t('[data-cat]').dataset.col; return redraw(); }
+    if (t('[data-newcat]')) { newCat = true; redraw(); return $('#he-cat', el).focus(); }
+    if (t('[data-kind]')) { const k = t('[data-kind]').dataset.kind; if (k !== d.kind) { d.kind = k; d.goal = k === 'focus' ? 10 : k === 'number' ? '' : 1; } return redraw(); }
+    if (t('[data-period]')) { d.period = t('[data-period]').dataset.period; if (d.kind === 'check') d.goal = d.period === 'week' ? Math.max(1, d.goal || 1) : 1; return redraw(); }
+    if (t('[data-n]')) { d.goal = +t('[data-n]').dataset.n; return redraw(); }
+    if (t('[data-tdel]')) { d.times = d.times.filter((x) => x !== t('[data-tdel]').dataset.tdel); return redraw(); }
+    if (t('[data-wday]')) { const n = +t('[data-wday]').dataset.wday, cur = d.days.length ? d.days : [1, 2, 3, 4, 5, 6, 7], next = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].sort(); d.days = next.length === 7 || !next.length ? [] : next; return redraw(); }
+    if (t('[data-tog]')) { if (t('[data-tog]').dataset.tog === 'today') d.in_today = !d.in_today; else drop = !drop; const b = t('[data-tog]'); b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); return; }
+    if (t('[data-up]')) {
+      const ids = S.habits.map((x) => x.id), i = ids.indexOf(h.id);
+      // past the next habit of the same kind of list (daily or weekly), otherwise nothing would move on the page
+      let j = i - 1; while (j > 0 && habit(ids[j]).period !== h.period) j--;
+      ids.splice(i, 1); ids.splice(j, 0, h.id);
+      try { S.habits = (await api('/habits/order', { method: 'POST', body: { ids } })).habits; render(); redraw(); } catch (err) { toast(err.message); }
+      return;
+    }
+    if (t('[data-del]')) {
+      if (!confirm(`„${h.name}“ mit Verlauf löschen?`)) return;
+      try { await api('/habits/' + h.id, { method: 'DELETE' }); } catch (err) { return toast(err.message); }
+      closePop(); S.habits = S.habits.filter((x) => x.id !== h.id); render();
+      toast(`${h.name} gelöscht`, 'Rückgängig', async () => { try { await api('/habits/' + h.id, { method: 'PATCH', body: { archived: false } }); refresh(); } catch (err) { toast(err.message); } });
+    }
+  });
+}
+/** Clicks on habits (page and „Heute“). Returns true when handled. */
+function habitClick(el) {
+  const hit = (a) => el.closest(`[data-${a}]`)?.dataset;
+  let x;
+  if ((x = hit('hab'))) { habitTap(x.hab); return true; }
+  if ((x = hit('hfocus'))) { habitFocus(x.hfocus); return true; }
+  if ((x = hit('shab'))) { statsHab = x.shab; viewStats(); return true; }
+  if (hit('hnew')) { openHabit(null); return true; }
+  if ((x = hit('hedit'))) { openHabit(habit(x.hedit)); return true; }
+  if ((x = hit('hday'))) {
+    const [id, day] = x.hday.split('|'), h = habit(id);
+    if (h.period === 'week') openHabitWeek(h, day);
+    else if (h.kind === 'check') habitLog(id, h.log[day]?.[0] ? 0 : 1, day);
+    else openHabitLog(h, day);
+    return true;
+  }
+  if ((x = hit('hsug'))) {
+    const s = S.habSug;
+    if (x.hsug === 'yes') openHabit(null, s);
+    else { S.habSug = null; render(); api('/habits/suggestion?key=' + encodeURIComponent(s.key), { method: 'DELETE' }).catch((e) => toast(e.message)); }
+    return true;
+  }
+  return false;
+}
+
+// ---- habits on the statistics page
+let statsHab = 'month';
+const hhmmOf = (sec) => { const m = Math.round(sec / 60); return m < 60 ? [String(m), 'Min.'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'Std.']; };
+/** Months of the selected range, oldest first (at most two years). */
+function habMonths(st, from) {
+  const cur = st.today.slice(0, 7), out = [];
+  let ym = statsHab === 'year' ? st.today.slice(0, 4) + '-01' : [from.slice(0, 7), addDays(st.today, -700).slice(0, 7)].sort()[1];
+  for (; ym <= cur; ym = ymNext(ym)) out.push(ym);
+  return out;
+}
+const monthEnd = (ym) => addDays(ymNext(ym) + '-01', -1);
+/** Periods that belong to a month; a week belongs to the month of its Thursday. */
+const inYm = (h, ym) => (p) => (h.period === 'week' ? addDays(p.start, 3) : p.start).startsWith(ym);
+const habLine = (text) => `<div class="hs-ax">${text.map((t) => `<span>${t}</span>`).join('')}</div>`;
+function habStrip(h, st, ym) {
+  const n = +monthEnd(ym).slice(8);
+  return `<div class="hs-d">${Array.from({ length: n }, (_, i) => {
+    const d = `${ym}-${String(i + 1).padStart(2, '0')}`, p = periodState(h, d);
+    const cls = p.done ? 'on' : d > st.today || d < h.start_day ? '' : d === st.today ? 'now' : 'miss';
+    return `<i class="${cls}" title="${fmtDate(d)}: ${p.done ? 'geschafft' : cls === 'miss' ? 'verpasst' : 'offen'}${h.kind !== 'check' && p.value ? ` (${nfd(p.value)})` : ''}"></i>`;
+  }).join('')}</div>`;
+}
+/** Quota per month as columns. */
+function habMonthBars(h, st, months) {
+  return `<div class="hs-m">${months.map((ym) => {
+    const ps = countedPeriods(h, ym + '-01', monthEnd(ym), st.today).filter(inYm(h, ym)), q = ps.length ? ps.filter((p) => p.done).length / ps.length : 0;
+    return `<div class="${ym < h.start_day.slice(0, 7) ? 'off' : ''}" title="${ymName(ym)} ${ym.slice(0, 4)}: ${ps.length ? `${Math.round(q * 100)} %` : 'keine Einträge'}"><u><i style="height:${q * 100}%"></i></u><span>${months.length > 12 ? MON_S[+ym.slice(5) - 1][0] : MON_S[+ym.slice(5) - 1]}</span></div>`;
+  }).join('')}</div>`;
+}
+/** Series for the chart of a number habit: days (or weeks) of the month, otherwise the average per month. */
+function habSeries(h, st, months) {
+  if (statsHab !== 'month') {
+    return months.map((ym) => {
+      const ps = countedPeriods(h, ym + '-01', monthEnd(ym), st.today).filter(inYm(h, ym)).filter((p) => p.value), n = ps.length ? ps.reduce((a, p) => a + p.value, 0) / ps.length : 0;
+      return { label: MON_S[+ym.slice(5) - 1], tip: `${ymName(ym)} ${ym.slice(0, 4)}`, n: n >= 100 ? Math.round(n) : Math.round(n * 10) / 10, goal: goalOn(h, monthEnd(ym)), pre: 'Ø ' };
+    });
+  }
+  const ym = st.today.slice(0, 7), out = [];
+  if (h.period === 'week') { for (let s = weekStart(ym + '-01'); s <= st.today; s = addDays(s, 7)) if (inYm(h, ym)({ start: s })) { const p = periodState(h, s); out.push({ label: 'KW' + isoWeek(s), tip: 'KW ' + isoWeek(s), n: p.value, goal: p.goal }); } return out; }
+  for (let d = ym + '-01'; d <= monthEnd(ym); d = addDays(d, 1)) { const p = periodState(h, d); out.push({ label: String(+d.slice(8)), tip: fmtDate(d), n: p.value, goal: p.goal }); }
+  return out;
+}
+/** Which number habits get a chart of their own; weekly ones with a goal already have bars in the list. */
+const habCharts = (st) => (st.habits || []).filter((h) => h.kind === 'number' && Object.keys(h.log).length && (h.period === 'day' || !goalOn(h, st.today) || statsHab !== 'month'));
+function habitStatsHtml(st) {
+  const ym = st.today.slice(0, 7), y = st.today.slice(0, 4), list = st.habits || [];
+  if (!list.length) return '';
+  const from = statsHab === 'month' ? ym + '-01' : statsHab === 'year' ? y + '-01-01' : '2000-01-01', inRange = (d) => d >= from;
+  let n = 0, ok = 0, best = null, focus = 0, rows = '', strips = 0;
+  const months = habMonths(st, list.reduce((a, h) => (h.start_day < a ? h.start_day : a), st.today));
+  for (const h of list) {
+    const ps = countedPeriods(h, from, st.today, st.today).filter((p) => statsHab !== 'month' || inYm(h, ym)(p)), good = ps.filter((p) => p.done), week = h.period === 'week';
+    n += ps.length; ok += good.length;
+    const b = runs(h, good.map((p) => p.start)).best, len = b * (week ? 7 : 1);
+    if (b && len > (best?.len || 0)) best = { len, b, h };
+    focus += Object.entries(h.focus || {}).reduce((a, [d, s]) => a + (inRange(d) ? s : 0), 0);
+    const goal = goalOn(h, st.today);
+    const every = h.kind === 'number' ? (goal ? `${nfd(goal)} ${week ? 'pro Woche' : 'am Tag'}` : week ? 'wöchentlich' : 'täglich') : h.kind === 'focus' ? `${goal} Min. ${week ? 'pro Woche' : 'am Tag'}` : week ? `${goal}× pro Woche` : 'täglich';
+    const quota = week ? 'Wochen' : ps.length ? `${Math.round((good.length / ps.length) * 100)} %` : '';
+    let body;
+    if (statsHab !== 'month') body = habMonthBars(h, st, months);
+    else if (!week) { body = habStrip(h, st, ym); strips++; }
+    else {
+      const weeks = []; for (let s = weekStart(ym + '-01'); s <= st.today; s = addDays(s, 7)) if (inYm(h, ym)({ start: s })) weeks.push({ ...periodState(h, s), current: s === weekStart(st.today) });
+      body = weeks.length && goal ? habitBars(h, weeks) : '';
+    }
+    rows += `<div class="hs" style="--c:${esc(h.color)}"><div class="hs-h">${habArt(h)}<b>${esc(h.name)}</b><small>${every}</small><span>${ps.length ? `<b>${good.length}/${ps.length}</b> ${quota}` : `seit ${dMon(h.start_day)}`}</span></div>${body}</div>`;
+    if (strips && !week && list.filter((x) => x.period === 'day').at(-1) === h && statsHab === 'month') rows += habLine([dMon(ym + '-01'), `${+monthEnd(ym).slice(8)}.`]);
+  }
+  const kpi = (v, u, l) => `<div class="kpi"><div class="k-n">${v}${u ? `<small> ${u}</small>` : ''}</div><div class="k-r">${l}</div></div>`;
+  const kpis = [kpi(n ? Math.round((ok / n) * 100) : '–', n ? '%' : '', 'geschafft'), kpi(best?.b || 0, best?.h.period === 'week' ? (best.b === 1 ? 'Woche' : 'Wochen') : best?.b === 1 ? 'Tag' : 'Tage', `beste Serie${best ? ` · ${esc(best.h.name)}` : ''}`), ...(focus ? [kpi(...hhmmOf(focus), 'Fokus für Habits')] : [])];
+  const charts = habCharts(st).map((h) => {
+    const s = habSeries(h, st, months).filter((x) => x.n), top = s.reduce((a, x) => (x.n > (a?.n || 0) ? x : a), null), avg = s.length ? s.reduce((a, x) => a + x.n, 0) / s.length : 0;
+    return s.length ? `<div class="r-h fp-h">${esc(h.name)} ${statsHab !== 'month' ? 'pro Monat' : h.period === 'week' ? 'pro Woche' : 'pro Tag'}</div><div class="chart" data-hchart="${h.id}" style="--c:${esc(h.color)}"></div><div class="hc-note"><span>Ø ${nfd(avg >= 100 ? Math.round(avg) : Math.round(avg * 10) / 10)}</span><span>Spitze: ${esc(top.tip.split(', ').at(-1))} (${nfd(top.n)})</span></div>` : '';
+  }).join('');
+  return `<div class="sec crd st"><div class="sec-h">${art('habits', S.today)}Habits<span class="meta">${countText(list.length, 'Habit', 'Habits')}</span></div>
+    <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsHab === k ? 'on' : ''}" data-shab="${k}">${l}</button>`).join('')}</div>
+    <div class="kpis hs-k${kpis.length === 2 ? ' k2' : ''}">${kpis.join('')}</div>${rows}${charts}</div>`;
+}
+function mountHabitCharts(st) {
+  const months = habMonths(st, (st.habits || []).reduce((a, h) => (h.start_day < a ? h.start_day : a), st.today));
+  for (const h of habCharts(st)) {
+    const u = habUnit(h), s = habSeries(h, st, months).map((x) => ({ ...x, low: x.goal > 0 && x.n < x.goal, lbl: `<b>${x.pre || ''}${nfd(x.n)}</b>${u ? ' ' + esc(u) : ''}` })), goal = goalOn(h, st.today);
+    mountChart($(`[data-hchart="${h.id}"]`), s, { height: 150, avg: false, highlight: false, goal, goalText: goal ? goalShort(h, goal) : '', line: !goal, aria: `${h.name}: Verlauf` });
+  }
+}
+/** Page in the monthly Wrapped. */
+function habitSlides(w) {
+  const h = w.habits;
+  if (!h) return [];
+  const n = h.number, days = (x) => (x.period === 'week' ? 'Wochen' : 'Tagen'), total = h.list.reduce((a, x) => a + x.done, 0), [ft, fu] = hhmmOf(h.focus_seconds || 0);
+  const shoe = /schritt/i.test(n?.name || '') ? ' 👟' : ' 🎯';
+  const tiles = [h.best && `<div><b>${h.best.n}</b><span>${h.best.unit} am Stück<br>${esc(h.best.name)}, deine längste Serie</span></div>`, h.focus_seconds >= 60 && `<div><b>${ft}</b><span>${fu === 'Std.' ? 'Stunden' : 'Minuten'} Fokus<br>${h.focus_name ? `vor allem ${esc(h.focus_name)}` : 'für deine Habits'}</span></div>`].filter(Boolean);
+  return [{ bg: w.focus || !w.type ? 'teal' : 'indigo', html: `<div class="w-kicker">Deine Habits</div><div class="w-num mid" data-count="${n ? Math.round(n.total) : total}">0</div><div class="w-sub">${n ? esc(n.unit || n.name) : `Mal ${total === 1 ? 'ein Ziel' : 'dein Ziel'} geschafft`} im ${esc(w.name)}</div>
+    ${n && n.done ? `<div class="w-pill">An ${n.done} ${n.done === 1 ? days(n).slice(0, -1).replace('Woch', 'Woche') : days(n)} das Ziel geknackt${shoe}</div>` : ''}
+    <div class="w-bars">${h.list.slice(0, 5).map((x) => `<div class="w-bar"><span>${esc(x.name)}</span><b style="--w:${Math.max(3, (x.done / x.n) * 100)}%"></b><em>${x.done} von ${x.n}${x.period === 'week' ? ' Wochen' : ''}</em></div>`).join('')}</div>${tiles.length ? `<div class="w-grid w-hab">${tiles.join('')}</div>` : ''}` }];
 }
 
 // ---------------------------------------------------------------- omnibar: search and add in one bar at the bottom
@@ -2031,9 +2519,9 @@ function niceMax(v) {
   return 10 * p;
 }
 /** Single-series bar chart (SVG). The highest bar carries its value, the last one can be highlighted as the running period. */
-function barChart(series, width, { height = 190, highlight = true, avg = true, aria = 'Balkendiagramm erledigter Aufgaben' } = {}) {
-  const max = niceMax(Math.max(1, ...series.map((s) => s.n)));
-  const L = Math.max(26, nf(max).length * 6.5 + 7), R = 4, T = 18, B = 24;
+function barChart(series, width, { height = 190, highlight = true, avg = true, aria = 'Balkendiagramm erledigter Aufgaben', goal = 0, goalText = '' } = {}) {
+  const max = niceMax(Math.max(1, goal, ...series.map((s) => s.n)));
+  const L = Math.max(26, nf(max).length * 6.5 + 7), R = goal ? 10 + goalText.length * 7 : 4, T = 18, B = 24;
   const pw = Math.max(60, width - L - R), ph = height - T - B;
   const band = pw / series.length;
   const bw = Math.max(3, Math.min(30, band * 0.64));
@@ -2048,7 +2536,7 @@ function barChart(series, width, { height = 190, highlight = true, avg = true, a
     if (s.n > 0) {
       const top = y(s.n), h = T + ph - top, r = Math.min(4, bw / 2, h);
       const x0 = cx - bw / 2, x1 = cx + bw / 2, yb = T + ph;
-      bars += `<path class="bar${highlight && s.current ? ' cur' : ''}" d="M${x0} ${yb} V${top + r} Q${x0} ${top} ${x0 + r} ${top} H${x1 - r} Q${x1} ${top} ${x1} ${top + r} V${yb} Z"/>`;
+      bars += `<path class="bar${highlight && s.current ? ' cur' : ''}${s.low ? ' low' : ''}" d="M${x0} ${yb} V${top + r} Q${x0} ${top} ${x0 + r} ${top} H${x1 - r} Q${x1} ${top} ${x1} ${top + r} V${yb} Z"/>`;
     }
     const half = nf(s.n).length * 3.7;
     if (i === peak) labels += `<text x="${Math.min(L + pw - half, Math.max(L + half + 1, cx))}" y="${y(s.n) - 5}" class="ax pk" text-anchor="middle">${nf(s.n)}</text>`;
@@ -2061,11 +2549,24 @@ function barChart(series, width, { height = 190, highlight = true, avg = true, a
     const a = full.reduce((x, s) => x + s.n, 0) / full.length;
     if (a > 0) avgLine = `<line x1="${L}" x2="${L + pw}" y1="${y(a)}" y2="${y(a)}" class="avg"/>`;
   }
+  if (goal) avgLine += `<line x1="${L}" x2="${L + pw}" y1="${y(goal)}" y2="${y(goal)}" class="avg"/><text x="${L + pw + 6}" y="${y(goal) + 4}" class="ax">${esc(goalText)}</text>`;
   return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(aria)}">${g}${bars}${avgLine}${labels}${hits}</svg>`;
+}
+/** Values without a goal (weight …): a line over the entries, the axis fits their range. */
+function lineChart(series, width, { height = 150, aria = 'Verlauf' } = {}) {
+  const at = series.map((s, i) => ({ ...s, i })).filter((s) => s.n), lo = Math.min(...at.map((s) => s.n)), hi = Math.max(...at.map((s) => s.n));
+  const step = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 5000, 10000, 1e5, 1e6].find((x) => (hi - lo) / x <= 3) || 1e7, a = Math.floor(lo / step - .3) * step, b = Math.max(a + step, Math.ceil(hi / step) * step);
+  const L = Math.max(26, nfd(b).length * 6.5 + 14), pw = Math.max(60, width - L - 10), T = 18, ph = height - T - 24, band = pw / series.length;
+  const y = (v) => T + ph - ((v - a) / (b - a)) * ph, x = (i) => L + band * (i + .5), every = Math.max(1, Math.ceil(series.length / Math.max(1, Math.floor(pw / 34))));
+  let g = '';
+  for (let v = a; v <= b + step / 10; v += step) g += `<line x1="${L}" x2="${L + pw}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${nfd(v)}</text>`;
+  series.forEach((s, i) => { if ((series.length - 1 - i) % every === 0) g += `<text x="${x(i)}" y="${height - 6}" class="ax" text-anchor="middle">${esc(s.label)}</text>`; });
+  const last = at.at(-1);
+  return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(aria)}">${g}<polyline class="lin" points="${at.map((s) => `${x(s.i)},${y(s.n)}`).join(' ')}"/>${at.map((s) => `<circle class="dot" cx="${x(s.i)}" cy="${y(s.n)}" r="4"/>`).join('')}${last ? `<text x="${last.i < series.length - 1 ? x(last.i) + 9 : L + pw}" y="${y(last.n) + (last.i < series.length - 1 ? 4 : at.at(-2)?.n > last.n ? 19 : -9)}" class="ax pk" text-anchor="${last.i < series.length - 1 ? 'start' : 'end'}">${nfd(last.n)}</text>` : ''}${at.map((s) => `<rect class="hit" x="${x(s.i) - band / 2}" y="${T}" width="${band}" height="${ph}" data-i="${s.i}"><title>${esc(s.tip)}: ${nfd(s.n)}</title></rect>`).join('')}</svg>`;
 }
 function mountChart(el, series, opts) {
   if (!el) return;
-  const draw = () => { el.innerHTML = barChart(series, el.clientWidth || 600, opts) + '<div class="chart-tip" hidden></div>'; };
+  const draw = () => { el.innerHTML = (opts?.line ? lineChart : barChart)(series, el.clientWidth || 600, opts) + '<div class="chart-tip" hidden></div>'; };
   draw();
   el._series = series;
   el._redraw = draw;
@@ -2123,6 +2624,7 @@ function statsHtml(st) {
     <div class="seg">${[['month', ymName(ym)], ['year', y], ['all', 'Gesamt']].map(([k, l]) => `<button class="${statsProj === k ? 'on' : ''}" data-sproj="${k}">${l}</button>`).join('')}</div>
     ${shown.length ? shown.map(([pid, n]) => prow(st.projects[pid]?.name || 'Ohne Projekt', st.projects[pid]?.color || '#8e8e93', n)).join('') + (rest ? prow('Weitere', '#8e8e93', rest) : '') : '<div class="empty" style="padding:20px">Noch keine Daten in diesem Zeitraum</div>'}</div>`);
   cards.push(focusStatsHtml(st));
+  cards.push(habitStatsHtml(st));
   // rhythm
   const wd = wdSeries(st), hr = hrSeries(st), topOf = (l) => l.reduce((b, x) => (x.n >= b.n ? x : b), l[0]), bw = topOf(wd), bh = topOf(hr), h0 = hr.indexOf(bh);
   cards.push(`<div class="sec crd st"><div class="sec-h">${art('clock', S.today)}Rhythmus</div>
@@ -2135,7 +2637,7 @@ function statsHtml(st) {
     <a class="wr-card running" href="#/wrapped/${ym}"><span class="wr-m">${ymName(ym)}</span><span class="wr-n">${nf(t.month)} bisher</span><span class="wr-s">Wrapped kommt am 1. ${ymName(ymNext(ym))} · Vorschau</span></a>
     ${months.map((m, i) => `<a class="wr-card g${i % 4}" href="#/wrapped/${m}"><span class="wr-m">${ymName(m)} ${m.slice(0, 4) !== y ? m.slice(0, 4) : ''}</span><span class="wr-n">${nf(st.months[m].n)} erledigt</span><span class="wr-s">Rückblick ansehen ›</span></a>`).join('')}
   </div></div>`);
-  html += two(cards.map((c, i) => [c, [0, 1, 1, 0, 0][i]]));
+  html += two(cards.map((c, i) => [c, [0, 1, 1, 0, 0, 0][i]]));
   return html;
 }
 
@@ -2199,6 +2701,7 @@ async function viewStats() {
     mountChart($('#chart-wd'), wdSeries(statsData), { height: 150, highlight: false, avg: false });
     mountChart($('#chart-hr'), hrSeries(statsData), { height: 150, highlight: false, avg: false });
     mountChart($('#chart-focus'), focusSeries(statsData, statsFRange), { height: 170, aria: 'Balkendiagramm Fokuszeit' });
+    mountHabitCharts(statsData);
   };
   draw();
   try { statsData = await api('/stats'); store.set('stats', statsData); draw(); } catch (e) {
@@ -2240,7 +2743,7 @@ function wrappedSlides(w) {
   S2.push({ bg: 'blue', html: `${N_LOGO}<div class="w-kicker">NTD’s Wrapped</div><div class="w-huge">${esc(w.name)}</div><div class="w-sub">${w.year}${w.partial ? ' · Vorschau, der Monat läuft noch' : ''}</div><div class="w-hint">Tippe, um weiterzublättern</div>` });
   if (!w.total) {
     S2.push({ bg: 'navy', html: `<div class="w-kicker">${esc(mName)}</div><div class="w-big">Noch keine Haken</div><div class="w-sub">Sobald du Aufgaben erledigst, füllt sich dein Rückblick.</div>` });
-    S2.push(...focusSlides(w, mName, fmtD));
+    S2.push(...focusSlides(w, mName, fmtD), ...habitSlides(w));
     return S2;
   }
   const diff = w.total - w.prev.total;
@@ -2274,7 +2777,7 @@ function wrappedSlides(w) {
       <div class="w-sub">Die meisten Haken setzt du zwischen ${w.peak_hours.from} und ${w.peak_hours.to} Uhr – am liebsten ${esc(w.top_weekday)}s.</div>
       <div class="w-hours">${w.hours.map((n, h) => `<i style="--h:${Math.max(4, (n / hmax) * 100)}%" class="${h >= w.peak_hours.from && h < w.peak_hours.from + 2 ? 'pk' : ''}"></i>`).join('')}</div><div class="w-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>` });
   }
-  S2.push(...focusSlides(w, mName, fmtD));
+  S2.push(...focusSlides(w, mName, fmtD), ...habitSlides(w));
   // what counts
   const facts = [];
   if (w.p1) facts.push(['❗️', `<b data-count="${w.p1}">0</b> Prio-1-Aufgabe${w.p1 === 1 ? '' : 'n'} erledigt`]);
@@ -2579,6 +3082,7 @@ function bindGlobal() {
   document.addEventListener('click', async (e) => {
     const el = e.target;
     if (el.closest('.scrim')) return; // popovers handle their own clicks
+    if (habitClick(el)) return;
     if (el.closest('[data-collapse]')) { e.preventDefault(); return collapse(); }
     const fold = el.closest('[data-fold]');
     if (fold) return toggleFold(fold);

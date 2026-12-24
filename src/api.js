@@ -9,6 +9,7 @@ import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
 import { touchLiveTask, nativeRefreshWidgets, badgeSync } from './native.js';
 import { top3State, TOP_N } from '../public/js/top3.js';
+import * as H from './habits.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -29,15 +30,16 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, top3, live] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, top3, live, habits] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         T.getSetting(env, 'top3'), T.getSetting(env, 'live_task'),
+        H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
-        top3: top3State(JSON.parse(top3 || 'null'), today), liveTask: JSON.parse(live || 'null')?.task_id || null,
+        top3: top3State(JSON.parse(top3 || 'null'), today), liveTask: JSON.parse(live || 'null')?.task_id || null, habits,
       });
     }
 
@@ -80,6 +82,19 @@ export async function handleApi(request, env) {
       await nativeRefreshWidgets(env).catch(() => {});
       return json(st);
     }
+
+    // habits
+    if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });
+    if (path === '/habits' && method === 'POST') return json(await H.createHabit(env, body), 201);
+    if (path === '/habits/order' && method === 'POST') return json({ habits: await H.sortHabits(env, Array.isArray(body.ids) ? body.ids : []) });
+    if (path === '/habits/suggestion' && method === 'GET') return json({ suggestion: await H.suggestHabit(env) });
+    if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
+    if ((r = m(/^\/habits\/([\w-]+)$/))) {
+      if (method === 'PATCH') return json(await H.updateHabit(env, r[1], body));
+      if (method === 'DELETE') return json(await H.deleteHabit(env, r[1]));
+    }
+    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await H.logHabit(env, r[1], body));
+    if ((r = m(/^\/habits\/([\w-]+)\/snooze$/)) && method === 'POST') return json(await H.snoozeHabit(env, r[1], body.minutes));
 
     // areas & projects
     if (path === '/projects' && method === 'POST') return json(await T.createProject(env, body), 201);

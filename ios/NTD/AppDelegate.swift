@@ -10,7 +10,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let done = UNNotificationAction(identifier: "DONE", title: "Erledigt", options: [])
         let later = UNNotificationAction(identifier: "LATER", title: "In 1 Stunde", options: [])
         let tomorrow = UNNotificationAction(identifier: "TOMORROW", title: "Morgen", options: [])
+        // habits: tick, type in the number or start the timer right from the reminder (categories: src/habits.js)
+        let habitLater = UNNotificationAction(identifier: "HABIT_LATER", title: "Später", options: [])
+        let habitDone = UNNotificationAction(identifier: "HABIT_DONE", title: "Erledigt", options: [])
+        let habitFocus = UNNotificationAction(identifier: "HABIT_START", title: "Fokus starten", options: [])
+        let habitValue = UNTextInputNotificationAction(identifier: "HABIT_VALUE", title: "Stand eintragen", options: [], textInputButtonTitle: "Sichern", textInputPlaceholder: "Stand von heute")
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: "HABIT_CHECK", actions: [habitDone, habitLater], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: "HABIT_NUMBER", actions: [habitValue, habitLater], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: "HABIT_FOCUS", actions: [habitFocus, habitLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "TASK", actions: [done, later, tomorrow], intentIdentifiers: [], options: []),
         ])
         // must start at every launch: iOS wakes the app in the background after a Live Activity was started by push
@@ -53,6 +61,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let taskId = info["task_id"] as? String
         let path = info["path"] as? String ?? "/"
         let action = response.actionIdentifier
+        let habitId = info["habit_id"] as? String
+        let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
         Task {
             switch action {
             case "DONE":
@@ -61,6 +71,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             case "LATER", "TOMORROW":
                 if let taskId { try? await API.request("/native/snooze", method: "POST", body: ["task_id": taskId, "until": action == "LATER" ? "hour" : "tomorrow"]) }
                 WidgetCenter.shared.reloadAllTimelines()
+            case "HABIT_DONE":
+                if let habitId { await self.habit(habitId, "/log", ["value": 1]) }
+            case "HABIT_VALUE":
+                // „6.900 Schritte“ is fine too: only the number counts, the server reads 6.900, 6900 and 82,4
+                let number = typed.filter { "0123456789.,".contains($0) }
+                if let habitId {
+                    if number.isEmpty { await self.habitFailed(habitId) } else { await self.habit(habitId, "/log", ["value": number]) }
+                }
+            case "HABIT_LATER":
+                if let habitId { await self.habit(habitId, "/snooze", [:]) }
+            case "HABIT_START":
+                if let habitId {
+                    do { try await API.request("/focus", method: "POST", body: ["action": "start", "habit_id": habitId]) } catch { await self.habitFailed(habitId) }
+                }
             case UNNotificationDefaultActionIdentifier:
                 await MainActor.run { WebModel.shared.open(path: path) }
             default:
@@ -68,6 +92,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
             completionHandler()
         }
+    }
+
+    private func habit(_ id: String, _ what: String, _ body: [String: Any]) async {
+        do { try await API.request("/habits/\(id)\(what)", method: "POST", body: body) } catch { await habitFailed(id) }
+    }
+
+    /// Nothing may get lost silently: say so and lead to the entry in the app.
+    private func habitFailed(_ id: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = "Habit nicht gespeichert"
+        content.body = "Tippe hier, um es in der App einzutragen."
+        content.sound = .default
+        content.userInfo = ["path": "/#/habits/\(id)", "habit_id": id]
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "habit-failed-\(id)", content: content, trigger: nil))
     }
 }
 

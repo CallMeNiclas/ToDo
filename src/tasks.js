@@ -318,6 +318,10 @@ export async function updateTask(env, id, input) {
     const stmts = [env.DB.prepare(`UPDATE tasks SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => c[k]), id)];
     if (c.project_id && c.project_id !== existing.project_id) stmts.push(env.DB.prepare('UPDATE tasks SET project_id = ? WHERE parent_id = ?').bind(c.project_id, id));
     await env.DB.batch(stmts);
+    // moved to a later day although it was due: counted, three times suggest a habit
+    if (!existing.recurrence && existing.due_date && existing.due_date <= localNow(env.TIMEZONE).date && c.due_date > existing.due_date) {
+      await env.DB.prepare('UPDATE tasks SET postponed = postponed + 1 WHERE id = ?').bind(id).run().catch((e) => console.error('postponed', e));
+    }
   }
   const task = await getTask(env, id);
   await scheduleNotifications(env, task);

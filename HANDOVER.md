@@ -61,16 +61,18 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `src/native.js` | iOS-App: Anmeldung, Geräte, APNs-Mitteilungen, Live-Activity-Sync, Widget-Daten, „Später“ |
 | `src/apns.js` | Apple Push (Token-Auth, ES256) |
 | `src/focus.js` | Fokus-Modus: Sitzung, Phasen, Benachrichtigung am Phasenende, Live-Activity-Sync |
+| `src/habits.js` | Habits: Einträge, Ziele, Erinnerungen (Cron), Vorschläge, Statistik- und Wrapped-Daten |
 | `src/stats.js` | Statistik, Wrapped-Daten, Wrapped-Ankündigung am Monatsersten |
 | `src/pushover.js` | Pushover-API: verbinden/prüfen, senden, Notfall-Quittungen abbrechen |
 | `src/google.js` | Google Token, Kalender |
 | `src/push.js` | Web Push (VAPID + aes128gcm) |
 | `public/js/app.js` | gesamte Oberfläche (Things-Stil, Karten-Editor, Popover, Quick Entry, Such-/Eingabeleiste `omni*`) |
+| `public/js/habits.js` | Habit-Regeln (Ziel je Tag, Woche, Serie, Quote), von Web-App und Worker gemeinsam genutzt |
 | `public/js/parse.js` | Schnelleingabe-Parser (Deutsch, auch gesprochen) |
 | `public/css/app.css` | Styles, hell/dunkel nach System, Mobil: Listen-Startseite + Zurück |
 | `public/sw.js` | Service Worker (App-Shell-Cache, Push, Badge, Abo-Erneuerung). Bei UI-Änderungen `ntd-shell-vNN` hochzählen |
 | `public/icons/icon-v4.svg` | App-Icon (oranges N-Haken auf Blau); PNGs neu erzeugen mit `node scripts/icons.cjs` |
-| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus, 0014 = iOS-App, 0015 = Sperrbildschirm-Aufgabe, 0016 = Irgendwann → Jederzeit) |
+| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus, 0014 = iOS-App, 0015 = Sperrbildschirm-Aufgabe, 0016 = Irgendwann → Jederzeit, 0018 = Habits) |
 | `ios/` | Native iOS-App (SwiftUI, Widgets, Live Activity), `project.yml` für XcodeGen; `.xcodeproj` wird in CI erzeugt |
 
 ## Nics Daten
@@ -79,23 +81,26 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 
 ## Arbeitsweise
 - Lokal: `.dev.vars` mit `DEV_LOGIN=1`, `npx wrangler d1 migrations apply todo-db --local`, `npx wrangler dev`, Login über `/auth/dev`
-- Tests: `node scripts/test-mcp.mjs` (Connector inkl. OAuth), Playwright-Screenshots
+- Tests: `node scripts/test-habits.mjs` (Habits, ohne Server), `node scripts/test-mcp.mjs` (Connector inkl. OAuth), Playwright-Screenshots
+- Syntax prüfen mit `node --input-type=module --check < datei.js`; `node --check datei.js` übersieht Fehler in Modulen
 - Vor dem Push: `npx wrangler deploy --dry-run`, Service-Worker-Version hochzählen
 - `/api/bootstrap` = ein `DB.batch`; kein `new Intl.DateTimeFormat` in Schleifen
 
 ## Offen / Ideen
 - Neue Widgets, Live-Aktivitäten und Dynamic Island (22.12.2026): im Simulator geprüft, Rückmeldung von Nic auf dem iPhone steht noch aus
-- Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Habits + Apple Health
+- Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Apple Health für Habits (Schritte automatisch), Habits in Widgets
 - **Neuer Look (Entwurf 22.12.2026):** Menü, Heute, Overview, Geplant, Aufgabe/Details, Logbuch/Statistik, PC, Listen (Inbox, Jederzeit, Projekte, Bereiche, Tags, Filter) und Einstellungen, Widgets, Live-Aktivitäten und Dynamic Island sind eingebaut; der helle Modus ist nachgezogen (dunklere Grautöne, weiße Umschalter-Knöpfe, Karten mit `--lift`). Größere Look-Änderungen: immer erst Entwurf mit vorher/nachher
 - **Karten in Spalten:** `two()`/`zigzag()`/`balanced()` in app.js (ab 1180 px). `balanced()` merkt sich die Spalte jeder Karte, solange die Ansicht offen ist – Abhaken verschiebt keine Karten. Einstellungen werden nach einem Sync nur neu gezeichnet, wenn sich etwas Angezeigtes geändert hat (`settingsSig()`), sonst klappten offene Abschnitte zu
-- **Habit-Tracker – Entwurf 22.12.2026, Look gefällt Nic, noch NICHT bauen** (erst wird die komplette App überarbeitet, dann kommen die Habits). Gemerkt sind die ersten drei Entwürfe:
-  1. *Habits-Seite:* eine Karte je Habit mit Farbkachel und Serie; täglich = 7-Tage-Trend, wöchentlich = Monatstrend nach Kalenderwochen; unten Vorschläge aus auffälligen Aufgaben
-  2. *Habit anlegen (Blatt von unten):* Kategorie (eigene möglich), Art Abhaken/Zahl/Fokuszeit, täglich/wöchentlich, mehrere Erinnerungszeiten, Fokuszeit, „In Heute zeigen“
-  3. *Heute:* eigene Kachel über den Top 3, überarbeitet und von Nic freigegeben („Geiler Entwurf“): fertiges Markup, CSS und Icons in `docs/habits-entwurf.md`
-  - Wunsch von Nic: vorerst ohne Apple Health; Schritte 8.000 täglich und Supplement täglich; mehrmals am Tag erinnern; Habits und ihre Fokuszeiten auch in Statistik + Wrapped
-  - Vorschlag, noch nicht bestätigt: erinnern nur solange offen; Ziel jederzeit änderbar, alte Tage behalten ihr altes Ziel; Habits zählen nicht als erledigte Aufgaben; „auffällig“ = Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt oder ≥ 3× verschoben; „Nein danke“ gilt dauerhaft
-  - Farben (auf Farbfehlsichtigkeit geprüft): Bewegung `#2fa858`, Supplements `#d9781c`, Kopf `#4a8cf7`. Alte Habit-Tabellen liegen ungenutzt in D1, nächste Migration = 0018
+- **Habits (gebaut 24.12.2026):** Seite `#/habits`, Kachel über den Top 3 in „Heute“, Karte in der Statistik, Seite im Wrapped, Claude-Tools `get_habits`/`log_habit`
+  - Arten: Abhaken, Zahl (Tagesstand, nicht Zuwachs), Fokuszeit (Minuten). Täglich oder wöchentlich; Art und Rhythmus stehen fest, sobald es Einträge gibt
+  - Ziel jederzeit änderbar, alte Tage behalten ihres (`goals` = [{from, goal}]). Ziel 0 = nur notieren (z. B. Gewicht): Linie statt Balken, in der Woche zählt der letzte Eintrag
+  - Erinnern mehrmals am Tag, nur solange offen; mehr als 30 Min. zu spät verfällt. „Später“ = in einer Stunde. Wochentage nur bei wöchentlichen Habits
+  - Knöpfe in der Mitteilung (`HABIT_CHECK`/`HABIT_NUMBER`/`HABIT_FOCUS` in `ios/NTD/AppDelegate.swift`): Erledigt, Stand eintragen (Text), Fokus starten, Später
+  - Fokus für einen Habit = eine Runde ohne Pause; Abhak-Habits werden nur bei vollem Timer erledigt
+  - Habits zählen nicht als erledigte Aufgaben und nicht in der Zahl am App-Icon
+  - Vorschläge aus Aufgaben: Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt, ≥ 3× verschoben (`tasks.postponed`); „Nein danke“ gilt dauerhaft
+  - Farben (auf Farbfehlsichtigkeit geprüft): Bewegung `#2fa858`, Supplements `#d9781c`, Kopf `#4a8cf7`
 
 ## Entfernt
-11/2026: Apple Health (kommt evtl. über die iOS-App zurück), Gewohnheiten/Streaks, Hintergrundbilder. 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1, Liste „Irgendwann“ (→ Jederzeit), eigener Menüpunkt „Statistik“ (→ Logbuch).
+11/2026: Apple Health (kommt evtl. über die iOS-App zurück), Hintergrundbilder. (Alte Gewohnheiten/Streaks ebenso, seit 24.12.2026 neu als Habits.) 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1, Liste „Irgendwann“ (→ Jederzeit), eigener Menüpunkt „Statistik“ (→ Logbuch).
 Alte Tabellen/Spalten bleiben liegen, werden nicht genutzt.

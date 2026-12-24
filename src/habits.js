@@ -1,0 +1,336 @@
+// Habits: daily or weekly, three kinds – check (tick), number (enter the day's total), focus (minutes with the timer).
+// They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
+import { getSetting, setSetting, InputError, uid } from './tasks.js';
+import { localNow, addDays, isoWeekday } from './time.js';
+import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, runs, guessIcon } from '../public/js/habits.js';
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const LATE_MIN = 30; // a reminder missed by more than this is dropped
+const nf = (n) => new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(n);
+
+function rowToHabit(r) {
+  return {
+    id: r.id, name: r.name, icon: r.icon, category: r.category, color: r.color, kind: r.kind, period: r.period,
+    goals: JSON.parse(r.goals), unit: r.unit, times: JSON.parse(r.times), days: JSON.parse(r.days), focus_min: r.focus_min,
+    in_today: !!r.in_today, sort: r.sort, start_day: r.start_day, run: r.run, run_end: r.run_end, log: {},
+  };
+}
+const fill = (habits, rows) => {
+  const by = new Map(habits.map((h) => [h.id, h]));
+  for (const r of rows) { const h = by.get(r.habit_id); if (h) h.log[r.day] = [r.value, r.done_at]; }
+  return habits;
+};
+
+/** All habits with the entries of the last five weeks. */
+export async function listHabits(env, today = localNow(env.TIMEZONE).date) {
+  const [items, days] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM habit_items WHERE archived = 0 ORDER BY sort, created_at'),
+    env.DB.prepare('SELECT habit_id, day, value, done_at FROM habit_days WHERE day > ?').bind(addDays(today, -LOG_DAYS)),
+  ]);
+  return fill(items.results.map(rowToHabit), days.results);
+}
+/** One habit; full = with every entry ever made. */
+async function getHabit(env, id, { full = false } = {}) {
+  const r = await env.DB.prepare('SELECT * FROM habit_items WHERE id = ? AND archived = 0').bind(id).first();
+  if (!r) throw new InputError('Habit nicht gefunden');
+  const since = full ? '' : addDays(localNow(env.TIMEZONE).date, -LOG_DAYS);
+  const { results } = await env.DB.prepare('SELECT * FROM habit_days WHERE habit_id = ? AND day > ?').bind(id, since).all();
+  return fill([rowToHabit(r)], results)[0];
+}
+/** Refreshes the stored streak from all entries. */
+async function refreshRun(env, id) {
+  const h = await getHabit(env, id, { full: true });
+  const { run, end } = runs(h, doneStarts(h));
+  await env.DB.prepare('UPDATE habit_items SET run = ?, run_end = ? WHERE id = ?').bind(run, end, id).run();
+}
+
+function clean(input, old) {
+  const c = {};
+  const has = (k) => input[k] !== undefined;
+  if (!old || has('name')) {
+    c.name = String(input.name || '').trim().slice(0, 60);
+    if (!c.name) throw new InputError('Bitte einen Namen eingeben');
+  }
+  if (has('icon')) { if (!/^[a-zA-Z]{2,20}$/.test(input.icon)) throw new InputError('Icon ungültig'); c.icon = input.icon; }
+  if (has('category')) c.category = String(input.category || '').trim().slice(0, 30);
+  if (has('color')) { if (!/^#[0-9a-f]{6}$/i.test(input.color)) throw new InputError('Farbe ungültig'); c.color = input.color; }
+  if (has('kind')) { if (!['check', 'number', 'focus'].includes(input.kind)) throw new InputError('Art ungültig'); c.kind = input.kind; }
+  if (has('period')) { if (!['day', 'week'].includes(input.period)) throw new InputError('Rhythmus ungültig'); c.period = input.period; }
+  if (has('unit')) c.unit = String(input.unit || '').trim().slice(0, 20);
+  if (has('times')) {
+    if (!Array.isArray(input.times) || input.times.some((t) => !TIME_RE.test(t))) throw new InputError('Erinnerung als HH:MM angeben');
+    c.times = [...new Set(input.times)].sort().slice(0, 8);
+  }
+  if (has('days')) c.days = [...new Set((input.days || []).map(Number).filter((d) => d >= 1 && d <= 7))].sort();
+  if (c.days?.length === 7) c.days = [];
+  if (has('focus_min')) {
+    c.focus_min = input.focus_min ? Math.round(Number(input.focus_min)) : null;
+    if (c.focus_min !== null && !(c.focus_min >= 1 && c.focus_min <= 180)) throw new InputError('Fokuszeit: 1–180 Minuten');
+  }
+  if (has('in_today')) c.in_today = input.in_today ? 1 : 0;
+  return c;
+}
+function cleanGoal(input, kind, period) {
+  const g = input.goal === undefined || input.goal === null || input.goal === '' ? null : parseNumber(input.goal);
+  if (kind === 'check') {
+    if (period === 'day') return 1;
+    if (g === null || !(g >= 1 && g <= 7)) throw new InputError('Wie oft pro Woche? 1–7×');
+    return Math.round(g);
+  }
+  if (kind === 'number') return g === null ? 0 : g; // 0 = only write it down
+  if (g === null || !(g >= 1 && g <= 3000)) throw new InputError('Fokus-Ziel: 1–3000 Minuten');
+  return Math.round(g);
+}
+/** „6.900“, „6900“, „7,5“ or a number. */
+export function parseNumber(v) {
+  if (typeof v === 'number') { if (Number.isFinite(v) && v >= 0 && v < 1e9) return round(v); throw new InputError('Zahl ungültig'); }
+  let s = String(v ?? '').trim().replace(/\s/g, '');
+  s = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s) || +s >= 1e9) throw new InputError('Bitte eine Zahl eingeben');
+  return round(+s);
+}
+
+const slotNow = (env) => { const n = localNow(env.TIMEZONE); return `${n.date}T${n.time}`; };
+const store = (k, v) => (['times', 'days'].includes(k) ? JSON.stringify(v) : v);
+
+export async function createHabit(env, input) {
+  const today = localNow(env.TIMEZONE).date;
+  const c = { kind: 'check', period: 'day', ...clean(input) };
+  c.goals = JSON.stringify([{ from: periodOf(c, today), goal: cleanGoal(input, c.kind, c.period) }]);
+  const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), 0) AS n, SUM(archived = 0) AS open FROM habit_items').first();
+  if (max.open >= 30) throw new InputError('Höchstens 30 Habits');
+  Object.assign(c, { id: uid(), icon: c.icon || guessIcon(c.name) || 'habits', sort: max.n + 1, start_day: today, last_slot: slotNow(env) });
+  const keys = Object.keys(c);
+  await env.DB.prepare(`INSERT INTO habit_items (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).bind(...keys.map((k) => store(k, c[k]))).run();
+  return getHabit(env, c.id);
+}
+
+export async function updateHabit(env, id, input) {
+  if (input.archived === false) await env.DB.prepare('UPDATE habit_items SET archived = 0 WHERE id = ?').bind(id).run();
+  const h = await getHabit(env, id, { full: true });
+  const c = clean(input, h);
+  const used = Object.keys(h.log).length > 0;
+  if (used && ((c.kind && c.kind !== h.kind) || (c.period && c.period !== h.period))) throw new InputError('Art und Rhythmus stehen fest, sobald es Einträge gibt');
+  const kind = c.kind || h.kind, period = c.period || h.period, today = localNow(env.TIMEZONE).date;
+  if (input.goal !== undefined || c.kind || c.period) {
+    const goal = cleanGoal({ goal: input.goal ?? goalOn(h, today) }, kind, period), from = periodOf({ period }, today);
+    // a new goal counts from today (or this week) on; without entries there is no history to keep
+    const old = used ? h.goals.filter((g) => g.from < from) : [];
+    if (!old.length || old.at(-1).goal !== goal) old.push({ from: old.length ? from : periodOf({ period }, h.start_day), goal });
+    c.goals = JSON.stringify(old);
+  }
+  if (c.times || c.days) c.last_slot = slotNow(env); // times that are already over today do not fire
+  const keys = Object.keys(c);
+  if (keys.length) await env.DB.prepare(`UPDATE habit_items SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => store(k, c[k])), id).run();
+  if (c.goals) await refreshRun(env, id);
+  return getHabit(env, id);
+}
+
+/** Removed from the app; the entries stay in the database so it can be undone. */
+export async function deleteHabit(env, id) {
+  await getHabit(env, id);
+  await env.DB.prepare('UPDATE habit_items SET archived = 1 WHERE id = ?').bind(id).run();
+  return { ok: true, id };
+}
+export async function sortHabits(env, ids) {
+  await env.DB.batch(ids.slice(0, 50).map((id, i) => env.DB.prepare('UPDATE habit_items SET sort = ? WHERE id = ?').bind(i + 1, String(id))));
+  return listHabits(env);
+}
+
+const dayDone = (h, day, value) => (h.period === 'week' ? value > 0 : met(value, goalOn(h, day)));
+async function writeDay(env, h, day, value, focusSec) {
+  const old = h.log[day] || [0, null];
+  const at = dayDone(h, day, value) ? (dayDone(h, day, old[0]) ? old[1] : day === localNow(env.TIMEZONE).date ? new Date().toISOString() : null) : null;
+  if (!value && !focusSec) await env.DB.prepare('DELETE FROM habit_days WHERE habit_id = ? AND day = ?').bind(h.id, day).run();
+  else {
+    await env.DB.prepare(`INSERT INTO habit_days (habit_id, day, value, focus_sec, done_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(habit_id, day) DO UPDATE SET value = excluded.value, focus_sec = excluded.focus_sec, done_at = excluded.done_at`).bind(h.id, day, value, focusSec, at).run();
+  }
+  if (day < h.start_day) {
+    h.goals[0].from = periodOf(h, day);
+    await env.DB.prepare('UPDATE habit_items SET start_day = ?, goals = ? WHERE id = ?').bind(day, JSON.stringify(h.goals), h.id).run();
+  }
+  await refreshRun(env, h.id);
+}
+const focusOf = async (env, id, day) => (await env.DB.prepare('SELECT focus_sec FROM habit_days WHERE habit_id = ? AND day = ?').bind(id, day).first())?.focus_sec || 0;
+
+/** Enters the value of a day (default today): 1/0 for a tick, the day's total for a number, minutes for focus. */
+export async function logHabit(env, id, { day, value } = {}) {
+  const today = localNow(env.TIMEZONE).date;
+  day ||= today;
+  if (!DATE_RE.test(day) || day > today || day < addDays(today, -366)) throw new InputError('Tag ungültig');
+  if (value === undefined || value === null || value === '') throw new InputError('Wert fehlt'); // 0 deletes, nothing must not
+  const h = await getHabit(env, id);
+  const v = h.kind === 'check' ? (value && value !== '0' ? 1 : 0) : parseNumber(value);
+  await writeDay(env, h, day, v, await focusOf(env, id, day));
+  return getHabit(env, id);
+}
+
+/** A focus round for this habit is over. A finished timer ticks a check habit, a focus habit collects minutes. */
+export async function addHabitFocus(env, id, seconds, completed, at = new Date()) {
+  const day = localNow(env.TIMEZONE, at).date;
+  const h = await getHabit(env, id).catch(() => null);
+  if (!h) return null;
+  const sec = (await focusOf(env, id, day)) + Math.round(seconds), old = h.log[day]?.[0] || 0;
+  await writeDay(env, h, day, h.kind === 'focus' ? Math.max(old, round(sec / 60)) : h.kind === 'check' && completed ? 1 : old, sec);
+  return getHabit(env, id);
+}
+
+/** „Später“ on a reminder: once more in an hour. */
+export async function snoozeHabit(env, id, minutes = 60) {
+  const m = Math.min(720, Math.max(5, Math.round(Number(minutes) || 60)));
+  await env.DB.prepare('UPDATE habit_items SET snooze_at = ? WHERE id = ?').bind(new Date(Date.now() + m * 60000).toISOString(), id).run();
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- reminders
+const unit = (h) => (h.kind === 'focus' ? 'Min.' : h.unit);
+/** Text of a reminder; nth = which one of today's reminders this is. */
+export function reminderText(h, st, nth = 1) {
+  const week = h.period === 'week', span = week ? 'diese Woche' : 'heute';
+  if (h.kind === 'number' && st.goal > 0) {
+    if (!st.value) return { title: h.name, body: `Wie viele sind es bis jetzt? Ziel: ${nf(st.goal)}${h.unit && h.unit !== h.name ? ' ' + h.unit : ''}` };
+    return { title: `${h.name}: noch ${nf(st.left)}`, body: `${week ? 'Diese Woche' : 'Letzter Stand'}: ${nf(st.value)} von ${nf(st.goal)}` };
+  }
+  if (h.kind === 'number') return { title: h.name, body: `${week ? 'Diese Woche' : 'Heute'} noch nicht eingetragen` };
+  if (h.kind === 'focus') return { title: h.name, body: `${nf(Math.ceil(st.left))} ${unit(h)} Fokus ${span} noch offen` };
+  if (week) return { title: h.name, body: `${st.value} von ${st.goal} diese Woche` };
+  return { title: h.name, body: `Heute noch offen${nth > 1 ? ` · ${nth}. Erinnerung` : ''}` };
+}
+/** Still something to do today? A weekly habit is quiet for the day after an entry. */
+export const isOpen = (h, st) => !st.done && !(h.period === 'week' && st.dayValue > 0);
+
+/** Cron (every minute): remind at the chosen times, only while the goal is open. */
+export async function habitCron(env, deliver, log, at = new Date()) {
+  const now = localNow(env.TIMEZONE, at), iso = at.toISOString();
+  const { results } = await env.DB.prepare("SELECT id, times, days, last_slot, snooze_at FROM habit_items WHERE archived = 0 AND (times != '[]' OR snooze_at IS NOT NULL)").all();
+  const due = [];
+  for (const r of results) {
+    const days = JSON.parse(r.days), times = days.length && !days.includes(isoWeekday(now.date)) ? [] : JSON.parse(r.times).filter((t) => t <= now.time);
+    const slot = times.length ? `${now.date}T${times.at(-1)}` : '';
+    if (slot > r.last_slot) {
+      // claim it first: overlapping cron runs never remind twice
+      const c = await env.DB.prepare('UPDATE habit_items SET last_slot = ?, snooze_at = NULL WHERE id = ? AND last_slot = ?').bind(slot, r.id, r.last_slot).run();
+      const late = mins(now.time) - mins(times.at(-1));
+      if (c.meta.changes && late <= LATE_MIN) due.push([r.id, times.length]);
+    } else if (r.snooze_at && r.snooze_at <= iso) {
+      const c = await env.DB.prepare('UPDATE habit_items SET snooze_at = NULL WHERE id = ? AND snooze_at = ?').bind(r.id, r.snooze_at).run();
+      if (c.meta.changes) due.push([r.id, 1]);
+    }
+  }
+  await Promise.all(due.map(async ([id, nth]) => {
+    const h = await getHabit(env, id), st = habitState(h, now.date);
+    if (!isOpen(h, st)) return;
+    const t = reminderText(h, st, nth);
+    const res = await deliver(env, { ...t, tag: 'habit-' + id, path: '/#/habits/' + id, habitId: id, category: { check: 'HABIT_CHECK', number: 'HABIT_NUMBER', focus: 'HABIT_FOCUS' }[h.kind] });
+    await log(env, 'Habit: ' + t.title, res);
+    if (!res.ok && res.retryable) await env.DB.prepare('UPDATE habit_items SET snooze_at = ? WHERE id = ? AND snooze_at IS NULL').bind(new Date(at.getTime() + 3 * 60000).toISOString(), id).run();
+  }));
+}
+const mins = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+
+// ---------------------------------------------------------------- suggestions
+const WDL = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const WDS = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const keyOf = (title) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const plain = (title) => title.replace(/^[^\p{L}\p{N}„"]+/u, '').trim();
+
+/** A task that looks like a habit: repeats daily or weekly, was created 3× in two weeks or moved 3×. One at a time. */
+export async function suggestHabit(env) {
+  const today = localNow(env.TIMEZONE).date;
+  const no = JSON.parse((await getSetting(env, 'habit_no')) || '{"keys":[],"day":""}');
+  if (no.day === today) return null; // one „Nein danke“ is enough for a day
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const [open, twice, habits] = await env.DB.batch([
+    env.DB.prepare('SELECT id, title, due_date, due_time, recurrence, postponed FROM tasks WHERE completed_at IS NULL AND parent_id IS NULL AND (recurrence IS NOT NULL OR postponed >= 3)'),
+    env.DB.prepare('SELECT title, COUNT(*) AS n FROM tasks WHERE created_at >= ? AND parent_id IS NULL AND recurrence IS NULL GROUP BY lower(trim(title)) HAVING COUNT(*) >= 3').bind(since),
+    env.DB.prepare('SELECT name FROM habit_items WHERE archived = 0'),
+  ]);
+  const taken = [...no.keys, ...habits.results.map((h) => keyOf(h.name))].filter(Boolean);
+  const list = [];
+  const add = (title, score, text, preset, tasks) => {
+    const name = plain(title), key = keyOf(title);
+    if (!key || name.length > 40 || taken.some((k) => key === k || ` ${key} `.includes(` ${k} `))) return;
+    list.push({ key, title, name, score: score + (guessIcon(name) ? 10 : 0), text: `„${name}“ ${text}`, preset: { name, ...preset }, tasks });
+  };
+  for (const t of open.results) {
+    const r = t.recurrence ? JSON.parse(t.recurrence) : null;
+    const times = t.due_time ? [t.due_time] : [];
+    if (r && r.interval === 1 && r.freq === 'day') add(t.title, 4, 'steht jeden Tag als Todo da. Lieber als Habit mit Verlauf?', { period: 'day', goal: 1, times }, [t.id]);
+    else if (r && r.interval === 1 && r.freq === 'week') {
+      const days = r.days?.length ? r.days : t.due_date ? [isoWeekday(t.due_date)] : [];
+      const when = days.length === 1 ? 'jeden ' + WDL[days[0]] : days.length ? 'jede Woche (' + days.map((d) => WDS[d]).join(', ') + ')' : 'jede Woche';
+      add(t.title, 3, `steht ${when} als Todo da. Lieber als Habit mit Verlauf?`, { period: 'week', goal: Math.max(1, days.length), days, times }, [t.id]);
+    } else if (!r && t.postponed >= 3) add(t.title, 1, `hast du schon ${t.postponed}× verschoben. Vielleicht klappt es als Habit?`, { period: 'day', goal: 1, times }, [t.id]);
+  }
+  for (const t of twice.results) add(t.title, 5, `hast du in zwei Wochen ${t.n}× angelegt. Lieber als Habit mit Verlauf?`, { period: 'day', goal: 1, times: [] }, []);
+  list.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'de'));
+  if (!list.length) return null;
+  const { score, ...s } = list[0];
+  return s;
+}
+/** „Nein danke“: never suggest this one again. */
+export async function dismissSuggestion(env, key) {
+  const no = JSON.parse((await getSetting(env, 'habit_no')) || '{"keys":[],"day":""}');
+  if (typeof key === 'string' && key && !no.keys.includes(key)) no.keys.push(key.slice(0, 200));
+  no.day = localNow(env.TIMEZONE).date;
+  no.keys = no.keys.slice(-300);
+  await setSetting(env, 'habit_no', JSON.stringify(no));
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- statistics
+/** Everything for the statistics page: all entries with their focus seconds. */
+export async function habitStats(env) {
+  const [items, days] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM habit_items WHERE archived = 0 ORDER BY sort, created_at'),
+    env.DB.prepare('SELECT habit_id, day, value, focus_sec FROM habit_days ORDER BY day'),
+  ]);
+  const habits = items.results.map((r) => { const { times, sort, focus_min, in_today, ...h } = rowToHabit(r); return { ...h, focus: {} }; });
+  const by = new Map(habits.map((h) => [h.id, h]));
+  for (const r of days.results) {
+    const h = by.get(r.habit_id);
+    if (!h) continue;
+    h.log[r.day] = [r.value];
+    if (r.focus_sec) h.focus[r.day] = r.focus_sec;
+  }
+  return habits;
+}
+
+/** The habits page of the monthly review; null when nothing was tracked in that month. */
+export function wrappedHabits(habits, ym, today) {
+  const from = ym + '-01', to = addDays(addDays(from, 32).slice(0, 7) + '-01', -1);
+  const inMonth = (d) => d.startsWith(ym);
+  const list = [];
+  let number = null, best = null, focus = 0, focusTop = null;
+  for (const h of habits) {
+    if (h.start_day > to) continue;
+    const ps = countedPeriods(h, from, to, today).filter((p) => (h.period === 'week' ? inMonth(addDays(p.start, 3)) : true));
+    if (!ps.length) continue;
+    const done = ps.filter((p) => p.done);
+    list.push({ name: h.name, icon: h.icon, period: h.period, done: done.length, n: ps.length });
+    const { best: b } = runs(h, done.map((p) => p.start));
+    const len = b * (h.period === 'week' ? 7 : 1);
+    if (b > 1 && len > (best?.len || 0)) best = { len, n: b, unit: h.period === 'week' ? 'Wochen' : 'Tage', name: h.name };
+    const total = round(Object.entries(h.log).reduce((a, [d, v]) => a + (inMonth(d) ? v[0] : 0), 0));
+    if (h.kind === 'number' && goalOn(h, to) > 0 && total && !number) number = { name: h.name, unit: h.unit, total, done: done.length, n: ps.length, period: h.period };
+    const sec = Object.entries(h.focus || {}).reduce((a, [d, s]) => a + (inMonth(d) ? s : 0), 0);
+    focus += sec;
+    if (sec > (focusTop?.sec || 0)) focusTop = { sec, name: h.name };
+  }
+  if (!list.some((x) => x.done) && !number) return null;
+  list.sort((a, b) => b.done / b.n - a.done / a.n || b.done - a.done);
+  return { list, number, best, focus_seconds: focus, focus_name: focusTop?.name || null };
+}
+
+/** Short view for Claude (MCP). */
+export function habitView(h, today) {
+  const st = habitState(h, today), week = h.period === 'week';
+  return {
+    id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,
+    value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`,
+    reminders: h.times.length ? h.times : undefined,
+  };
+}
+export { habitState, weekStart };

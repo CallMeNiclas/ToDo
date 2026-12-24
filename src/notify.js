@@ -55,7 +55,7 @@ export async function pushAll(env, payload, { only, muted = 'exclude' } = {}) {
   return out;
 }
 
-async function log(env, title, res) {
+export async function log(env, title, res) {
   await env.DB.prepare('INSERT INTO push_log (title, devices, ok, detail) VALUES (?, ?, ?, ?)')
     .bind(String(title).slice(0, 200), res.devices, res.ok, res.errors.join(' · ').slice(0, 500)).run();
 }

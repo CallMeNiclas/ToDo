@@ -4,6 +4,7 @@ import { listEvents, GoogleNotConnected } from './google.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { touchLiveTask } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
+import { listHabits, logHabit, habitView } from './habits.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -77,6 +78,8 @@ const TOOLS = [
   },
   { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
   { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Dazu Fokuszeit (Pomodoro) in Minuten. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines, Fokuszeit.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
+  { name: 'get_habits', description: 'Habits mit Stand heute bzw. diese Woche, Ziel und Serie. Habits sind keine Aufgaben. Arten: check (abhaken), number (Tagesstand, z. B. Schritte), focus (Fokuszeit in Minuten).', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'log_habit', description: 'Habit eintragen: abhaken (value 1, zurücknehmen 0), Tagesstand setzen (ganzer Stand des Tages, nicht der Zuwachs) oder Fokus-Minuten setzen. Ohne date gilt heute.', inputSchema: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, value: { type: 'number', default: 1 }, date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['habit'] } },
   { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'add_place', description: 'Ort anlegen (iPhone-Kurzbefehl-Automation nötig, siehe App-Einstellungen).', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
 ];
@@ -186,6 +189,7 @@ async function callTool(env, name, a = {}) {
         deadlines_next_7_days: open.filter((t) => t.deadline && t.deadline <= addDays(c.today, 7)).sort((x, y) => x.deadline.localeCompare(y.deadline)).map((t) => view(c, t, all)),
         inbox_count: open.filter((t) => t.project_id === 'inbox' && !t.due_date).length,
         calendar_today: await calendar(env, c.today, c.today),
+        habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)),
       };
     }
     case 'find_tasks': {
@@ -294,6 +298,15 @@ async function callTool(env, name, a = {}) {
       const out = { today: st.today, ...totals(st), per_month: Object.fromEntries(Object.entries(st.months).map(([k, v]) => [k, v.n])), focus: focusTotals(st) };
       if (a.month) out.wrapped = await getWrapped(env, a.month);
       return out;
+    }
+    case 'get_habits':
+      return { today: c.today, habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)) };
+    case 'log_habit': {
+      const list = await listHabits(env, c.today), q = String(a.habit || '').trim().toLowerCase();
+      const h = list.find((x) => x.id === a.habit) || list.find((x) => x.name.toLowerCase() === q);
+      if (!h) throw new T.InputError(`Habit "${a.habit}" nicht gefunden. Vorhanden: ${list.map((x) => x.name).join(', ') || 'keine'}`);
+      if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
+      return habitView(await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 }), c.today);
     }
     case 'list_places':
       return { places: c.places.map((p) => ({ id: p.id, name: p.name })) };

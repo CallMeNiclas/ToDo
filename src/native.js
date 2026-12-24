@@ -171,7 +171,7 @@ export async function badgeSync(env) {
 
 // ---------------------------------------------------------------- alerts
 /** Sends a notification to every device with the app. Returns {devices, ok, gone, retryable, errors[]}. */
-export async function nativeAlert(env, { title, body, tag, path = '/', badge, priority = 0, taskId }) {
+export async function nativeAlert(env, { title, body, tag, path = '/', badge, priority = 0, taskId, habitId, category }) {
   const out = { devices: 0, ok: 0, gone: 0, retryable: 0, errors: [] };
   if (!apnsConfigured(env)) return out;
   const { results } = await env.DB.prepare('SELECT id, name, apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
@@ -179,9 +179,9 @@ export async function nativeAlert(env, { title, body, tag, path = '/', badge, pr
   if (!results.length) return out;
   const aps = { alert: { title, body }, sound: 'default', 'interruption-level': priority >= 1 ? 'time-sensitive' : 'active' };
   if (Number.isFinite(badge)) { aps.badge = badge; await T.setSetting(env, 'badge_last', String(badge)); }
-  if (taskId) aps.category = 'TASK';
+  if (taskId || category) aps.category = category || 'TASK'; // buttons, see AppDelegate.swift
   if (tag) aps['thread-id'] = String(tag).split('-')[0];
-  const payload = { aps, path, ...(taskId ? { task_id: taskId } : {}) };
+  const payload = { aps, path, ...(taskId ? { task_id: taskId } : {}), ...(habitId ? { habit_id: habitId } : {}) };
   const now = nowIso();
   const stmts = [];
   await Promise.all(results.map(async (d) => {
@@ -236,7 +236,8 @@ export async function liveActivitySync(env, st) {
   if (!devices.length) return;
   const byId = new Map(devices.map((d) => [d.id, d]));
   const settings = await T.getUserSettings(env);
-  const title = st?.task_id ? (await env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first())?.title || '' : '';
+  const title = st?.task_id ? (await env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first())?.title || ''
+    : st?.habit_id ? (await env.DB.prepare('SELECT name FROM habit_items WHERE id = ?').bind(st.habit_id).first())?.name || '' : '';
   const now = Date.now();
   const ts = Math.floor(now / 1000);
   const content = st ? laContent(st, title, settings.long_every, now) : null;
