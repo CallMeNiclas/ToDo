@@ -56,7 +56,7 @@ private struct LiveTaskButtons: View {
         HStack(spacing: 8) {
             LiveButton(intent: LiveTaskDoneIntent(taskId: taskId), symbol: "checkmark", title: "Erledigt", kind: .done, height: height)
             LiveButton(intent: FocusActionIntent(action: "start", taskId: taskId), art: "focus", title: "Fokus", height: height)
-            LiveButton(intent: LiveTaskUnpinIntent(), symbol: "pin.slash", title: "Lösen", height: height)
+            LiveButton(intent: LiveTaskUnpinIntent(taskId: taskId), symbol: "pin.slash", title: "Lösen", height: height)
         }
     }
 }

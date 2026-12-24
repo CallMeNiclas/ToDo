@@ -204,6 +204,19 @@ struct EventBlock: View {
     }
 }
 
+/// In front of the checkbox of a task that keeps being postponed, as in the app.
+struct MovedMark: View {
+    let task: WidgetTask
+
+    var body: some View {
+        if task.moved == 2 {
+            Text("!").font(.system(size: 18, weight: .black)).foregroundStyle(Color(hex: 0xc724ff)).fixedSize()
+        } else if task.moved == 1 {
+            Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Color(hex: 0xff9f0a))
+        }
+    }
+}
+
 /// Task with a working checkbox; a tap on the title opens it.
 struct TaskLine: View {
     let task: WidgetTask
@@ -212,6 +225,7 @@ struct TaskLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            MovedMark(task: task)
             TickButton(task: task, size: size)
             Link(destination: URL(string: "ntd://task/\(task.id)")!) {
                 HStack(spacing: 6) {
@@ -266,7 +280,9 @@ struct PlanRow: View {
                 .font(.system(size: 11.5))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(width: 33, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize() // never wraps, whatever the font on the device measures
+                .frame(width: 38, alignment: .leading)
             switch item.kind {
             case .event(let e): EventBlock(event: e, showTime: eventTime)
             case .task(let t): TaskLine(task: t, showTime: false).frame(minHeight: 22)

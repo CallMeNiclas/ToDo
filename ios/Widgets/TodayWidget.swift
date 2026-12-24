@@ -110,7 +110,7 @@ struct TodayWidgetView: View {
         return n.time.map { "Als Nächstes · \($0)" } ?? "Als Nächstes"
     }
 
-    // MARK: medium – top 3 with details
+    // MARK: medium – the next tasks with details, top ones first
 
     private var medium: some View {
         HStack(spacing: 12) {
@@ -147,6 +147,7 @@ struct TodayWidgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(d.tasks.prefix(n)) { t in
                 HStack(alignment: .top, spacing: 7) {
+                    MovedMark(task: t)
                     TickButton(task: t, size: 18)
                     Link(destination: URL(string: "ntd://task/\(t.id)")!) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -162,7 +163,7 @@ struct TodayWidgetView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .card(d.tops.isEmpty ? look.card : look.topCard)
+        .card(d.tasks.prefix(n).allSatisfy { $0.top == true } ? look.topCard : look.card)
     }
 
     /// 🎯 noch 5 Tage · 1 Std. · Liste
@@ -179,7 +180,7 @@ struct TodayWidgetView: View {
         .frame(height: 15)
     }
 
-    // MARK: large – top 3 and plan of the day
+    // MARK: large – top tasks and plan of the day
 
     private var large: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -201,7 +202,7 @@ struct TodayWidgetView: View {
             if let d = entry.data {
                 if !d.tops.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
-                        CardTitle(icon: "pin", title: "Top 3").padding(.bottom, 2)
+                        CardTitle(icon: "pin", title: d.top_name ?? "Top 2").padding(.bottom, 2)
                         ForEach(d.tops) { TaskLine(task: $0).frame(minHeight: 22) }
                     }
                     .padding(.horizontal, 10)
@@ -236,7 +237,7 @@ struct TodayWidgetView: View {
                             }
                         }
                         if let note = all.isEmpty ? (cut.moreFree > 0 ? "+ \(cut.moreFree) weitere" : nil) : cut.note {
-                            Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, all.isEmpty ? 27 : 42)
+                            Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, all.isEmpty ? 27 : 45)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -299,7 +300,7 @@ struct TodayWidget: Widget {
             Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Heute")
-        .description("Top 3, Tagesplan und was als Nächstes ansteht, direkt abhaken.")
+        .description("Das Wichtigste, Tagesplan und was als Nächstes ansteht, direkt abhaken.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
         .contentMarginsDisabled()
     }

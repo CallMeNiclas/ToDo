@@ -481,7 +481,7 @@ struct FocusWidgetView: View {
 
     private var mediumIdle: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if entry.suggestion?.top == true { label("pin", "Aus deinen Top 3") }
+            if entry.suggestion?.top == true { label("pin", "Wichtig für heute") }
             else { label(entry.suggestion == nil ? "focus" : "clip", entry.suggestion == nil ? "Fokus" : "Vorschlag") }
             Text(entry.suggestion?.title ?? "Bereit für eine Runde?")
                 .font(.system(size: 16, weight: .semibold))

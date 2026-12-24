@@ -11,10 +11,11 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var evening: Bool
     var overdue: Bool
     var deadline: Bool
-    var top: Bool? = nil       // in today's top 3
+    var top: Bool? = nil       // in today's „Top 2“
     var dl: String? = nil      // deadline in a list row: "Deadline heute", "überfällig", "morgen", "5 Tage"
     var dl_long: String? = nil // … where there is room: "noch 5 Tage"
     var dl_urgent: Bool? = nil
+    var moved: Int? = nil      // postponed again and again: 1 = 5 times or more, 2 = 10 times or more
     var dur: String? = nil     // "30 Min."
     var list: String? = nil    // list name, nil for the inbox
 }
@@ -52,6 +53,7 @@ struct WidgetData: Codable {
     var every: Int
     var focus_min: Int? = nil          // default length of a focus round
     var focus_today: FocusToday? = nil // focus time logged today
+    var top_name: String? = nil        // „Top 2“, see TOP_NAME in public/js/rules.js
 }
 
 struct FocusToday: Codable, Hashable {
@@ -254,7 +256,7 @@ extension WidgetData {
         return PlanItem(id: t.id, time: nil, start: 0, end: 0, kind: .task(t))
     }
 
-    /// Next entries for the lock screen: with a time first, then the top 3 and the rest.
+    /// Next entries for the lock screen: with a time first, then the top tasks and the rest.
     func upcoming(at now: Int, limit: Int) -> [PlanItem] {
         let timedItems = timed(at: now, withTops: true).filter { $0.start > now - 60 || !$0.isTask }
         let rest = tasks.filter { t in !timedItems.contains { $0.id == t.id } }
