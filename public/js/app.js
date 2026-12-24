@@ -394,10 +394,10 @@ function route() {
     S.route = r;
   }
   render();
-  if (r.name === 'habits' && r.arg) { // from a reminder: straight to entering the number
-    const h = habit(r.arg);
+  if (r.name === 'habits' && r.arg) { // from a reminder or the widget: straight to entering the number
+    const widget = r.arg.startsWith('+'), h = habit(r.arg.replace('+', '')); // „+id“ = widget: the day's number may still grow after the goal
     history.replaceState(null, '', '#/habits'); S.route = { name: 'habits', arg: '' };
-    if (h?.kind === 'number' && !hst(h).done) openHabitLog(h);
+    if (h?.kind === 'number' && (widget || !hst(h).done)) openHabitLog(h);
   }
   if (!S.expanded) $('#main').scrollTop = 0;
   else if (!isMobile()) $(`[data-card="${S.expanded}"]`)?.scrollIntoView({ block: 'center' });

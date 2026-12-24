@@ -2,7 +2,8 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday } from './time.js';
-import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, runs, guessIcon } from '../public/js/habits.js';
+import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon } from '../public/js/habits.js';
+import { HABIT_ICONS } from '../public/js/rules.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -182,6 +183,48 @@ export async function snoozeHabit(env, id, minutes = 60) {
   const m = Math.min(720, Math.max(5, Math.round(Number(minutes) || 60)));
   await env.DB.prepare('UPDATE habit_items SET snooze_at = ? WHERE id = ?').bind(new Date(Date.now() + m * 60000).toISOString(), id).run();
   return { ok: true };
+}
+
+// ---------------------------------------------------------------- iPhone widget (ios/Widgets/HabitWidget.swift only draws this)
+// Same rules as the card in „Heute“: todayHabits, habDone, habSub and habRing in public/js/app.js.
+const WD = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const widgetIcon = (h) => (HABIT_ICONS.includes(h.icon) ? h.icon : 'habits');
+const isDone = (h, st) => st.done || (h.period === 'week' && h.kind === 'check' && st.dayValue > 0);
+const inToday = (h, st, day) => h.in_today && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || isoWeekday(day) >= h.days[0])));
+
+/** Ring (0–1), done and the small line of a habit. */
+function widgetFace(h, day, tz) {
+  const st = habitState(h, day), week = h.period === 'week', done = isDone(h, st);
+  const at = st.at ? ' ' + localNow(tz, new Date(st.at)).time : '', u = h.kind === 'focus' ? ' Min.' : h.unit && h.unit !== h.name ? ' ' + h.unit : '';
+  const sub = h.kind === 'check' ? (week ? `Woche: ${st.value}/${st.goal}` : done ? 'erledigt' + at : h.focus_min ? `${h.focus_min} Min. Fokus` : 'offen')
+    : !st.goal ? (st.done ? nf(week ? st.value : st.dayValue) + u : week ? 'diese Woche' : 'offen')
+      : st.done ? (h.kind === 'number' ? `${nf(st.value)} geschafft` : 'erledigt' + at)
+        : h.kind === 'focus' ? `noch ${nf(Math.ceil(st.left))} Min.` : `noch ${nf(st.left)}`;
+  return { p: st.done ? 1 : st.goal ? Math.min(1, round(st.value / st.goal)) : 0, done, sub };
+}
+/** Tiles for `day`. `flip` = how a habit to tick looks right after the tap, before the server has answered. */
+export function widgetHabits(list, day, tz) {
+  return list.map((h) => [h, habitState(h, day)]).filter(([h, st]) => inToday(h, st, day)).map(([h, st]) => ({
+    id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, ...widgetFace(h, day, tz),
+    flip: h.kind === 'check' ? widgetFace({ ...h, log: { ...h.log, [day]: [st.dayValue ? 0 : 1, null] } }, day, tz) : null,
+  }));
+}
+/** Course of one habit for the large widget: a number with a goal if there is one, else focus time, else the first to tick. */
+export function widgetChart(list, day) {
+  const rank = (h) => (h.period === 'week' ? 4 : 0) + (h.kind === 'number' ? (goalOn(h, day) ? 0 : 2) : h.kind === 'focus' ? 1 : 3);
+  const h = list.filter((x) => x.in_today).sort((a, b) => rank(a) - rank(b))[0];
+  if (!h) return null;
+  const week = h.period === 'week', dots = h.kind === 'check' && !week, st = habitState(h, day);
+  const all = lastPeriods(h, day, week ? 5 : 7), max = Math.max(st.goal, ...all.map((x) => x.value)) || 1, known = all.filter((x) => !x.off);
+  const u = h.kind === 'focus' ? 'Min.' : h.kind === 'check' ? '' : h.unit && h.unit !== h.name ? h.unit : '';
+  return {
+    name: h.name, icon: widgetIcon(h), color: h.color, dots,
+    value: nf(dots ? known.filter((x) => x.done).length : st.value),
+    goal: dots ? `von ${known.length} ${known.length === 1 ? 'Tag' : 'Tagen'}` : [st.goal ? `von ${nf(st.goal)}` : '', u, week ? 'diese Woche' : ''].filter(Boolean).join(' '),
+    streak: st.streak ? `${st.streak} ${week ? (st.streak === 1 ? 'Woche' : 'Wochen') : st.streak === 1 ? 'Tag' : 'Tage'}` : null,
+    line: st.goal && !dots ? round(st.goal / max) : null,
+    bars: all.map((x) => ({ label: week ? `${+x.start.slice(8)}.${+x.start.slice(5, 7)}.` : WD[isoWeekday(x.start)], v: round(x.value / max), done: x.done, now: x.current, off: x.off })),
+  };
 }
 
 // ---------------------------------------------------------------- reminders

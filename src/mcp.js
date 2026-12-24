@@ -2,7 +2,7 @@
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { touchLiveTask } from './native.js';
+import { touchLiveTask, nativeRefreshWidgets } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
 import { taskHistory } from './history.js';
@@ -350,7 +350,9 @@ export async function callTool(env, name, a = {}) {
     case 'log_habit': {
       const h = findHabit(await listHabits(env, c.today), a.habit);
       if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
-      return habitView(await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 }), c.today);
+      const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
+      await nativeRefreshWidgets(env);
+      return habitView(logged, c.today);
     }
     case 'manage_habit': {
       const list = await listHabits(env, c.today);
@@ -360,11 +362,13 @@ export async function callTool(env, name, a = {}) {
       if (input.category) [input.category, input.color] = habitCategory(input.category, list);
       if (action === 'create') {
         if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);
-        return habitView(await createHabit(env, input), c.today);
+        const made = await createHabit(env, input);
+        await nativeRefreshWidgets(env);
+        return habitView(made, c.today);
       }
       const h = findHabit(list, habit);
-      if (action === 'update') return habitView(await updateHabit(env, h.id, input), c.today);
-      if (action === 'delete') { await deleteHabit(env, h.id); return { deleted: h.name }; }
+      if (action === 'update') { const now = await updateHabit(env, h.id, input); await nativeRefreshWidgets(env); return habitView(now, c.today); }
+      if (action === 'delete') { await deleteHabit(env, h.id); await nativeRefreshWidgets(env); return { deleted: h.name }; }
       throw new T.InputError('Unbekannte action');
     }
     case 'list_places':

@@ -66,17 +66,19 @@ export async function handleApi(request, env) {
       return json({ ok: true });
     }
 
-    // habits
+    // habits; after a change from a browser the iPhone reloads its widgets (the app does that by itself)
+    const inApp = request.headers.has('Authorization') || /NTDApp\//.test(request.headers.get('User-Agent') || '');
+    const hab = async (change) => { const res = await change; if (!inApp) await nativeRefreshWidgets(env); return res; };
     if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });
-    if (path === '/habits' && method === 'POST') return json(await H.createHabit(env, body), 201);
-    if (path === '/habits/order' && method === 'POST') return json({ habits: await H.sortHabits(env, Array.isArray(body.ids) ? body.ids : []) });
+    if (path === '/habits' && method === 'POST') return json(await hab(H.createHabit(env, body)), 201);
+    if (path === '/habits/order' && method === 'POST') return json({ habits: await hab(H.sortHabits(env, Array.isArray(body.ids) ? body.ids : [])) });
     if (path === '/habits/suggestion' && method === 'GET') return json({ suggestion: await H.suggestHabit(env) });
     if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
     if ((r = m(/^\/habits\/([\w-]+)$/))) {
-      if (method === 'PATCH') return json(await H.updateHabit(env, r[1], body));
-      if (method === 'DELETE') return json(await H.deleteHabit(env, r[1]));
+      if (method === 'PATCH') return json(await hab(H.updateHabit(env, r[1], body)));
+      if (method === 'DELETE') return json(await hab(H.deleteHabit(env, r[1])));
     }
-    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await H.logHabit(env, r[1], body));
+    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await hab(H.logHabit(env, r[1], body)));
     if ((r = m(/^\/habits\/([\w-]+)\/snooze$/)) && method === 'POST') return json(await H.snoozeHabit(env, r[1], body.minutes));
 
     // areas & projects
