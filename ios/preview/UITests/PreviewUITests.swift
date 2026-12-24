@@ -38,6 +38,7 @@ final class PreviewUITests: XCTestCase {
             }
             for (label, f) in texts where !boxes.isEmpty {
                 XCTAssertTrue(boxes.contains { $0.insetBy(dx: 6, dy: 6).contains(f) }, "\(page): '\(label)' ragt heraus")
+                XCTAssertFalse(label.count > 2 && label.allSatisfy(\.isLetter) && f.height > 22, "\(page): '\(label)' ist mitten im Wort getrennt")
             }
             for (i, a) in texts.enumerated() {
                 for b in texts.dropFirst(i + 1) {

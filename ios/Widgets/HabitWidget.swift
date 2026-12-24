@@ -188,13 +188,15 @@ struct HabitText: View {
     var focus: WidgetFocus? = nil
     var lines = 2
 
+    private var oneWord: Bool { !habit.name.contains(" ") }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(habit.name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.primary)
-                .lineLimit(lines)
-                .minimumScaleFactor(0.85)
+                .lineLimit(oneWord ? 1 : lines) // on two lines a single word would be cut in the middle
+                .minimumScaleFactor(oneWord ? 0.7 : 0.85)
                 .multilineTextAlignment(.leading)
             sub.font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
         }
@@ -224,10 +226,10 @@ struct HabitTile: View {
             HStack(spacing: 9) {
                 HabitRing(habit: habit, face: face, size: ring)
                 HabitText(habit: habit, face: face, focus: focus)
-                Spacer(minLength: play ? 26 : 0)
+                Spacer(minLength: 0)
             }
             .padding(.leading, 8)
-            .padding(.trailing, 6)
+            .padding(.trailing, play ? 25 : 6) // with the spacing before the spacer the text ends 3 pt before the button
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(face.done ? Color(css: habit.color).opacity(look.dark ? 0.26 : 0.16) : .clear)
             .card(look.card, radius: 14)
