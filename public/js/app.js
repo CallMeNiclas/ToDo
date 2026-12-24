@@ -2045,12 +2045,15 @@ function openHabit(h, preset = null) {
       $('.he-name', el).style.setProperty('--c', d.color);
     });
   };
+  let saving = false; // a second tap on „Fertig“ while the first one is on its way would create the habit twice
   const save = async () => {
+    if (saving) return;
     keep();
     addTime();
     if (newCat) addCat();
     if (!d.name.trim()) { redraw(); $('#he-name', el).focus(); return toast('Bitte einen Namen eingeben'); }
     const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today };
+    saving = true;
     try {
       putHabit(await api(h ? '/habits/' + h.id : '/habits', { method: h ? 'PATCH' : 'POST', body }));
       if (preset) {
@@ -2058,7 +2061,7 @@ function openHabit(h, preset = null) {
         if (drop) for (const id of preset.tasks) { await api('/tasks/' + id, { method: 'DELETE' }); S.tasks = S.tasks.filter((t) => t.id !== id && t.parent_id !== id); }
       }
       closePop(); render(); toast(h ? 'Gespeichert' : `${body.name} ist dabei`);
-    } catch (e) { toast(e instanceof OfflineError ? 'Das geht nur mit Internet' : e.message); }
+    } catch (e) { saving = false; toast(e instanceof OfflineError ? 'Das geht nur mit Internet' : e.message); }
   };
   bind();
   el.addEventListener('focusout', (e) => { if (e.target.id === 'he-cat') catDone(); });
