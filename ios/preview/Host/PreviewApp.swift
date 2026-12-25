@@ -64,7 +64,13 @@ enum Sample {
     }
 
     static func task(_ id: String, _ title: String, _ p: Int, time: String? = nil, top: Bool = false, dl: (String, String, Bool)? = nil, dur: String? = nil, end: String? = nil, list: String? = nil, overdue: Bool = false) -> WidgetTask {
-        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_urgent: dl?.2, dur: dur, end: end, list: list)
+        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_urgent: dl?.2, dur: dur, end: end, list: list, g: time.map { slot($0, end) })
+    }
+
+    /// Place in the hour grid without neighbours (the server does this in placeGrid).
+    static func slot(_ from: String, _ to: String?, _ col: Int = 0, _ cols: Int = 1) -> [Int] {
+        let top = min(DayClock.minute(from) ?? 0, 1395)
+        return [top, max(DayClock.minute(to) ?? 0, top + 45), col, cols]
     }
 
     static func data(_ tasks: [WidgetTask], _ events: [WidgetEvent], done: Int = 3) -> WidgetData {
@@ -72,28 +78,47 @@ enum Sample {
                    focus_min: 25, focus_today: FocusToday(seconds: 3000, rounds: 2))
     }
 
+    static func side(_ t: WidgetTask, _ col: Int, _ cols: Int) -> WidgetTask {
+        var t = t
+        t.g = t.time.map { slot($0, t.end, col, cols) }
+        return t
+    }
+
     static let tops = [
         task("1", "Unterlagen für die Steuer zusammensuchen", 3, top: true, dl: ("5 Tage", "noch 5 Tage", false), dur: "1 Std.", list: "Privat"),
-        task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, dur: "15 Min.", end: "22:45", list: "Privat"),
+        side(task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, dur: "15 Min.", end: "22:45", list: "Privat"), 0, 2),
         task("3", long, 2, top: true, dur: "30 Min.", list: "Umbau"),
     ]
     static let rest = [
-        task("4", "Kopfhörer sauber machen", 4, time: "19:30", dur: "45 Min.", end: "20:15"),
+        side(task("4", "Kopfhörer sauber machen", 4, time: "19:30", dur: "45 Min.", end: "20:15"), 1, 2),
         task("5", "Posteingang leeren und Antworten schreiben", 4, time: "20:15"),
-        task("6", "Schritte eintragen", 4, time: "22:30"),
+        side(task("6", "Schritte eintragen", 4, time: "22:30"), 1, 2),
         task("7", "Wäsche aufhängen", 4),
         task("8", "Einkaufsliste schreiben", 4),
     ]
-    static let evening = WidgetEvent(id: "a", title: "Morgen mit dem Team durchsprechen", start: "19:00", end: "19:45", all_day: false, color: "#e67c73", dark_ink: true)
+    static let evening = WidgetEvent(id: "a", title: "Morgen mit dem Team durchsprechen", start: "19:00", end: "19:45", all_day: false, color: "#e67c73", dark_ink: true, g: slot("19:00", "19:45", 0, 2))
     static let days = [
         WidgetEvent(id: "x", title: "Betriebsferien", all_day: true, color: "#d50000", dark_ink: false),
         WidgetEvent(id: "y", title: "Geburtstag von Tante Klara", all_day: true, color: "#8e24aa", dark_ink: false),
     ]
-    static let normal = data(tops + rest, [evening] + days)
-    static let busy = data([task("1", "Reifenwechsel buchen", 2, top: true, dl: ("Deadline heute", "Deadline heute", true)), task("9", "Alte Rechnung bezahlen", 1, top: true, overdue: true), task("2", "Bericht", 4, time: "09:00", top: true)] + rest, [
-        WidgetEvent(id: "1", title: "Schicht", start: "08:00", end: "20:30", all_day: false, color: "#039be5", dark_ink: true),
-        WidgetEvent(id: "2", title: "Abendessen mit der ganzen Familie", start: "19:00", end: "21:00", all_day: false, color: "#0b8043", dark_ink: false),
-        WidgetEvent(id: "3", title: "Telefonat", start: "21:15", end: "21:30", all_day: false, color: "#f6bf26", dark_ink: true),
+    static let normal = with(data(tops + rest, [evening] + days), WidgetStore.sampleHabits + [habit("s", "Schlaf", "moon", "#8b7cf0", 1, "7:41 h geschafft", kind: "sleep")])
+
+    static func with(_ d: WidgetData, _ list: [WidgetHabit]) -> WidgetData {
+        var d = d
+        d.habits = list
+        return d
+    }
+
+    static let busyTasks: [WidgetTask] = [
+        task("1", "Reifenwechsel buchen", 2, top: true, dl: ("Deadline heute", "Deadline heute", true)),
+        task("9", "Alte Rechnung bezahlen", 1, top: true, overdue: true),
+        task("2", "Bericht", 4, time: "09:00", top: true),
+        side(rest[0], 2, 3), side(rest[1], 2, 3), task("6", "Schritte eintragen", 4, time: "22:30"), rest[3], rest[4],
+    ]
+    static let busy = data(busyTasks, [
+        WidgetEvent(id: "1", title: "Schicht", start: "08:00", end: "20:30", all_day: false, color: "#039be5", dark_ink: true, g: slot("08:00", "20:30", 0, 3)),
+        WidgetEvent(id: "2", title: "Abendessen mit der ganzen Familie", start: "19:00", end: "21:00", all_day: false, color: "#0b8043", dark_ink: false, g: slot("19:00", "21:00", 1, 3)),
+        WidgetEvent(id: "3", title: "Telefonat", start: "21:15", end: "21:30", all_day: false, color: "#f6bf26", dark_ink: true, g: slot("21:15", "21:30")),
     ] + days + [days[0]])
     static let calm = data([tops[0], rest[3], rest[4]].map { var t = $0; if t.id != "1" { t.top = false }; return t }, [])
     static let finished = data([], [evening], done: 11)
@@ -164,6 +189,10 @@ struct Gallery: View {
             }
             today(.systemMedium, Sample.normal, 321, 148)
             today(.systemLarge, Sample.normal, 321, 324)
+        case "raster": // long names, everything done, no habits: Pro Max sizes
+            today(.systemMedium, Sample.with(Sample.busy, Sample.longHabits), 364, 170)
+            today(.systemMedium, Sample.with(Sample.calm, Array(Sample.longHabits[3...3]) + [Sample.habit("s", "Schlaf", "moon", "#8b7cf0", 0.89, "6:41 von 7:30 h", kind: "sleep")]), 364, 170)
+            today(.systemLarge, Sample.with(Sample.busy, [Sample.longHabits[0], Sample.longHabits[3]]), 364, 382)
         case "gross": // Pro Max sizes
             today(.systemMedium, Sample.normal, 364, 170)
             today(.systemLarge, Sample.normal, 364, 382)
@@ -247,6 +276,8 @@ struct Gallery: View {
             .frame(width: w ?? size(f).width, height: h ?? size(f).height)
             .background { back }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("widget")
     }
 
     private func habits(_ f: WidgetFamily, _ d: WidgetData, _ w: CGFloat? = nil, _ h: CGFloat? = nil) -> some View {
