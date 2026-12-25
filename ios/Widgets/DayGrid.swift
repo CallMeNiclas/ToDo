@@ -144,7 +144,7 @@ struct HabitStrip: View {
 struct DayCard: View {
     let data: WidgetData
     let date: Date
-    var hour: CGFloat = 22.5 // least height of one hour
+    var hour: CGFloat = 22 // least height of one hour
     var freeRows = 2
     var look = Look()
 
@@ -156,7 +156,7 @@ struct DayCard: View {
                 VStack(spacing: 0) {
                     HourGrid(cut: fit.cut, now: DayClock.dayString(date) == data.today ? now : nil, note: note(fit.cut.later, fit.more))
                     if !fit.rows.isEmpty {
-                        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.top, 10).padding(.bottom, 6)
+                        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.top, 9).padding(.bottom, 6)
                         FreeRows(rows: fit.rows, more: fit.more)
                     }
                 }
@@ -165,7 +165,7 @@ struct DayCard: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 10)
+        .padding(.top, 9)
         .padding(.bottom, 8)
         .card(look.card)
     }
@@ -183,7 +183,7 @@ struct DayCard: View {
     }
 
     private func hours(_ height: CGFloat, _ rows: Int) -> Int {
-        Int((height - (rows > 0 ? 12 + 27 * CGFloat(rows) : 0)) / hour)
+        Int((height - HourGrid.foot - (rows > 0 ? 11 + 27 * CGFloat(rows) : 0)) / hour)
     }
 
     private func note(_ later: Int, _ more: Int) -> String? {
@@ -209,17 +209,22 @@ struct HourGrid: View {
     let cut: DayCut
     let now: Int?       // nil while the data is from another day
     var note: String? = nil
-    var look = Look()
 
+    static let foot: CGFloat = 5 // below the last line, with the padding of the card room for the note
     private let left: CGFloat = 42
 
     var body: some View {
         GeometryReader { g in
-            let hour = g.size.height / CGFloat(cut.hours)
+            let bottom = g.size.height - Self.foot
+            let hour = bottom / CGFloat(cut.hours)
+            let red = now.flatMap { $0 >= cut.start && $0 <= cut.end ? y($0, hour) : nil }
             let width = g.size.width - left - 4
             ZStack(alignment: .topLeading) {
                 ForEach(0..<(cut.hours + 1), id: \.self) { i in
                     line(cut.from + i).offset(y: CGFloat(i) * hour - 7)
+                }
+                if let red { // below the blocks, so that it never crosses a title
+                    Rectangle().fill(Look.red).frame(width: g.size.width - left, height: 2).offset(x: left, y: red - 1)
                 }
                 ForEach(cut.blocks) { b in
                     let part = width / CGFloat(b.cols)
@@ -228,8 +233,8 @@ struct HourGrid: View {
                         .frame(width: max(4, part - (b.col < b.cols - 1 ? 2 : 0)), height: height)
                         .offset(x: left + 4 + part * CGFloat(b.col), y: y(b.top, hour) + 1)
                 }
-                if let now, now >= cut.start, now <= cut.end {
-                    nowLine.offset(x: left - 4, y: y(now, hour) - 4)
+                if let red {
+                    Circle().fill(Look.red).frame(width: 8, height: 8).offset(x: left - 4, y: red - 4)
                 }
                 if let note {
                     Text(note)
@@ -237,10 +242,8 @@ struct HourGrid: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.leading, 6)
-                        .background(look.flat ? Color.clear : look.card)
-                        .frame(width: g.size.width, height: 14, alignment: .trailing)
-                        .offset(y: g.size.height - 7)
+                        .frame(width: g.size.width, height: 12, alignment: .trailing)
+                        .offset(y: bottom)
                 }
             }
         }
@@ -262,16 +265,6 @@ struct HourGrid: View {
             Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1)
         }
         .frame(height: 14)
-    }
-
-    private var nowLine: some View {
-        HStack(spacing: 0) {
-            Circle().fill(Look.red).frame(width: 8, height: 8)
-            Rectangle().fill(Look.red).frame(height: 2)
-        }
-        .frame(height: 8)
-        .padding(.trailing, left - 4) // the offset moves it to the right by this much
-        .accessibilityHidden(true)
     }
 }
 

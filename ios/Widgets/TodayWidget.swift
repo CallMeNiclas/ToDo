@@ -147,7 +147,7 @@ struct TodayWidgetView: View {
                 if let d = entry.data { DayRing(done: d.done, open: d.open, size: 36, width: 4.3, font: 14) }
             }
             .frame(height: 36)
-            day(hour: 21, freeRows: 0)
+            day(hour: 19.5, freeRows: 0)
         }
     }
 
@@ -162,7 +162,7 @@ struct TodayWidgetView: View {
             if !strip.isEmpty {
                 HabitStrip(habits: strip).padding(.horizontal, 10).frame(height: 44).card(look.card)
             }
-            day(hour: 22.5, freeRows: 2)
+            day(hour: 22, freeRows: 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
