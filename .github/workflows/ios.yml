@@ -76,13 +76,23 @@ jobs:
           ASC_KEY_ID="$C_KEY_ID"; ASC_ISSUER_ID="$C_ISSUER_ID"; APPLE_TEAM_ID="$C_TEAM_ID"
           BUILD=$(( ${{ github.run_number }} + 100 ))
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          ARCHIVE="$RUNNER_TEMP/NTD.xcarchive"
+          # Ohne Signatur bauen: sonst legt Xcode auf jedem frischen Mac ein neues Entwickler-Zertifikat an (siehe ci/signing.py).
           xcodebuild -project NTD.xcodeproj -scheme NTD -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/NTD.xcarchive" \
-            "${AUTH[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
+            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
             archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" archive.log
+          python3 ci/signing.py prepare "$ARCHIVE"
           /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_TEAM_ID" ExportOptions.plist
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/NTD.xcarchive" \
+          # Erst als Datei exportieren und die Signatur prüfen, dann hochladen.
+          cp ExportOptions.plist ExportCheck.plist
+          /usr/libexec/PlistBuddy -c "Set :destination export" ExportCheck.plist
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist ExportCheck.plist -exportPath "$RUNNER_TEMP/check" \
+            "${AUTH[@]}" 2>&1 | tee check.log | grep -E "error:|EXPORT (SUCCEEDED|FAILED)" || true
+          grep -q "EXPORT SUCCEEDED" check.log
+          python3 ci/signing.py check "$RUNNER_TEMP/check" "$BUILD"
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" \
             -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
             "${AUTH[@]}" 2>&1 | tee export.log | grep -E "error:|EXPORT (SUCCEEDED|FAILED)|Upload" || true
           grep -q "EXPORT SUCCEEDED" export.log
@@ -92,7 +102,7 @@ jobs:
         if: failure()
         run: |
           cd ios
-          for f in build.log archive.log export.log; do [ -f "$f" ] && { echo "=== $f"; grep -B2 -A6 -E "error:|failed" "$f" | head -150; }; done || true
+          for f in build.log archive.log check.log export.log; do [ -f "$f" ] && { echo "=== $f"; grep -B2 -A6 -E "error:|failed" "$f" | head -150; }; done || true
 
       # Öffentliche Repos: GitHub pausiert Zeitpläne nach 60 Tagen ohne Aktivität – hier wieder aktivieren.
       - name: Zeitplan aktiv halten

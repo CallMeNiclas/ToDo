@@ -5,7 +5,7 @@ import { testEnv } from './lib/db.mjs';
 import { callTool } from '../src/mcp.js';
 import * as T from '../src/tasks.js';
 import { widgetData } from '../src/native.js';
-import { topTasks, isAnytime, movedMark } from '../public/js/rules.js';
+import { topTasks, isAnytime, movedMark, endTime, timeSpan } from '../public/js/rules.js';
 
 const at = (iso) => mock.timers.setTime(Date.parse(iso));
 mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T08:00:00Z') });
@@ -100,4 +100,15 @@ const ok = (name) => { n++; console.log('✓', name); };
   ok('Historie: Urheber, alte Aufgaben, erledigt, gelöscht');
 }
 
+{
+  const t = (due_time, duration_min) => ({ due_time, duration_min });
+  assert.deepEqual([t('17:00', 15), t('09:50', 90), t('23:30', 60), t('17:00', null), t(null, 15)].map(timeSpan), ['17:00–17:15', '09:50–11:20', '23:30–00:30', '17:00', '']);
+  assert.deepEqual([t('17:00', 15), t('17:00', null), t(null, 15), t('08:00', 1440)].map(endTime), ['17:15', null, null, null]);
+  const d = (await widgetData(env)).today;
+  await T.createTask(env, { title: 'Müll rausbringen', due_date: d, due_time: '17:00', duration_min: 15 });
+  await T.createTask(env, { title: 'Ohne Uhrzeit', due_date: d, duration_min: 30 });
+  const w = (await widgetData(env)).tasks;
+  assert.deepEqual(['Müll rausbringen', 'Ohne Uhrzeit'].map((x) => w.find((y) => y.title === x)).map((x) => [x.time, x.end, x.dur]), [['17:00', '17:15', '15 Min.'], [null, null, '30 Min.']]);
+  ok('Uhrzeit mit Dauer: von–bis');
+}
 console.log(`\n${n} Gruppen ok`);

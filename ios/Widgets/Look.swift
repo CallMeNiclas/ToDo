@@ -23,7 +23,7 @@ struct Look: DynamicProperty {
     var flat: Bool { mode != .fullColor }
     var page: Color { dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
     var card: Color { flat ? .white.opacity(0.12) : dark ? Color(hex: 0x2c2c2e) : .white }
-    var topCard: Color { flat ? .white.opacity(0.18) : dark ? Color(hex: 0x3d332d) : Color(hex: 0xfff0e0) }
+    var block: Color { flat ? .white.opacity(0.16) : dark ? Color(hex: 0x45454a) : Color(hex: 0xe9e9ee) } // task on a card
     var track: Color { .primary.opacity(0.14) }
 
     static let green = Color(hex: 0x30d158)
@@ -208,12 +208,13 @@ struct EventBlock: View {
 /// In front of the checkbox of a task that keeps being postponed, as in the app.
 struct MovedMark: View {
     let task: WidgetTask
+    var size: CGFloat = 18
 
     var body: some View {
         if task.moved == 2 {
-            Text("!").font(.system(size: 18, weight: .black)).foregroundStyle(Color(hex: 0xc724ff)).fixedSize()
+            Text("!").font(.system(size: size, weight: .black)).foregroundStyle(Color(hex: 0xc724ff)).fixedSize()
         } else if task.moved == 1 {
-            Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Color(hex: 0xff9f0a))
+            Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: size * 0.56, weight: .bold)).foregroundStyle(Color(hex: 0xff9f0a))
         }
     }
 }
@@ -222,7 +223,6 @@ struct MovedMark: View {
 struct TaskLine: View {
     let task: WidgetTask
     var size: CGFloat = 17
-    var showTime = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -243,10 +243,8 @@ struct TaskLine: View {
             DeadlineTag(text: dl, urgent: task.dl_urgent == true).fixedSize()
         } else if task.overdue {
             note("überfällig").foregroundStyle(Look.red)
-        } else if showTime, let time = task.time {
-            note(time).foregroundStyle(Color.secondary)
-        } else if showTime, let dur = task.dur {
-            note(dur).foregroundStyle(Color.secondary)
+        } else if let end = task.end { // the start is on the left
+            note("bis \(end)").foregroundStyle(Color.secondary)
         }
     }
 
@@ -273,7 +271,6 @@ struct TickButton: View {
 /// Time on the left, event or task on the right.
 struct PlanRow: View {
     let item: PlanItem
-    var eventTime = true
 
     var body: some View {
         HStack(spacing: 7) {
@@ -285,8 +282,8 @@ struct PlanRow: View {
                 .fixedSize() // never wraps, whatever the font on the device measures
                 .frame(width: 38, alignment: .leading)
             switch item.kind {
-            case .event(let e): EventBlock(event: e, showTime: eventTime)
-            case .task(let t): TaskLine(task: t, showTime: false).frame(minHeight: 22)
+            case .event(let e): EventBlock(event: e, showTime: false)
+            case .task(let t): TaskLine(task: t).frame(minHeight: 22)
             }
         }
     }

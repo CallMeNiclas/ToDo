@@ -8,9 +8,10 @@ import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { topTasks, TOP_NAME, movedMark } from '../public/js/rules.js';
+import { topTasks, TOP_NAME, movedMark, endTime, timeSpan } from '../public/js/rules.js';
 import { listEvents } from './google.js';
 import { listHabits, widgetHabits, widgetChart } from './habits.js';
+import { healthPush } from './health.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
@@ -71,6 +72,7 @@ export async function handleNativeApi(request, env) {
       await removeDevice(env, device.id);
       return json({ ok: true });
     }
+    if (path === '/health' && method === 'POST' && device) return json(await healthPush(env, body));
     if (path === '/widget' && method === 'GET') return json(await widgetData(env));
     if (path === '/badge' && method === 'GET') return json({ badge: await badgeCount(env) });
     if (path === '/snooze' && method === 'POST') return json(await snooze(env, body));
@@ -207,12 +209,12 @@ export async function nativeAlert(env, { title, body, tag, path = '/', badge, pr
   return out;
 }
 
-/** Silent push: the app refreshes its widgets. Best effort, never fails; iOS allows only a few per hour. */
-export async function nativeRefreshWidgets(env) {
+/** Silent push: the app refreshes its widgets, with `extra` { health: 1 } it also reads Apple Health. Best effort, never fails; iOS allows only a few per hour. */
+export async function nativeRefreshWidgets(env, extra = {}) {
   if (!apnsConfigured(env)) return;
   try {
     const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 } }, sandbox: d.apns_env === 'sandbox' })));
+    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 }, ...extra }, sandbox: d.apns_env === 'sandbox' })));
   } catch (e) { console.error('widgets', e); }
 }
 
@@ -344,6 +346,24 @@ async function widgetEvents(env, today) {
   }
 }
 
+const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const GRID_MIN = 45; // lowest block in minutes, so that the title still fits
+/** Places in the hour grid of the widget „Heute“: `g` = [top, bottom, column, columns] in minutes of the day. What overlaps stands side by side. */
+export function placeGrid(items) {
+  const list = items.map((x) => { const top = Math.min(mins(x.from), 1440 - GRID_MIN); return { x, top, bottom: Math.min(1440, Math.max(x.to ? mins(x.to) : 0, top + GRID_MIN)) }; })
+    .sort((a, b) => a.top - b.top || b.bottom - a.bottom);
+  let group = [], ends = [];
+  const close = () => { for (const p of group) p.x.item.g = [p.top, p.bottom, p.col, ends.length]; group = []; ends = []; };
+  for (const p of list) {
+    if (group.length && p.top >= Math.max(...ends)) close();
+    p.col = ends.findIndex((e) => e <= p.top);
+    if (p.col < 0) p.col = ends.length;
+    ends[p.col] = p.bottom;
+    group.push(p);
+  }
+  close();
+}
+
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
@@ -368,18 +388,22 @@ export async function widgetData(env) {
     const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
     focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
   }
+  const rows = ordered.slice(0, 30).map((t) => ({
+    id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
+    overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
+    moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
+    ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
+  }));
+  // only what has its time today; the time of an overdue task belongs to another day
+  const timed = rows.filter((r, i) => r.time && ordered[i].due_date === today);
+  placeGrid([...events.filter((e) => !e.all_day).map((e) => ({ item: e, from: e.start, to: e.end })), ...timed.map((r) => ({ item: r, from: r.time, to: r.end }))]);
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
     events, top_name: TOP_NAME,
     // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
-    tasks: ordered.slice(0, 30).map((t) => ({
-      id: t.id, title: t.title, time: t.due_time || null, priority: t.priority, evening: !!isEve(t),
-      overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-      moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
-      ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
-    })),
+    tasks: rows,
   };
 }
 
@@ -509,9 +533,9 @@ async function taskContent(env, task) {
   const short = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
   const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : short(task.due_date)) : '';
   const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + short(task.deadline) : ''].filter(Boolean).join(' · ');
-  const l = dlLabel(task.deadline, today), dur = durLabel(task.duration_min);
+  const l = dlLabel(task.deadline, today), dur = endTime(task) ? '' : durLabel(task.duration_min);
   const day = !task.due_date || task.due_date === today ? '' : daysTo(task.due_date, today) === 1 ? 'morgen' : when;
-  const at = [day, task.due_time].filter(Boolean).join(' ');
+  const at = [day, timeSpan(task)].filter(Boolean).join(' ');
   // the one thing next to the camera: a deadline that is due, else the time, else the deadline, else the duration
   const useDl = !!l.dl && (l.dl_urgent || !task.due_time);
   return {

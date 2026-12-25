@@ -21,14 +21,17 @@ final class PreviewUITests: XCTestCase {
     }
 
     func test1Pages() {
-        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
+        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "raster", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
             launch(["-page", page]).terminateAfter { shot("seite-" + page) }
         }
     }
 
     /// Positions of all texts and buttons as numbers: nothing may leave its widget or lie on top of another text.
-    func test0HabitLayout() {
-        for page in ["habits", "habits-voll", "habits-gross", "habits-sperre"] {
+    func test0HabitLayout() { layout(["habits", "habits-voll", "habits-gross", "habits-sperre"]) }
+    func test0DayLayout() { layout(["heute", "ruhig", "mini", "raster"]) }
+
+    private func layout(_ pages: [String]) {
+        for page in pages {
             let app = launch(["-page", page])
             let boxes = app.otherElements.matching(identifier: "widget").allElementsBoundByIndex.map(\.frame)
             let texts = app.staticTexts.allElementsBoundByIndex.map { ($0.label, $0.frame) }
@@ -38,6 +41,7 @@ final class PreviewUITests: XCTestCase {
             }
             for (label, f) in texts where !boxes.isEmpty {
                 XCTAssertTrue(boxes.contains { $0.insetBy(dx: 6, dy: 6).contains(f) }, "\(page): '\(label)' ragt heraus")
+                XCTAssertFalse(label.count > 2 && label.allSatisfy(\.isLetter) && f.height > 22, "\(page): '\(label)' ist mitten im Wort getrennt")
             }
             for (i, a) in texts.enumerated() {
                 for b in texts.dropFirst(i + 1) {

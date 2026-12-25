@@ -54,6 +54,7 @@ struct RootView: View {
                     // bring Live Activities in line with the server (missed pushes, ended sessions)
                     Task { if let r = try? await API.json("/focus") { await FocusSync.apply(r) } }
                     Task { await AppBadge.refresh() }
+                    Task { if (try? await HealthSync.shared.push()) == true { web.refresh() } }
                 }
             case .background:
                 WidgetCenter.shared.reloadAllTimelines()

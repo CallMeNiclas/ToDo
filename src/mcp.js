@@ -82,7 +82,7 @@ const TOOLS = [
   },
   { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
   { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Dazu Fokuszeit (Pomodoro) in Minuten. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines, Fokuszeit.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
-  { name: 'get_habits', description: 'Habits mit Stand heute bzw. diese Woche, Ziel und Serie. Habits sind keine Aufgaben. Arten: check (abhaken), number (Tagesstand, z. B. Schritte), focus (Fokuszeit in Minuten).', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'get_habits', description: 'Habits mit Stand heute bzw. diese Woche, Ziel und Serie. Habits sind keine Aufgaben. Arten: check (abhaken), number (Tagesstand, z. B. Schritte), focus (Fokuszeit in Minuten), sleep (letzte Nacht aus Apple Health).', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'log_habit', description: 'Habit eintragen: abhaken (value 1, zurücknehmen 0), Tagesstand setzen (ganzer Stand des Tages, nicht der Zuwachs) oder Fokus-Minuten setzen. Ohne date gilt heute.', inputSchema: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, value: { type: 'number', default: 1 }, date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['habit'] } },
   {
     name: 'manage_habit',
@@ -95,13 +95,17 @@ const TOOLS = [
         name: { type: 'string', description: 'Name, bei update der neue Name' },
         kind: { type: 'string', enum: ['check', 'number', 'focus'], description: 'check = abhaken (Standard), number = Zahl eintragen (z. B. Schritte), focus = Fokuszeit in Minuten' },
         period: { type: 'string', enum: ['day', 'week'], description: 'täglich (Standard) oder wöchentlich' },
-        goal: { type: 'number', description: 'Ziel je Tag bzw. Woche: check wöchentlich 1–7 (Mal pro Woche), number = Zahl (0 = nur notieren, z. B. Gewicht), focus = Minuten. Bei check täglich weglassen.' },
+        goal: { type: 'number', description: 'Ziel je Tag bzw. Woche: check wöchentlich 1–7 (Mal pro Woche), number = Zahl (0 = nur notieren, z. B. Gewicht), focus = Minuten, Schlaf = Minuten für Mo–Fr. Bei check täglich weglassen.' },
+        goal_weekend: { type: 'integer', description: 'Nur Schlaf: Ziel in Minuten für Sa und So' },
+        wake: { type: 'string', description: 'Nur Schlaf: Aufstehen Mo–Fr (HH:MM), daraus und aus dem Ziel ergibt sich die Bettzeit' },
+        wake_weekend: { type: 'string', description: 'Nur Schlaf: Aufstehen Sa und So (HH:MM)' },
         unit: { type: 'string', description: 'Einheit bei number, z. B. "Schritte", "kg", "ml"' },
         category: { type: 'string', description: 'z. B. Bewegung, Supplements, Kopf oder eine eigene' },
         reminders: { type: 'array', items: { type: 'string' }, description: 'Uhrzeiten HH:MM (mehrere möglich, ersetzt bisherige). Erinnert wird nur, solange das Ziel offen ist.' },
         days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: Wochentage der Erinnerungen (1 = Montag), leer = jeden Tag' },
         focus_min: { type: ['integer', 'null'], description: 'Fokus-Timer in Minuten für check und number, null = ohne' },
         show_in_today: { type: 'boolean', description: 'In „Heute“ zeigen (Standard ja)' },
+        show_in_widget: { type: 'boolean', description: 'Oben im iPhone-Widget „Heute“ zeigen (Standard ja)' },
         icon: { type: 'string', enum: HABIT_ICONS, description: 'Sonst passend zum Namen gewählt' },
       },
       required: ['action'],
@@ -349,6 +353,7 @@ export async function callTool(env, name, a = {}) {
       return { today: c.today, habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)) };
     case 'log_habit': {
       const h = findHabit(await listHabits(env, c.today), a.habit);
+      if (h.kind === 'sleep') throw new T.InputError('Schlaf kommt aus Apple Health und wird nicht eingetragen');
       if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
       const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
       await nativeRefreshWidgets(env);
@@ -356,9 +361,11 @@ export async function callTool(env, name, a = {}) {
     }
     case 'manage_habit': {
       const list = await listHabits(env, c.today);
-      const { action, habit, reminders, show_in_today: inToday, ...input } = a;
+      let { action, habit, reminders, show_in_today: inToday, show_in_widget: widget, ...input } = a;
       if (reminders !== undefined) input.times = reminders;
       if (inToday !== undefined) input.in_today = inToday;
+      const { goal_weekend: goalWe, wake, wake_weekend: wakeWe, ...rest } = input;
+      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe || widget !== undefined) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }), ...(widget !== undefined && { widget }) } }) };
       if (input.category) [input.category, input.color] = habitCategory(input.category, list);
       if (action === 'create') {
         if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);

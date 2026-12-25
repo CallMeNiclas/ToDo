@@ -18,12 +18,13 @@ struct WidgetHabit: Codable, Hashable, Identifiable {
     var name: String
     var icon: String
     var color: String
-    var kind: String             // check | number | focus
+    var kind: String             // check | number | focus | sleep (last night: nothing to do, so it does not count as open)
     var focus_min: Int? = nil
     var p: Double
     var done: Bool
     var sub: String
     var flip: HabitFace? = nil   // right after the tap, only for habits to tick
+    var widget: Bool? = nil      // chosen for the top of „Heute“ (DayGrid.swift), nil = yes
 
     var face: HabitFace { HabitFace(p: p, done: done, sub: sub) }
 }
@@ -74,7 +75,10 @@ struct HabitTickIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        defer { WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits") } // the other sizes too; after an error back to the real state
+        defer { // the other sizes and „Heute“ too; after an error back to the real state
+            WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
+            WidgetCenter.shared.reloadTimelines(ofKind: "NTDToday")
+        }
         try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": on ? 1 : 0])
         return .result()
     }
@@ -84,7 +88,7 @@ private enum HabitLink {
     static let list = URL(string: "ntd://open?path=%2F%23%2Fhabits")!
     static let focus = URL(string: "ntd://focus")!
     /// Opens the field for the number.
-    static func entry(_ id: String) -> URL { URL(string: "ntd://open?path=%2F%23%2Fhabits%2F\(id)") ?? list }
+    static func entry(_ id: String) -> URL { URL(string: "ntd://open?path=%2F%23%2Fhabits%2F%2B\(id)") ?? list }
 }
 
 // MARK: timeline
@@ -188,13 +192,15 @@ struct HabitText: View {
     var focus: WidgetFocus? = nil
     var lines = 2
 
+    private var oneWord: Bool { !habit.name.contains(" ") }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(habit.name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.primary)
-                .lineLimit(lines)
-                .minimumScaleFactor(0.85)
+                .lineLimit(oneWord ? 1 : lines) // on two lines a single word would be cut in the middle
+                .minimumScaleFactor(oneWord ? 0.7 : 0.85)
                 .multilineTextAlignment(.leading)
             sub.font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
         }
@@ -224,10 +230,10 @@ struct HabitTile: View {
             HStack(spacing: 9) {
                 HabitRing(habit: habit, face: face, size: ring)
                 HabitText(habit: habit, face: face, focus: focus)
-                Spacer(minLength: play ? 26 : 0)
+                Spacer(minLength: 0)
             }
             .padding(.leading, 8)
-            .padding(.trailing, 6)
+            .padding(.trailing, play ? 25 : 6) // with the spacing before the spacer the text ends 3 pt before the button
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(face.done ? Color(css: habit.color).opacity(look.dark ? 0.26 : 0.16) : .clear)
             .card(look.card, radius: 14)
@@ -341,11 +347,13 @@ struct HabitWidgetView: View {
     var look = Look()
 
     private var all: [WidgetHabit] { entry.data?.habits(on: entry.date) ?? [] }
-    private var done: Int { all.filter(\.done).count }
+    /// Last night's sleep is only shown, there is nothing left to do about it.
+    private var todo: [WidgetHabit] { all.filter { $0.kind != "sleep" } }
+    private var done: Int { todo.filter(\.done).count }
 
     /// The first ones in the order of the app; if there are too many, open ones go first.
     private func shown(_ limit: Int) -> [WidgetHabit] {
-        all.count <= limit ? all : Array((all.filter { !$0.done } + all.filter(\.done)).prefix(limit))
+        all.count <= limit ? all : Array((todo.filter { !$0.done } + todo.filter(\.done) + all.filter { $0.kind == "sleep" }).prefix(limit))
     }
 
     private func focus(_ h: WidgetHabit) -> WidgetFocus? {
@@ -356,7 +364,7 @@ struct HabitWidgetView: View {
     var body: some View {
         Group {
             switch family {
-            case .accessoryInline: Text(all.isEmpty ? "Keine Habits" : done == all.count ? "Habits geschafft" : "\(done) von \(all.count) Habits")
+            case .accessoryInline: Text(todo.isEmpty ? "Keine Habits" : done == todo.count ? "Habits geschafft" : "\(done) von \(todo.count) Habits")
             case .accessoryCircular: circular
             case .accessoryRectangular: rectangular
             case .systemSmall: small.padding(12)
@@ -379,7 +387,7 @@ struct HabitWidgetView: View {
         .padding(.horizontal, 2)
     }
 
-    private var longNote: String { all.isEmpty ? "" : done == all.count ? "alle geschafft" : "\(done) von \(all.count)" }
+    private var longNote: String { todo.isEmpty ? "" : done == todo.count ? "alle geschafft" : "\(done) von \(todo.count)" }
 
     private var message: some View {
         let m: (String, String?) = !entry.signedIn ? ("In der App anmelden", nil)
@@ -394,7 +402,7 @@ struct HabitWidgetView: View {
     private var small: some View {
         let list = shown(4)
         return VStack(spacing: 7) {
-            header(all.isEmpty ? "" : "\(done)/\(all.count)")
+            header(todo.isEmpty ? "" : "\(done)/\(todo.count)")
             if list.isEmpty {
                 message
             } else if list.count <= 2 {
@@ -461,12 +469,12 @@ struct HabitWidgetView: View {
 
     /// The next open habit, a tick once all are done.
     private var circular: some View {
-        let next = all.first { !$0.done }
+        let next = todo.first { !$0.done }
         return ZStack {
             AccessoryWidgetBackground()
             Circle().inset(by: 2.5).stroke(Color.primary.opacity(0.25), lineWidth: 5)
             Circle().inset(by: 2.5)
-                .trim(from: 0, to: next?.p ?? (all.isEmpty ? 0 : 1))
+                .trim(from: 0, to: next?.p ?? (todo.isEmpty ? 0 : 1))
                 .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Image(systemName: next.map { Self.symbol($0.icon) } ?? "checkmark").font(.system(size: 20, weight: .semibold))
@@ -475,10 +483,10 @@ struct HabitWidgetView: View {
     }
 
     private var rectangular: some View {
-        let open = all.filter { !$0.done }
+        let open = todo.filter { !$0.done }
         return VStack(alignment: .leading, spacing: 1) {
-            Text(all.isEmpty ? "Habits" : "Habits · \(done) von \(all.count)").font(.system(size: 13.5, weight: .semibold))
-            if all.isEmpty {
+            Text(todo.isEmpty ? "Habits" : "Habits · \(done) von \(todo.count)").font(.system(size: 13.5, weight: .semibold))
+            if todo.isEmpty {
                 Text(entry.signedIn ? "Heute nichts offen" : "In der App anmelden").font(.system(size: 13))
             } else if open.isEmpty {
                 Text("Alle geschafft 🎉").font(.system(size: 13))

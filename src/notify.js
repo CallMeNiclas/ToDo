@@ -13,6 +13,7 @@ import { sendPushover, cleanupReceipts, getPushover } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
 import { nativeAlert, badgeCount } from './native.js';
+import { timeSpan } from '../public/js/rules.js';
 
 export async function getVapid(env) {
   return JSON.parse(await ensureSetting(env, 'vapid', async () => JSON.stringify(await generateVapidKeys())));
@@ -64,7 +65,7 @@ function dueText(task, today) {
   if (!task.due_date) return '';
   const [, m, d] = task.due_date.split('-');
   const day = task.due_date === today ? 'Heute' : task.due_date < today ? `Seit ${d}.${m}.` : `${d}.${m}.`;
-  return day + (task.due_time ? ` · ${task.due_time} Uhr` : '');
+  return day + (task.due_time ? ` · ${timeSpan(task)} Uhr` : '');
 }
 
 const openTodayCount = (env) => badgeCount(env);

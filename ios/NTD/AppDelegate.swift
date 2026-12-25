@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         ])
         // must start at every launch: iOS wakes the app in the background after a Live Activity was started by push
         LiveActivityManager.shared.start()
+        HealthSync.shared.start()
         if API.token != nil {
             application.registerForRemoteNotifications()
             Registration.shared.sync()
@@ -44,10 +45,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         print("APNs registration failed:", error)
     }
 
-    /// Silent push ("content-available"): something changed – refresh the widgets.
+    /// Silent push ("content-available"): something changed – refresh the widgets. With "health": the server wants the day's steps.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         WidgetCenter.shared.reloadAllTimelines()
-        completionHandler(.newData)
+        guard userInfo["health"] != nil else { return completionHandler(.newData) }
+        Task {
+            try? await HealthSync.shared.push()
+            completionHandler(.newData)
+        }
     }
 
     // MARK: notifications
@@ -97,6 +102,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     private func habit(_ id: String, _ what: String, _ body: [String: Any]) async {
         do { try await API.request("/habits/\(id)\(what)", method: "POST", body: body) } catch { await habitFailed(id) }
         WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
+        WidgetCenter.shared.reloadTimelines(ofKind: "NTDToday")
     }
 
     /// Nothing may get lost silently: say so and lead to the entry in the app.

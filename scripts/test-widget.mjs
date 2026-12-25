@@ -3,7 +3,8 @@ import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { testEnv, fakeApns } from './lib/db.mjs';
 import * as H from '../src/habits.js';
-import { widgetData } from '../src/native.js';
+import { widgetData, placeGrid } from '../src/native.js';
+import * as T from '../src/tasks.js';
 import { handleApi } from '../src/api.js';
 import { callTool } from '../src/mcp.js';
 import { focusAction } from '../src/focus.js';
@@ -83,6 +84,33 @@ const [steps, ag1] = await H.listHabits(env);
   await post({ 'User-Agent': 'Mozilla NTDApp/1.0' }); await post({ Authorization: 'Bearer x' }); assert.equal(silent(), 0, 'aus der App nicht nötig');
   await callTool(env, 'log_habit', { habit: 'AG1' }); assert.equal(silent(), 1, 'von Claude');
   ok('Änderung am PC oder durch Claude frischt das Widget auf');
+}
+{
+  const g = (...list) => { const items = list.map(([from, to]) => ({ from, to })), rows = items.map((x) => ({ ...x, item: x })); placeGrid(rows); return items.map((x) => x.g); };
+  assert.deepEqual(g(['15:00', '16:00'], ['16:30', '17:30'], ['18:00', null]), [[900, 960, 0, 1], [990, 1050, 0, 1], [1080, 1125, 0, 1]]);
+  assert.deepEqual(g(['15:00', '16:00'], ['16:00', '17:00']), [[900, 960, 0, 1], [960, 1020, 0, 1]], 'direkt hintereinander: volle Breite');
+  assert.deepEqual(g(['08:00', '20:30'], ['19:00', '21:00'], ['19:30', '20:15'], ['20:15', null], ['21:15', '21:30']), [[480, 1230, 0, 3], [1140, 1260, 1, 3], [1170, 1215, 2, 3], [1215, 1260, 2, 3], [1275, 1320, 0, 1]]);
+  assert.deepEqual(g(['17:00', '17:15'], ['17:15', '17:30']), [[1020, 1065, 0, 2], [1035, 1080, 1, 2]], 'kurz hintereinander: nebeneinander');
+  assert.deepEqual(g(['23:50', null], ['00:00', '24:00']), [[1395, 1440, 1, 2], [0, 1440, 0, 2]], 'nichts ragt über Mitternacht');
+  assert.deepEqual(g(), []);
+  ok('Stundenraster: Höhe, nebeneinander, Mitternacht');
+}
+{
+  const add = (title, x) => T.createTask(env, { title, ...x });
+  await add('Mit Uhrzeit', { due_date: '2026-12-24', due_time: '16:30', duration_min: 60 }); await add('Von gestern', { due_date: '2026-12-23', due_time: '10:00' });
+  await add('Ohne Uhrzeit', { due_date: '2026-12-24' }); await add('Frist heute, Termin später', { due_date: '2026-12-28', due_time: '12:00', deadline: '2026-12-24' });
+  const t = Object.fromEntries((await w()).tasks.map((x) => [x.title, x.g]));
+  assert.deepEqual(t, { 'Mit Uhrzeit': [990, 1050, 0, 1], 'Von gestern': undefined, 'Ohne Uhrzeit': undefined, 'Frist heute, Termin später': undefined });
+  ok('Nur Aufgaben mit Uhrzeit heute stehen im Raster');
+}
+{
+  const shown = async (name) => (await w()).habits.find((x) => x.name === name).widget;
+  assert.equal(await shown('Schritte'), true, 'von allein dabei');
+  await H.updateHabit(env, steps.id, { opts: { sync: '23:30' } }); await H.updateHabit(env, steps.id, { opts: { widget: false } });
+  assert.equal(await shown('Schritte'), false); assert.equal((await H.listHabits(env)).find((h) => h.id === steps.id).opts.sync, '23:30', 'Abgleich bleibt');
+  const view = await callTool(env, 'manage_habit', { action: 'update', habit: 'Schritte', show_in_widget: true });
+  assert.equal(await shown('Schritte'), true); assert.ok(!JSON.stringify(view).includes('"show_in_widget":false'));
+  ok('Auswahl fürs Heute-Widget');
 }
 assert.ok(JSON.stringify(await w()).length < 20000);
 console.log(n + ' Gruppen ok');

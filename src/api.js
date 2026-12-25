@@ -10,6 +10,7 @@ import { getStats, getWrapped } from './stats.js';
 import { taskHistory } from './history.js';
 import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
 import * as H from './habits.js';
+import { applySleep, healthView } from './health.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -30,16 +31,17 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
         H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
+        healthView(env).catch((e) => { console.error('health', e); return null; }),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
-        liveTasks: live.map((p) => p.task_id), habits,
+        liveTasks: live.map((p) => p.task_id), habits, health,
       });
     }
 
@@ -70,7 +72,11 @@ export async function handleApi(request, env) {
     const inApp = request.headers.has('Authorization') || /NTDApp\//.test(request.headers.get('User-Agent') || '');
     const hab = async (change) => { const res = await change; if (!inApp) await nativeRefreshWidgets(env); return res; };
     if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });
-    if (path === '/habits' && method === 'POST') return json(await hab(H.createHabit(env, body)), 201);
+    if (path === '/habits' && method === 'POST') {
+      const made = await hab(H.createHabit(env, body));
+      if (made.kind === 'sleep' && await applySleep(env)) return json((await H.listHabits(env)).find((h) => h.id === made.id), 201); // nights Health has already reported
+      return json(made, 201);
+    }
     if (path === '/habits/order' && method === 'POST') return json({ habits: await hab(H.sortHabits(env, Array.isArray(body.ids) ? body.ids : [])) });
     if (path === '/habits/suggestion' && method === 'GET') return json({ suggestion: await H.suggestHabit(env) });
     if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
