@@ -81,7 +81,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `public/css/app.css` | Styles, hell/dunkel nach System, Mobil: Listen-Startseite + Zurück |
 | `public/sw.js` | Service Worker (App-Shell-Cache, Push, Badge, Abo-Erneuerung). Bei UI-Änderungen `ntd-shell-vNN` hochzählen |
 | `public/icons/icon-v4.svg` | App-Icon (oranges N-Haken auf Blau); PNGs neu erzeugen mit `node scripts/icons.cjs` |
-| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus, 0014 = iOS-App, 0015 = Sperrbildschirm-Aufgabe, 0016 = Irgendwann → Jederzeit, 0018 = Habits, 0019 = Historie) |
+| `migrations/` | D1-Schema, fortlaufend nummeriert (0010 = Neuaufbau, 0011 = Pushover, 0012 = Statistik, 0013 = Fokus, 0014 = iOS-App, 0015 = Sperrbildschirm-Aufgabe, 0016 = Irgendwann → Jederzeit, 0018 = Habits, 0019 = Historie, 0020 = Apple Health) |
 | `ios/` | Native iOS-App (SwiftUI, Widgets, Live Activity), `project.yml` für XcodeGen; `.xcodeproj` wird in CI erzeugt |
 
 ## Nics Daten
@@ -90,14 +90,14 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 
 ## Arbeitsweise
 - Lokal: `.dev.vars` mit `DEV_LOGIN=1`, `npx wrangler d1 migrations apply todo-db --local`, `npx wrangler dev`, Login über `/auth/dev`
-- Tests: `node scripts/test-habits.mjs` und `node scripts/test-rules.mjs` (Top 2, Jederzeit, Verschieben, Historie, Claude-Tools) und `node scripts/test-live.mjs` (Live-Aktivitäten) (ohne Server, Test-Datenbank in `scripts/lib/db.mjs`), `node scripts/test-mcp.mjs` (Connector inkl. OAuth), Playwright-Screenshots
+- Tests: `node scripts/test-habits.mjs`, `node scripts/test-health.mjs` (Schlaf, Schritte-Abgleich, Bettzeit) und `node scripts/test-rules.mjs` (Top 2, Jederzeit, Verschieben, Historie, Claude-Tools) und `node scripts/test-live.mjs` (Live-Aktivitäten) (ohne Server, Test-Datenbank in `scripts/lib/db.mjs`), `node scripts/test-mcp.mjs` (Connector inkl. OAuth), Playwright-Screenshots
 - Syntax prüfen mit `node --input-type=module --check < datei.js`; `node --check datei.js` übersieht Fehler in Modulen
 - Vor dem Push: `npx wrangler deploy --dry-run`, Service-Worker-Version hochzählen
 - `/api/bootstrap` = ein `DB.batch`; kein `new Intl.DateTimeFormat` in Schleifen
 
 ## Offen / Ideen
 - Neue Widgets, Live-Aktivitäten und Dynamic Island (22.12.2026): im Simulator geprüft, Rückmeldung von Nic auf dem iPhone steht noch aus
-- Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, Apple Health für Habits (Schritte automatisch), Habits in Widgets
+- Feature-Liste 12/2026: Ansicht nach iPhone-Fokus (Fokusfilter), Standort-Erinnerungen nativ, aus Health evtl. noch Trainings, Gewicht und „Schlaf und erledigte Aufgaben“ in der Statistik
 - **Neuer Look (Entwurf 22.12.2026):** Menü, Heute, Overview, Geplant, Aufgabe/Details, Logbuch/Statistik, PC, Listen (Inbox, Jederzeit, Projekte, Bereiche, Tags, Filter) und Einstellungen, Widgets, Live-Aktivitäten und Dynamic Island sind eingebaut; der helle Modus ist nachgezogen (dunklere Grautöne, weiße Umschalter-Knöpfe, Karten mit `--lift`). Größere Look-Änderungen: immer erst Entwurf mit vorher/nachher
 - **Karten in Spalten:** `two()`/`zigzag()`/`balanced()` in app.js (ab 1180 px). `balanced()` merkt sich die Spalte jeder Karte, solange die Ansicht offen ist – Abhaken verschiebt keine Karten. Einstellungen werden nach einem Sync nur neu gezeichnet, wenn sich etwas Angezeigtes geändert hat (`settingsSig()`), sonst klappten offene Abschnitte zu
 - **Habits (gebaut 24.12.2026):** Seite `#/habits`, Kachel über den Top 2 in „Heute“, Karte in der Statistik, Seite im Wrapped, Claude-Tools `get_habits`/`log_habit`/`manage_habit`
@@ -110,7 +110,14 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
   - Habits zählen nicht als erledigte Aufgaben und nicht in der Zahl am App-Icon
   - Vorschläge aus Aufgaben: Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt, ≥ 3× verschoben (`tasks.postponed`); „Nein danke“ gilt dauerhaft
   - Farben (auf Farbfehlsichtigkeit geprüft): Bewegung `#2fa858`, Supplements `#d9781c`, Kopf `#4a8cf7`
+- **Apple Health (gebaut 25.12.2026, ab Build 121):** nur lesen, nur Schlaf und Schritte. App: `ios/NTD/HealthSync.swift`, Server: `src/health.js`, Tabelle `health_days` (ein Wert je Tag)
+  - Ablauf: „Health verbinden“ (Seite Habits oder Einstellungen, nur in der iPhone-App: `window.ntdHealth`) → `bridge({type:'health'})` → Erlaubnis → letzte 30 Tage an `POST /api/native/health` → `window.ntdNative.health({ok})` → Blatt „Schlaf“. Danach schickt die App die letzten 4 Tage: beim Öffnen, wenn iOS sie für neue Werte weckt (`enableBackgroundDelivery`) und beim stillen Push mit `health: 1`
+  - iOS verrät nie, ob Lesen erlaubt ist: fehlt der Zugriff, kommen einfach keine Werte. Bei gesperrtem iPhone ist Health nicht lesbar, der Rest kommt beim nächsten Entsperren/Öffnen für den richtigen Tag
+  - **Schlaf** (`kind` „sleep“, höchstens einer): Wert in Minuten, Tag = Aufwachtag, `habit_days.note` = „22:58–06:46“ („m…“ = von Hand korrigiert, bleibt). Gezählt werden nur Schlafphasen, Apple Watch vor anderen Quellen, längster Block mit Pausen bis 2 Std. Ziele `goal`/`we` (Sa & So), neues Ziel ab der nächsten Nacht. Zählt nicht als offen (Kachel, Menü, Widget)
+  - **Bettzeit** (`bedPlan`): Aufstehen minus Ziel; ein Termin am Morgen (04–12 Uhr, nicht ganztägig) zieht das Aufstehen auf 60 Min. davor. Erinnerung einmal je Nacht (`bedCron`, `last_slot` = „Tag#bed“)
+  - **Schritte:** `opts.sync` = Uhrzeit des Abgleichs (23:30). Vorher zeigt die App nichts aus Health, danach wird der Stand nur erhöht, nie gesenkt (`note` „health“). Danach von Hand geändert (`note` „m“) = letztes Wort
+  - App-ID: `ios/ci/asc_check.py` schaltet HealthKit ein, `ios/ci/signing.py check` prüft beide Berechtigungen vor dem Hochladen
 
 ## Entfernt
-11/2026: Apple Health (kommt evtl. über die iOS-App zurück), Hintergrundbilder. (Alte Gewohnheiten/Streaks ebenso, seit 24.12.2026 neu als Habits.) 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1, Liste „Irgendwann“ (→ Jederzeit), eigener Menüpunkt „Statistik“ (→ Logbuch).
+11/2026: Apple Health über Kurzbefehle (seit 25.12.2026 neu über die iOS-App), Hintergrundbilder. (Alte Gewohnheiten/Streaks ebenso, seit 24.12.2026 neu als Habits.) 12/2026: Dashboard, Fokus-Modus Arbeit/Privat, Fokus-Timer, Mail bei Prio 1, Liste „Irgendwann“ (→ Jederzeit), eigener Menüpunkt „Statistik“ (→ Logbuch).
 Alte Tabellen/Spalten bleiben liegen, werden nicht genutzt.

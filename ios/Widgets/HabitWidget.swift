@@ -18,7 +18,7 @@ struct WidgetHabit: Codable, Hashable, Identifiable {
     var name: String
     var icon: String
     var color: String
-    var kind: String             // check | number | focus
+    var kind: String             // check | number | focus | sleep (last night: nothing to do, so it does not count as open)
     var focus_min: Int? = nil
     var p: Double
     var done: Bool
@@ -343,11 +343,13 @@ struct HabitWidgetView: View {
     var look = Look()
 
     private var all: [WidgetHabit] { entry.data?.habits(on: entry.date) ?? [] }
-    private var done: Int { all.filter(\.done).count }
+    /// Last night's sleep is only shown, there is nothing left to do about it.
+    private var todo: [WidgetHabit] { all.filter { $0.kind != "sleep" } }
+    private var done: Int { todo.filter(\.done).count }
 
     /// The first ones in the order of the app; if there are too many, open ones go first.
     private func shown(_ limit: Int) -> [WidgetHabit] {
-        all.count <= limit ? all : Array((all.filter { !$0.done } + all.filter(\.done)).prefix(limit))
+        all.count <= limit ? all : Array((todo.filter { !$0.done } + todo.filter(\.done) + all.filter { $0.kind == "sleep" }).prefix(limit))
     }
 
     private func focus(_ h: WidgetHabit) -> WidgetFocus? {
@@ -358,7 +360,7 @@ struct HabitWidgetView: View {
     var body: some View {
         Group {
             switch family {
-            case .accessoryInline: Text(all.isEmpty ? "Keine Habits" : done == all.count ? "Habits geschafft" : "\(done) von \(all.count) Habits")
+            case .accessoryInline: Text(todo.isEmpty ? "Keine Habits" : done == todo.count ? "Habits geschafft" : "\(done) von \(todo.count) Habits")
             case .accessoryCircular: circular
             case .accessoryRectangular: rectangular
             case .systemSmall: small.padding(12)
@@ -381,7 +383,7 @@ struct HabitWidgetView: View {
         .padding(.horizontal, 2)
     }
 
-    private var longNote: String { all.isEmpty ? "" : done == all.count ? "alle geschafft" : "\(done) von \(all.count)" }
+    private var longNote: String { todo.isEmpty ? "" : done == todo.count ? "alle geschafft" : "\(done) von \(todo.count)" }
 
     private var message: some View {
         let m: (String, String?) = !entry.signedIn ? ("In der App anmelden", nil)
@@ -396,7 +398,7 @@ struct HabitWidgetView: View {
     private var small: some View {
         let list = shown(4)
         return VStack(spacing: 7) {
-            header(all.isEmpty ? "" : "\(done)/\(all.count)")
+            header(todo.isEmpty ? "" : "\(done)/\(todo.count)")
             if list.isEmpty {
                 message
             } else if list.count <= 2 {
@@ -463,12 +465,12 @@ struct HabitWidgetView: View {
 
     /// The next open habit, a tick once all are done.
     private var circular: some View {
-        let next = all.first { !$0.done }
+        let next = todo.first { !$0.done }
         return ZStack {
             AccessoryWidgetBackground()
             Circle().inset(by: 2.5).stroke(Color.primary.opacity(0.25), lineWidth: 5)
             Circle().inset(by: 2.5)
-                .trim(from: 0, to: next?.p ?? (all.isEmpty ? 0 : 1))
+                .trim(from: 0, to: next?.p ?? (todo.isEmpty ? 0 : 1))
                 .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Image(systemName: next.map { Self.symbol($0.icon) } ?? "checkmark").font(.system(size: 20, weight: .semibold))
@@ -477,10 +479,10 @@ struct HabitWidgetView: View {
     }
 
     private var rectangular: some View {
-        let open = all.filter { !$0.done }
+        let open = todo.filter { !$0.done }
         return VStack(alignment: .leading, spacing: 1) {
-            Text(all.isEmpty ? "Habits" : "Habits · \(done) von \(all.count)").font(.system(size: 13.5, weight: .semibold))
-            if all.isEmpty {
+            Text(todo.isEmpty ? "Habits" : "Habits · \(done) von \(todo.count)").font(.system(size: 13.5, weight: .semibold))
+            if todo.isEmpty {
                 Text(entry.signedIn ? "Heute nichts offen" : "In der App anmelden").font(.system(size: 13))
             } else if open.isEmpty {
                 Text("Alle geschafft 🎉").font(.system(size: 13))

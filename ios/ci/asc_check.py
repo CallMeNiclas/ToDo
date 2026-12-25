@@ -15,8 +15,9 @@ try:
 except Exception as e:
     sys.exit(f"::error::ASC_KEY_P8 lässt sich nicht lesen ({e}) – ganzen Inhalt der .p8 inkl. BEGIN/END eintragen.")
 
-def get(path):
-    req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": "Bearer " + token})
+def get(path, body=None):
+    req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, data=body and json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
 
@@ -40,3 +41,16 @@ for d in ids:
 prefixes = {d["attributes"].get("seedId") for d in ids}
 if prefixes and team not in prefixes:
     sys.exit("::error::APPLE_TEAM_ID passt nicht zum Team der App-IDs – Team ID unter developer.apple.com → Membership details prüfen.")
+
+# Apple Health: die App-ID braucht die Fähigkeit HealthKit, sonst fehlt die Berechtigung im Profil (signing.py check merkt das).
+app = next((d for d in ids if d["attributes"]["identifier"] == "de.callmeniclas.ntd"), None)
+if app:
+    try:
+        caps = {c["attributes"]["capabilityType"] for c in get(f"/v1/bundleIds/{app['id']}/bundleIdCapabilities")["data"]}
+        print("  Fähigkeiten: " + ", ".join(sorted(caps)))
+        if "HEALTHKIT" not in caps:
+            get("/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "HEALTHKIT"},
+                "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": app["id"]}}}}})
+            print("  HealthKit für die App-ID eingeschaltet")
+    except urllib.error.HTTPError as e:
+        print(f"::warning::HealthKit ließ sich nicht prüfen oder einschalten: HTTP {e.code} {e.read().decode(errors='replace')[:400]}")

@@ -11,6 +11,7 @@ import { localNow, addDays, zonedToUtc } from './time.js';
 import { topTasks, TOP_NAME, movedMark, endTime, timeSpan } from '../public/js/rules.js';
 import { listEvents } from './google.js';
 import { listHabits, widgetHabits, widgetChart } from './habits.js';
+import { healthPush } from './health.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
@@ -71,6 +72,7 @@ export async function handleNativeApi(request, env) {
       await removeDevice(env, device.id);
       return json({ ok: true });
     }
+    if (path === '/health' && method === 'POST' && device) return json(await healthPush(env, body));
     if (path === '/widget' && method === 'GET') return json(await widgetData(env));
     if (path === '/badge' && method === 'GET') return json({ badge: await badgeCount(env) });
     if (path === '/snooze' && method === 'POST') return json(await snooze(env, body));
@@ -207,12 +209,12 @@ export async function nativeAlert(env, { title, body, tag, path = '/', badge, pr
   return out;
 }
 
-/** Silent push: the app refreshes its widgets. Best effort, never fails; iOS allows only a few per hour. */
-export async function nativeRefreshWidgets(env) {
+/** Silent push: the app refreshes its widgets, with `extra` { health: 1 } it also reads Apple Health. Best effort, never fails; iOS allows only a few per hour. */
+export async function nativeRefreshWidgets(env, extra = {}) {
   if (!apnsConfigured(env)) return;
   try {
     const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 } }, sandbox: d.apns_env === 'sandbox' })));
+    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 }, ...extra }, sandbox: d.apns_env === 'sandbox' })));
   } catch (e) { console.error('widgets', e); }
 }
 

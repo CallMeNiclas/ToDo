@@ -1,5 +1,6 @@
 // Habit rules – one module for the web app (public/js/app.js) and the Worker (src/habits.js, src/stats.js).
-// h: { kind, period, goals: [{from, goal}], start_day, run, run_end, log: { day: [value, done_at] } }
+// h: { kind, period, goals: [{from, goal, we}], opts, start_day, run, run_end, log: { day: [value, done_at, note] } }
+// kind sleep: value = minutes asleep, note = "22:58–06:46", goal.we = own goal for Saturday and Sunday
 import { addDays, isoWeekday } from './parse.js';
 
 export const LOG_DAYS = 35; // days the web app gets with every sync (five weeks)
@@ -11,9 +12,22 @@ export const prevPeriod = (h, start) => addDays(start, h.period === 'week' ? -7 
 /** The goal that applied on that day. 0 = no target, any entry counts. */
 export function goalOn(h, day) {
   let goal = h.goals[0]?.goal ?? 1;
-  for (const g of h.goals) if (g.from <= day) goal = g.goal;
+  for (const g of h.goals) if (g.from <= day) goal = g.we && isoWeekday(day) > 5 ? g.we : g.goal;
   return goal;
 }
+/** Minutes as "7:41"; minutes of a day as "23:15" (also for negative ones: the evening before); and back. */
+export const hm = (m) => `${Math.floor(Math.round(m) / 60)}:${String(Math.round(m) % 60).padStart(2, '0')}`;
+export const clockOf = (m) => { const x = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+export const minOf = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+export const UP_BEFORE = 60; // minutes between getting up and the first appointment
+/** Getting up on `day` and going to bed for it, in minutes from that day's midnight (negative = evening before). first = "07:00", start of the first appointment. */
+export function bedPlan(h, day, first = null) {
+  const usual = minOf((isoWeekday(day) > 5 ? h.opts.wake_we : h.opts.wake) || '07:00'), early = first && h.opts.cal !== false ? minOf(first) - UP_BEFORE : usual;
+  const up = Math.min(usual, early);
+  return { up, bed: up - goalOn(h, day), first: early < usual ? first : null };
+}
+/** The night ahead belongs to this day: after midnight it is already today. */
+export const nightOf = (date, time) => (time < '04:00' ? date : addDays(date, 1));
 export const met = (value, goal) => (goal > 0 ? value >= goal - 1e-6 : value > 0);
 
 /** One period: { start, value, goal, done, at }. `value` of a weekly habit = ticks or sum of that week, without a goal the latest entry. */
