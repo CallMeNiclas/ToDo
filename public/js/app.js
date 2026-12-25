@@ -1805,14 +1805,17 @@ function habRing(h, s) {
   const r = 21, c = 2 * Math.PI * r, done = habDone(h, s), p = done && s.done ? 1 : s.goal ? Math.min(1, s.value / s.goal) : s.done ? 1 : 0;
   return `<span class="hab-r"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="${r}"/>${p ? `<circle class="on" cx="24" cy="24" r="${r}" stroke-dasharray="${p * c} ${c}" transform="rotate(-90 24 24)"/>` : ''}</svg>${habArt(h)}${done ? `<b>${CK}</b>` : ''}</span>`;
 }
-/** Card on top of „Heute“; one line once everything is done. */
+/** Card on top of „Heute“: what is still open keeps a tile, what is done shrinks to its icon next to the title. */
 function habitTile() {
   const list = todayHabits();
   if (!list.length || S.tagFilter) return '';
-  const st = list.map((h) => [h, hst(h)]), todo = st.filter(([h]) => h.kind !== 'sleep'), n = todo.filter(([h, s]) => habDone(h, s)).length; // last night is over, nothing left to do about it
-  const head = (note, mini = '') => `<a href="#/habits" class="sec-h">${art('habits', S.today)}Habits${mini}<span class="meta">${note}${ic('right')}</span></a>`;
-  if (todo.length && n === todo.length) return `<div class="sec crd hab-all">${head(n > 3 ? `alle ${n} geschafft` : 'alle geschafft', `<span class="hab-min">${todo.slice(0, 3).map(([h]) => `<i style="--c:${esc(h.color)}">${habArt(h)}<b>${CK}</b></i>`).join('')}</span>`)}</div>`;
-  return `<div class="sec crd habs">${head(todo.length ? `${n} von ${todo.length}` : '')}<div class="hab-g${list.length === 1 ? ' one' : ''}">${st.map(([h, s]) => `<button class="hab${habDone(h, s) ? ' done' : ''}" style="--c:${esc(h.color)}" data-hab="${h.id}">${habRing(h, s)}<span class="hab-t"><b>${esc(h.name)}</b><small>${habSub(h, s)}</small></span></button>`).join('')}</div></div>`;
+  const st = list.map((h) => [h, hst(h)]), todo = st.filter(([h]) => h.kind !== 'sleep'), n = todo.filter(([h, s]) => habDone(h, s)).length; // last night is over, so it does not count
+  const all = todo.length > 0 && n === todo.length, isDone = ([h, s]) => habDone(h, s) && !habRuns(h);
+  const done = st.filter(isDone), open = st.filter((x) => !isDone(x) && !(all && x[0].kind === 'sleep' && !x[1].dayValue)); // no data from the watch: nothing to show once the rest is done
+  const mini = done.length ? `<span class="hab-min">${done.slice(0, 5).map(([h]) => `<i style="--c:${esc(h.color)}">${habArt(h)}<b>${CK}</b></i>`).join('')}</span>` : '';
+  const head = `<a href="#/habits" class="sec-h">${art('habits', S.today)}Habits${mini}<span class="meta">${all ? (n > 5 ? `alle ${n} geschafft` : 'alle geschafft') : todo.length ? `${n} von ${todo.length}` : ''}${ic('right')}</span></a>`;
+  if (!open.length) return `<div class="sec crd hab-all">${head}</div>`;
+  return `<div class="sec crd habs">${head}<div class="hab-g${open.length === 1 ? ' one' : ''}">${open.map(([h, s]) => `<button class="hab${habDone(h, s) ? ' done' : ''}" style="--c:${esc(h.color)}" data-hab="${h.id}">${habRing(h, s)}<span class="hab-t"><b>${esc(h.name)}</b><small>${habSub(h, s)}</small></span></button>`).join('')}</div></div>`;
 }
 /** Tap on a habit: tick, enter the value or start the focus timer. */
 function habitTap(id) {

@@ -106,6 +106,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
   - Erinnern mehrmals am Tag, nur solange offen; mehr als 30 Min. zu spät verfällt. „Später“ = in einer Stunde. Wochentage nur bei wöchentlichen Habits
   - Knöpfe in der Mitteilung (`HABIT_CHECK`/`HABIT_NUMBER`/`HABIT_FOCUS` in `ios/NTD/AppDelegate.swift`): Erledigt, Stand eintragen (Text), Fokus starten, Später
   - Stand eintragen (`openHabitLog`): auf Touch-Geräten öffnet die Tastatur erst beim Tippen ins Feld, am PC steht der Cursor sofort drin. Alle Blätter (`.scrim`) rutschen per `--kb` über die Tastatur
+  - Kachel in „Heute“ (`habitTile`): Offenes hat eine Kachel, Geschafftes schrumpft sofort zum kleinen Icon neben dem Titel (Wunsch vom 25.12.2026); zurücknehmen über „Rückgängig“ oder die Seite Habits. Das Widget zeigt weiter alle als Kacheln
   - Fokus für einen Habit = eine Runde ohne Pause; Abhak-Habits werden nur bei vollem Timer erledigt
   - Habits zählen nicht als erledigte Aufgaben und nicht in der Zahl am App-Icon
   - Vorschläge aus Aufgaben: Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt, ≥ 3× verschoben (`tasks.postponed`); „Nein danke“ gilt dauerhaft

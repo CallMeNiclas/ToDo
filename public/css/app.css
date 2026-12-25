@@ -920,11 +920,12 @@ body.sheet-open .main { overflow: hidden; }
 .hab.done .hab-t small { color: var(--fg2); }
 .sec.hab-all { padding: 10px 8px; }
 .hab-all .sec-h { padding: 0 6px; }
-.crd.hab-all .sec-h > span.hab-min { display: inline-flex; gap: 11px; margin-left: 8px; overflow: visible; }
+.crd:is(.hab-all, .habs) .sec-h > span.hab-min { display: inline-flex; gap: 11px; margin-left: 8px; overflow: visible; }
 .hab-min i { position: relative; width: 26px; height: 26px; }
 .crd .hab-min .art { width: 24px; height: 24px; }
 .hab-min b { width: 15px; height: 15px; right: -6px; bottom: -4px; box-shadow: 0 0 0 2px var(--card); }
 .hab-min b svg.i { width: 9px; height: 9px; }
+@media (max-width: 430px) { .hab-min i:nth-child(n+4) { display: none; } } /* room for „alle geschafft“ */
 
 .hc-add { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--blue); color: #fff; }
 .hc-add svg.i { width: 22px; height: 22px; stroke-width: 2.6; }
