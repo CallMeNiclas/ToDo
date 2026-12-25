@@ -102,7 +102,7 @@ const TOOLS = [
         unit: { type: 'string', description: 'Einheit bei number, z. B. "Schritte", "kg", "ml"' },
         category: { type: 'string', description: 'z. B. Bewegung, Supplements, Kopf oder eine eigene' },
         reminders: { type: 'array', items: { type: 'string' }, description: 'Uhrzeiten HH:MM (mehrere möglich, ersetzt bisherige). Erinnert wird nur, solange das Ziel offen ist.' },
-        days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: Wochentage der Erinnerungen (1 = Montag), leer = jeden Tag' },
+        days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: feste Wochentage (1 = Montag), leer = egal, an welchen. Nur an diesen Tagen steht er in „Heute“ und wird erinnert. Bei check das Ziel (goal) auf die Anzahl der Tage setzen, z. B. Mo–Fr = 5' },
         focus_min: { type: ['integer', 'null'], description: 'Fokus-Timer in Minuten für check und number, null = ohne' },
         show_in_today: { type: 'boolean', description: 'In „Heute“ zeigen (Standard ja)' },
         show_in_widget: { type: 'boolean', description: 'Oben im iPhone-Widget „Heute“ zeigen (Standard ja)' },

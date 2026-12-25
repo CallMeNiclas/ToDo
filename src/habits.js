@@ -254,7 +254,7 @@ export async function snoozeHabit(env, id, minutes = 60) {
 const WD = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const widgetIcon = (h) => (HABIT_ICONS.includes(h.icon) ? h.icon : 'habits');
 const isDone = (h, st) => st.done || (h.period === 'week' && h.kind === 'check' && st.dayValue > 0);
-const inToday = (h, st, day) => h.in_today && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || isoWeekday(day) >= h.days[0])));
+const inToday = (h, st, day) => h.in_today && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || h.days.includes(isoWeekday(day)))));
 
 /** Ring (0–1), done and the small line of a habit. */
 function widgetFace(h, day, tz) {

@@ -1060,7 +1060,6 @@ button.hc-tick::after { content: ''; position: absolute; inset: -5px; }
 .he-hint { padding-top: 0; }
 .pop.he .ts-row.he-hint::before { display: none; }
 .he-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
-.he-days[hidden] { display: none; }
 .he-days button { min-width: 0; padding: 9px 0; border: 0; border-radius: 11px; background: var(--tile); color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; }
 .he-days button.on { background: var(--blue); color: #fff; }
 .pop.he .ts-c:has(> .tgl) { flex: none; margin-left: auto; }

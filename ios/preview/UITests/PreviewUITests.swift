@@ -91,9 +91,11 @@ final class PreviewUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(1)
         for (i, swipes) in [0, 1, 2, 3, 4, 5].enumerated() {
+            print("HOME \(i) Homescreen läuft: \(springboard.state == .runningForeground)")
             guard openGallery() else { shot("start-fehler-\(i)"); return }
             for _ in 0..<swipes { springboard.swipeLeft(); usleep(700_000) }
             shot("galerie-\(i)")
+            print("HOME \(i) Galerie offen: \(springboard.staticTexts.allElementsBoundByIndex.prefix(6).map(\.label))")
             let add = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
             guard add.waitForExistence(timeout: 3) else { shot("start-fehler-\(i)"); return }
             add.tap()
@@ -101,6 +103,7 @@ final class PreviewUITests: XCTestCase {
             XCUIDevice.shared.press(.home)
             sleep(2)
             shot("start-\(i)")
+            print("HOME \(i) hinzugefügt, Homescreen läuft: \(springboard.state == .runningForeground)")
         }
     }
 

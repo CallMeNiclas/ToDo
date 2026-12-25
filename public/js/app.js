@@ -1786,8 +1786,8 @@ const nfd = (n) => Number(n).toLocaleString('de-DE', { maximumFractionDigits: 2 
 const goalShort = (h, g) => (h.kind === 'check' ? `${g}×` : g >= 1000 ? nfd(Math.round(g / 100) / 10) + 'k' : nfd(g));
 const streakText = (h, n) => `${n} ${h.period === 'week' ? (n === 1 ? 'Woche' : 'Wochen') : n === 1 ? 'Tag' : 'Tage'}`;
 const habRuns = (h) => S.focus?.habit_id === h.id;
-/** In the „Heute“ card: daily ones; weekly ones until the week's goal was reached on an earlier day, with fixed weekdays from the first of them on. */
-const todayHabits = () => [...S.habits.filter((h) => h.kind !== 'sleep'), ...S.habits.filter((h) => h.kind === 'sleep')].filter((h) => { if (!h.in_today) return false; if (h.period === 'day') return true; const s = hst(h); return s.dayValue > 0 || (!s.done && (!h.days.length || isoWeekday(S.today) >= h.days[0])); });
+/** In the „Heute“ card: daily ones; weekly ones until the week's goal was reached on an earlier day, with fixed weekdays only on these. */
+const todayHabits = () => [...S.habits.filter((h) => h.kind !== 'sleep'), ...S.habits.filter((h) => h.kind === 'sleep')].filter((h) => { if (!h.in_today) return false; if (h.period === 'day') return true; const s = hst(h); return s.dayValue > 0 || (!s.done && (!h.days.length || h.days.includes(isoWeekday(S.today)))); });
 /** Nothing left to do today: goal reached, or a weekly habit ticked for today. */
 const habDone = (h, s = hst(h)) => s.done || (h.period === 'week' && h.kind === 'check' && s.dayValue > 0);
 const openHabits = () => S.habits.filter((h) => h.period === 'day' && h.kind !== 'sleep' && !hst(h).done).length;
@@ -2126,6 +2126,13 @@ function openHabit(h, preset = null) {
     if (d.category && !cats.has(d.category)) cats.set(d.category, d.color);
     return [...cats].map(([n, c]) => `<button class="c-chip cat${n === d.category ? ' on' : ''}" style="--c:${esc(c)}" data-cat="${esc(n)}" data-col="${esc(c)}"><i></i>${esc(n)}</button>`).join('') + (newCat ? '<input class="field he-new" id="he-cat" maxlength="30" placeholder="Name" autocomplete="off" enterkeyhint="done">' : '<button class="c-chip add" data-newcat>+ Neue</button>');
   };
+  const every = () => d.kind === 'check' && +d.goal === 7, weekdays = () => (d.days.length || !every() ? d.days : [1, 2, 3, 4, 5, 6, 7]); // seven days are stored as none
+  const daysHint = () => {
+    const n = weekdays().length, g = +d.goal;
+    if (!n) return 'Keiner gewählt = egal, an welchen Tagen.';
+    if (n === 7) return 'Jeden Tag.';
+    return [d.kind === 'check' && g < n && `Du hast ${n} Tage gewählt, das Ziel ist aber nur ${g}× pro Woche.`, `Nur ${n === 1 ? 'an diesem Tag' : 'an diesen Tagen'} ${d.in_today ? 'steht er in „Heute“ und erinnert dich' : 'wirst du erinnert'}.`].filter(Boolean).join(' ');
+  };
   const draw = () => {
     const week = d.period === 'week';
     const goalRow = d.kind === 'number' ? row('target', week ? 'Wochenziel' : 'Tagesziel', `<div class="he-goal"><input class="field" id="he-goal" inputmode="decimal" autocomplete="off" value="${typeof d.goal === 'string' ? esc(d.goal) : d.goal ? nfd(d.goal) : ''}" placeholder="ohne"><input class="field" id="he-unit" autocomplete="off" maxlength="20" value="${esc(d.unit)}" placeholder="Einheit"></div>`, false)
@@ -2138,11 +2145,10 @@ function openHabit(h, preset = null) {
       ${row('tag', 'Kategorie', `<div class="ts-chips" id="he-cats">${catChips()}</div>`)}
       ${row('clip', 'Was zählt?', seg('kind', [['check', 'Abhaken'], ['number', 'Zahl'], ['focus', 'Fokuszeit'], ...(!h && !preset && !S.habits.some((x) => x.kind === 'sleep') ? [['sleep', 'Schlaf']] : [])], d.kind, locked))}
       ${row('repeat', 'Wie oft?', seg('period', [['day', 'Täglich'], ['week', 'Wöchentlich']], d.period, locked) + (locked ? '<div class="ts-hint">Art und Rhythmus stehen fest, sobald es Einträge gibt.</div>' : ''))}
-      ${goalRow}${h && d.kind !== 'check' ? `<div class="ts-row he-hint"><div class="ts-hint">Ein neues Ziel gilt ab ${d.period === 'week' ? 'dieser Woche' : 'heute'}, Vergangenes bleibt.</div></div>` : ''}
+      ${goalRow}${week ? row('upcoming', 'An welchen Tagen?', `<div class="he-days">${WD.slice(1).map((w, i) => { const on = weekdays().includes(i + 1); return `<button class="${on ? 'on' : ''}" data-wday="${i + 1}" aria-pressed="${on}">${w}</button>`; }).join('')}</div><div class="ts-hint">${daysHint()}</div>`) : ''}${h && d.kind !== 'check' ? `<div class="ts-row he-hint"><div class="ts-hint">Ein neues Ziel gilt ab ${d.period === 'week' ? 'dieser Woche' : 'heute'}, Vergangenes bleibt.</div></div>` : ''}
     </div>
     <div class="ts-list">
       ${row('bell', 'Erinnern', `<div class="ts-chips">${timeChips()}<label class="c-chip add ts-pick" id="he-tadd"><span>+ Uhrzeit</span><input type="time" id="he-time" aria-label="Uhrzeit hinzufügen"></label></div>
-      ${week ? `<div class="he-days"${d.times.length ? '' : ' hidden'}>${WD.slice(1).map((w, i) => { const on = !d.days.length || d.days.includes(i + 1); return `<button class="${on ? 'on' : ''}" data-wday="${i + 1}" aria-pressed="${on}">${w}</button>`; }).join('')}</div>` : ''}
       <div class="ts-hint">Nur solange das Ziel offen ist. Danach ist Ruhe.</div>`)}
       ${steps() ? `${row('heart', 'Mit Health abgleichen', `<span class="ts-pick2"><select class="field" id="he-sync" aria-label="Mit Health abgleichen"><option value="">Aus</option>${[...new Set([...HEALTH_AT, ...(d.sync ? [d.sync] : [])])].sort().map((t) => `<option ${t === d.sync ? 'selected' : ''}>${t}</option>`).join('')}</select></span>`, false)}<div class="ts-row he-hint"><div class="ts-hint">${healthOn() ? '' : 'Health ist noch nicht verbunden (Einstellungen → Apple Health). '}Hat deine Uhr mehr gezählt, wird dein Stand erhöht und das Ziel abgehakt. Gesenkt wird er nie.</div></div>` : ''}
       ${d.kind === 'focus' ? '' : row('focus', 'Fokuszeit', minSel('he-fmin', d.focus_min, 'Aus'), false)}
@@ -2183,8 +2189,6 @@ function openHabit(h, preset = null) {
     d.times = [...new Set([...d.times, t])].sort().slice(0, 8);
     while (add.previousSibling) add.previousSibling.remove();
     add.insertAdjacentHTML('beforebegin', timeChips());
-    const days = $('.he-days', el);
-    if (days) days.hidden = false;
   };
   const catDone = () => {
     if (!newCat) return;
@@ -2227,11 +2231,11 @@ function openHabit(h, preset = null) {
     if (t('[data-icons]')) { icons = !icons; return redraw(); }
     if (t('[data-cat]')) { d.category = t('[data-cat]').dataset.cat; d.color = t('[data-cat]').dataset.col; return redraw(); }
     if (t('[data-newcat]')) { newCat = true; redraw(); return $('#he-cat', el).focus(); }
-    if (t('[data-kind]')) { const k = t('[data-kind]').dataset.kind; if (k === 'sleep') { closePop(); return sleepSheet(null); } if (k !== d.kind) { d.kind = k; d.goal = k === 'focus' ? 10 : k === 'number' ? '' : 1; } return redraw(); }
+    if (t('[data-kind]')) { const k = t('[data-kind]').dataset.kind; if (k === 'sleep') { closePop(); return sleepSheet(null); } if (k !== d.kind) { d.kind = k; d.goal = k === 'focus' ? 10 : k === 'number' ? '' : d.days.length || 1; } return redraw(); }
     if (t('[data-period]')) { d.period = t('[data-period]').dataset.period; if (d.kind === 'check') d.goal = d.period === 'week' ? Math.max(1, d.goal || 1) : 1; return redraw(); }
-    if (t('[data-n]')) { d.goal = +t('[data-n]').dataset.n; return redraw(); }
+    if (t('[data-n]')) { d.goal = +t('[data-n]').dataset.n; if (d.goal > d.days.length) d.days = []; return redraw(); } // more often than on the chosen days
     if (t('[data-tdel]')) { d.times = d.times.filter((x) => x !== t('[data-tdel]').dataset.tdel); return redraw(); }
-    if (t('[data-wday]')) { const n = +t('[data-wday]').dataset.wday, cur = d.days.length ? d.days : [1, 2, 3, 4, 5, 6, 7], next = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].sort(); d.days = next.length === 7 || !next.length ? [] : next; return redraw(); }
+    if (t('[data-wday]')) { const n = +t('[data-wday]').dataset.wday, cur = weekdays(); d.days = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].sort(); if (d.kind === 'check') d.goal = d.days.length || 1; return redraw(); }
     if (t('[data-tog]')) { const k = t('[data-tog]').dataset.tog; if (k === 'today') { d.in_today = !d.in_today; return redraw(); } if (k === 'widget') d.widget = !d.widget; else drop = !drop; const b = t('[data-tog]'); b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); return; }
     if (t('[data-up]')) { if (await habitUp(h)) redraw(); return; }
     if (t('[data-del]')) habitDelete(h);
