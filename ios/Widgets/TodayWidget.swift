@@ -24,9 +24,12 @@ struct TodayProvider: TimelineProvider {
             let (data, signedIn) = await WidgetStore.fetch()
             let now = Date()
             // "Als Nächstes" and the plan move on by themselves, even when iOS delays the next refresh
-            let entries = [TodayEntry(date: now, data: data, signedIn: signedIn)]
-                + (data?.changes(after: now) ?? []).map { TodayEntry(date: $0, data: data, signedIn: signedIn) }
             let midnight = DayClock.calendar.startOfDay(for: now.addingTimeInterval(86_400)).addingTimeInterval(60)
+            var dates = Set([now] + (data?.changes(after: now) ?? []))
+            if context.family == .systemMedium || context.family == .systemLarge { // the red line in the hour grid
+                dates.formUnion((1...12).map { now.addingTimeInterval(Double($0) * 600) }.filter { $0 < midnight })
+            }
+            let entries = dates.sorted().map { TodayEntry(date: $0, data: data, signedIn: signedIn) }
             let next = min(now.addingTimeInterval(15 * 60), midnight)
             completion(Timeline(entries: entries, policy: .after(next)))
         }
@@ -111,148 +114,66 @@ struct TodayWidgetView: View {
         return n.time.map { "Als Nächstes · \($0)" } ?? "Als Nächstes"
     }
 
-    // MARK: medium – the next tasks with details, top ones first
+    // MARK: medium and large – habits on top, below the day as an hour grid (DayGrid.swift)
+
+    private var strip: [WidgetHabit] { entry.signedIn ? entry.data?.strip(on: entry.date) ?? [] : [] }
+
+    /// Shown instead of the grid. Without open tasks the events of the day still count.
+    private var dayMessage: (String, String?)? {
+        if entry.signedIn, let d = entry.data, d.tasks.isEmpty, !d.timed(at: d.now(entry.date)).isEmpty { return nil }
+        return message
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Heute").font(.system(size: 18, weight: .bold))
+            if let d = entry.data {
+                Text("\(DayClock.short(today)) · \(d.done) von \(d.done + d.open) erledigt")
+                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
 
     private var medium: some View {
-        HStack(spacing: 12) {
-            VStack {
-                Leaf(day: today, size: 46)
-                Spacer(minLength: 0)
-                if let d = entry.data { DayRing(done: d.done, open: d.open, size: 46, width: 5, font: 16, label: "offen") }
-            }
-            if let m = message {
-                mediumMessage(m)
-            } else if let d = entry.data {
-                ViewThatFits(in: .vertical) {
-                    topDetails(d, 3)
-                    topDetails(d, 2)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Leaf(day: today, size: 36)
+                if strip.isEmpty {
+                    title
+                    Spacer(minLength: 0)
+                } else {
+                    HabitStrip(habits: strip, onPage: true)
                 }
+                if let d = entry.data { DayRing(done: d.done, open: d.open, size: 36, width: 4.3, font: 14) }
             }
+            .frame(height: 36)
+            day(hour: 19.5, freeRows: 0)
         }
     }
-
-    /// All tasks done: the next events, if there are any.
-    private func mediumMessage(_ m: (String, String?)) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            messageView(m)
-            if let d = entry.data, d.tasks.isEmpty {
-                ForEach(d.plan(at: d.now(entry.date), limit: 2, withTops: true, fill: false).rows) { PlanRow(item: $0, eventTime: false) }
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .card(look.card)
-    }
-
-    private func topDetails(_ d: WidgetData, _ n: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(d.tasks.prefix(n)) { t in
-                HStack(alignment: .top, spacing: 7) {
-                    MovedMark(task: t)
-                    TickButton(task: t, size: 18)
-                    Link(destination: URL(string: "ntd://task/\(t.id)")!) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(t.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
-                            details(t)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .frame(maxHeight: .infinity)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .card(d.tasks.prefix(n).allSatisfy { $0.top == true } ? look.topCard : look.card)
-    }
-
-    /// 🎯 noch 5 Tage · 1 Std. · Liste
-    private func details(_ t: WidgetTask) -> some View {
-        let dl = t.dl_long ?? t.dl
-        let rest = [t.overdue && dl == nil ? "überfällig" : nil, t.when, t.list].compactMap { $0 }.joined(separator: " · ")
-        return HStack(spacing: 3) {
-            if let dl { DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 11.5).fixedSize() }
-            Text(dl != nil && !rest.isEmpty ? "· " + rest : rest)
-                .font(.system(size: 11.5)).monospacedDigit()
-                .foregroundStyle(t.overdue && dl == nil ? Look.red : Color.secondary)
-                .lineLimit(1)
-        }
-        .frame(height: 15)
-    }
-
-    // MARK: large – top tasks and plan of the day
 
     private var large: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
                 Leaf(day: today, size: 34)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Heute").font(.system(size: 18, weight: .bold))
-                    if let d = entry.data {
-                        Text("\(DayClock.short(today)) · \(d.done) von \(d.done + d.open) erledigt")
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
+                title
                 Spacer(minLength: 0)
                 if let d = entry.data { DayRing(done: d.done, open: d.open) }
             }
-            if let m = message {
-                messageView(m).padding(12).card(look.card)
+            if !strip.isEmpty {
+                HabitStrip(habits: strip).padding(.horizontal, 10).frame(height: 44).card(look.card)
             }
-            if let d = entry.data {
-                if !d.tops.isEmpty {
-                    VStack(alignment: .leading, spacing: 1) {
-                        CardTitle(icon: "pin", title: d.top_name ?? "Top 2").padding(.bottom, 2)
-                        ForEach(d.tops) { TaskLine(task: $0).frame(minHeight: 22) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .card(look.topCard)
-                }
-                planCard(d)
-            }
+            day(hour: 22, freeRows: 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    @ViewBuilder private func planCard(_ d: WidgetData) -> some View {
-        let now = d.now(entry.date)
-        let all = d.timed(at: now, withTops: false)
-        let free = d.tasks.filter { $0.time == nil && $0.top != true }.count
-        if !all.isEmpty || free > 0 {
-            ViewThatFits(in: .vertical) {
-                ForEach([8, 7, 6, 5, 4, 3, 2, 1], id: \.self) { n in
-                    let cut = d.plan(at: now, limit: n, withTops: false, fill: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if all.isEmpty {
-                            CardTitle(icon: "clip", title: "Ohne Uhrzeit", note: "\(free)").padding(.bottom, 2)
-                        } else {
-                            CardTitle(icon: "dayplan", title: "Tagesplan", note: counts(all)).padding(.bottom, 2)
-                        }
-                        ForEach(cut.rows) { row in
-                            if all.isEmpty, case .task(let t) = row.kind {
-                                TaskLine(task: t).frame(minHeight: 22)
-                            } else {
-                                PlanRow(item: row)
-                            }
-                        }
-                        if let note = all.isEmpty ? (cut.moreFree > 0 ? "+ \(cut.moreFree) weitere" : nil) : cut.note {
-                            Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, all.isEmpty ? 27 : 45)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .card(look.card)
-                }
-            }
+    @ViewBuilder private func day(hour: CGFloat, freeRows: Int) -> some View {
+        if let m = dayMessage {
+            messageView(m).padding(12).card(look.card)
+            Spacer(minLength: 0)
+        } else if let d = entry.data {
+            DayCard(data: d, date: entry.date, hour: hour, freeRows: freeRows)
         }
-    }
-
-    private func counts(_ all: [PlanItem]) -> String {
-        let t = all.filter(\.isTask).count, e = all.count - t
-        return [e > 0 ? "\(e) \(e == 1 ? "Termin" : "Termine")" : nil, t > 0 ? "\(t) \(t == 1 ? "Aufgabe" : "Aufgaben")" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: lock screen (one colour, tinted by iOS)
@@ -301,7 +222,7 @@ struct TodayWidget: Widget {
             Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Heute")
-        .description("Das Wichtigste, Tagesplan und was als Nächstes ansteht, direkt abhaken.")
+        .description("Dein Tag als Stundenraster mit deinen Habits, klein mit dem nächsten Eintrag.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
         .contentMarginsDisabled()
     }
@@ -336,13 +257,13 @@ struct PlanWidgetView: View {
     @ViewBuilder private var content: some View {
         if let d = entry.data, entry.signedIn {
             let now = d.now(entry.date)
-            if d.plan(at: now, limit: 1, withTops: true, fill: true).rows.isEmpty {
+            if d.plan(at: now, limit: 1).isEmpty {
                 message("Nichts mehr geplant")
             } else {
                 ViewThatFits(in: .vertical) {
                     ForEach([5, 4, 3, 2, 1], id: \.self) { n in
                         VStack(alignment: .leading, spacing: 1) {
-                            ForEach(d.plan(at: now, limit: n, withTops: true, fill: true).rows) { PlanRow(item: $0, eventTime: false) }
+                            ForEach(d.plan(at: now, limit: n)) { PlanRow(item: $0) }
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)

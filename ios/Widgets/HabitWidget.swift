@@ -24,6 +24,7 @@ struct WidgetHabit: Codable, Hashable, Identifiable {
     var done: Bool
     var sub: String
     var flip: HabitFace? = nil   // right after the tap, only for habits to tick
+    var widget: Bool? = nil      // chosen for the top of „Heute“ (DayGrid.swift), nil = yes
 
     var face: HabitFace { HabitFace(p: p, done: done, sub: sub) }
 }
@@ -74,7 +75,10 @@ struct HabitTickIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        defer { WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits") } // the other sizes too; after an error back to the real state
+        defer { // the other sizes and „Heute“ too; after an error back to the real state
+            WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
+            WidgetCenter.shared.reloadTimelines(ofKind: "NTDToday")
+        }
         try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": on ? 1 : 0])
         return .result()
     }

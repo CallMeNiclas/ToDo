@@ -19,6 +19,7 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var dur: String? = nil     // "30 Min."
     var end: String? = nil     // "17:15", only with a time and a duration
     var list: String? = nil    // list name, nil for the inbox
+    var g: [Int]? = nil        // place in the hour grid (DayGrid.swift): top, bottom, column, columns; nil = no time today
 
     /// "17:00–17:15", without a duration "17:00".
     var span: String? { time.map { t in end.map { "\(t)–\($0)" } ?? t } }
@@ -36,6 +37,7 @@ struct WidgetEvent: Codable, Hashable {
     var color: String
     var dark_ink: Bool
     var location: String? = nil
+    var g: [Int]? = nil // as in WidgetTask
 }
 
 struct WidgetFocus: Codable, Hashable {
@@ -60,7 +62,6 @@ struct WidgetData: Codable {
     var every: Int
     var focus_min: Int? = nil          // default length of a focus round
     var focus_today: FocusToday? = nil // focus time logged today
-    var top_name: String? = nil        // „Top 2“, see TOP_NAME in public/js/rules.js
     var habits: [WidgetHabit]? = nil   // see HabitWidget.swift
     var habits_next: [WidgetHabit]? = nil
     var habit_chart: HabitChart? = nil
@@ -109,20 +110,22 @@ enum WidgetStore {
         #endif
     }
 
-    /// Example for the widget gallery.
+    /// Example for the widget gallery, always with something ahead.
     static var sample: WidgetData {
-        WidgetData(today: DayClock.dayString(Date()), tasks: [
+        let base = min(DayClock.minute(Date()) / 60 + 1, 18) * 60
+        func at(_ m: Int) -> String { String(format: "%02d:%02d", (base + m) / 60, (base + m) % 60) }
+        func g(_ from: Int, _ to: Int) -> [Int] { [base + from, base + to, 0, 1] }
+        return WidgetData(today: DayClock.dayString(Date()), tasks: [
             WidgetTask(id: "1", title: "Angebot für den Umbau prüfen", time: nil, priority: 1, evening: false, overdue: false, deadline: true, top: true, dl: "Deadline heute", dl_long: "Deadline heute", dl_urgent: true, dur: "1 Std.", list: "Arbeit"),
-            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: "22:30", priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: "23:15", list: "Arbeit"),
-            WidgetTask(id: "3", title: "Steuererklärung abschicken", time: nil, priority: 3, evening: false, overdue: false, deadline: false, top: true, dl: "5 Tage", dl_long: "noch 5 Tage", dl_urgent: false, dur: "30 Min.", list: "Privat"),
-            WidgetTask(id: "4", title: "Zahnarzt anrufen", time: "23:15", priority: 4, evening: false, overdue: false, deadline: false),
-            WidgetTask(id: "5", title: "Einkaufsliste schreiben", time: "23:40", priority: 4, evening: false, overdue: false, deadline: false),
-            WidgetTask(id: "6", title: "Milch kaufen", time: nil, priority: 4, evening: true, overdue: false, deadline: false),
-            WidgetTask(id: "7", title: "Wäsche aufhängen", time: nil, priority: 4, evening: false, overdue: false, deadline: false),
+            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: at(90), priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: at(135), list: "Arbeit", g: g(90, 135)),
+            WidgetTask(id: "3", title: "Zahnarzt anrufen", time: at(165), priority: 4, evening: false, overdue: false, deadline: false, g: g(165, 210)),
+            WidgetTask(id: "4", title: "Einkaufsliste schreiben", time: at(300), priority: 4, evening: false, overdue: false, deadline: false, g: g(300, 345)),
+            WidgetTask(id: "5", title: "Milch kaufen", time: nil, priority: 4, evening: true, overdue: false, deadline: false),
+            WidgetTask(id: "6", title: "Wäsche aufhängen", time: nil, priority: 4, evening: false, overdue: false, deadline: false),
         ], events: [
             WidgetEvent(id: "a", title: "Geburtstag Oma", all_day: true, color: "#0b8043", dark_ink: false),
-            WidgetEvent(id: "b", title: "Teamrunde", start: "23:00", end: "23:45", all_day: false, color: "#e67c73", dark_ink: true),
-        ], open: 7, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2), habits: sampleHabits, habit_chart: sampleChart)
+            WidgetEvent(id: "b", title: "Teamrunde", start: at(0), end: at(60), all_day: false, color: "#7ab8f5", dark_ink: true, g: g(0, 60)),
+        ], open: 6, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2), habits: sampleHabits, habit_chart: sampleChart)
     }
 
     static let sampleHabits = [
@@ -221,33 +224,19 @@ struct PlanItem: Identifiable, Hashable {
     var kind: Kind
 }
 
-/// What fits into a widget, plus how much is left out.
-struct PlanCut {
-    var rows: [PlanItem]
-    var moreTimed: Int
-    var moreFree: Int
-
-    /// "+ 1 weitere · 2 ohne Uhrzeit"
-    var note: String? {
-        let parts = [moreTimed > 0 ? "\(moreTimed) weitere" : nil, moreFree > 0 ? "\(moreFree) ohne Uhrzeit" : nil].compactMap { $0 }
-        return parts.isEmpty ? nil : "+ " + parts.joined(separator: " · ")
-    }
-}
-
 extension WidgetData {
-    var tops: [WidgetTask] { tasks.filter { $0.top == true } }
     var allDay: [WidgetEvent] { (events ?? []).filter(\.all_day) }
 
     /// Minute of the day at `date`; 0 while the data is still from another day (offline over midnight).
     func now(_ date: Date) -> Int { DayClock.dayString(date) == today ? DayClock.minute(date) : 0 }
 
     /// Everything with a time that is not over yet: events until they end, tasks until they are ticked.
-    func timed(at now: Int, withTops: Bool) -> [PlanItem] {
+    func timed(at now: Int) -> [PlanItem] {
         let evs = (events ?? []).enumerated().compactMap { i, e -> PlanItem? in
             guard !e.all_day, let s = DayClock.minute(e.start), let end = DayClock.minute(e.end), end > now else { return nil }
             return PlanItem(id: "e\(i)-\(e.id)", time: e.start, start: s, end: end, kind: .event(e))
         }
-        let ts = tasks.filter { withTops || $0.top != true }.compactMap { t -> PlanItem? in
+        let ts = tasks.compactMap { t -> PlanItem? in
             guard let s = DayClock.minute(t.time) else { return nil }
             return PlanItem(id: t.id, time: t.time, start: s, end: s, kind: .task(t))
         }
@@ -255,26 +244,19 @@ extension WidgetData {
     }
 
     /// Up to `limit` rows: what comes next has priority over tasks whose time has passed; free rows show tasks without a time.
-    func plan(at now: Int, limit: Int, withTops: Bool, fill: Bool) -> PlanCut {
-        let all = timed(at: now, withTops: withTops)
+    func plan(at now: Int, limit: Int) -> [PlanItem] {
+        let all = timed(at: now)
         let late = all.filter { $0.isTask && $0.start < now - 60 }
         let coming = all.filter { !($0.isTask && $0.start < now - 60) }
         let next = Array(coming.prefix(limit))
-        var rows = Array(late.suffix(max(0, limit - next.count))) + next
-        let moreTimed = all.count - rows.count
-        let free = tasks.filter { $0.time == nil && (withTops || $0.top != true) }
-        var used = 0
-        if fill && moreTimed == 0 {
-            let extra = free.prefix(limit - rows.count).map { PlanItem(id: $0.id, time: nil, start: 1440, end: 1440, kind: .task($0)) }
-            used = extra.count
-            rows += extra
-        }
-        return PlanCut(rows: rows, moreTimed: moreTimed, moreFree: free.count - used)
+        let rows = Array(late.suffix(max(0, limit - next.count))) + next
+        guard rows.count == all.count else { return rows }
+        return rows + tasks.filter { $0.time == nil }.prefix(limit - rows.count).map { PlanItem(id: $0.id, time: nil, start: 1440, end: 1440, kind: .task($0)) }
     }
 
     /// The one entry for the small widget: an event stays for ten minutes after its start, a task for an hour, then the next one is up.
     func next(at now: Int) -> PlanItem? {
-        let all = timed(at: now, withTops: true)
+        let all = timed(at: now)
         if let n = all.first(where: { $0.start > now - ($0.isTask ? 60 : 10) }) { return n }
         if let n = all.first(where: { !$0.isTask }) { return n } // still running
         guard let t = tasks.first(where: { $0.time == nil }) ?? tasks.first else { return nil }
@@ -283,7 +265,7 @@ extension WidgetData {
 
     /// Next entries for the lock screen: with a time first, then the top tasks and the rest.
     func upcoming(at now: Int, limit: Int) -> [PlanItem] {
-        let timedItems = timed(at: now, withTops: true).filter { $0.start > now - 60 || !$0.isTask }
+        let timedItems = timed(at: now).filter { $0.start > now - 60 || !$0.isTask }
         let rest = tasks.filter { t in !timedItems.contains { $0.id == t.id } }
             .map { PlanItem(id: $0.id, time: nil, start: 1440, end: 1440, kind: .task($0)) }
         return Array((timedItems + rest).prefix(limit))
@@ -293,7 +275,7 @@ extension WidgetData {
     func changes(after date: Date) -> [Date] {
         let now = self.now(date)
         var marks = Set<Int>()
-        for i in timed(at: now, withTops: true) {
+        for i in timed(at: now) {
             if i.isTask { marks.formUnion([i.start, i.start + 61]) } else { marks.formUnion([i.start, i.start + 11, i.end]) }
         }
         return marks.filter { $0 > now && $0 < 1440 }.sorted().prefix(24).compactMap {
