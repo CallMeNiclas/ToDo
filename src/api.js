@@ -7,8 +7,10 @@ import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } fr
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { b64url } from './push.js';
 import { getStats, getWrapped } from './stats.js';
-import { touchLiveTask, nativeRefreshWidgets, badgeSync } from './native.js';
-import { top3State, TOP_N } from '../public/js/top3.js';
+import { taskHistory } from './history.js';
+import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
+import * as H from './habits.js';
+import { applySleep, healthView } from './health.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -29,21 +31,28 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, top3, live] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
-        T.getSetting(env, 'top3'), T.getSetting(env, 'live_task'),
+        getPins(env),
+        H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
+        healthView(env).catch((e) => { console.error('health', e); return null; }),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
-        top3: top3State(JSON.parse(top3 || 'null'), today), liveTask: JSON.parse(live || 'null')?.task_id || null,
+        liveTasks: live.map((p) => p.task_id), habits, health,
       });
     }
 
     // tasks
     if (path === '/tasks' && method === 'GET') return json({ tasks: await T.listOpenTasks(env), today: localNow(env.TIMEZONE).date });
     if (path === '/tasks/completed' && method === 'GET') return json({ tasks: await T.listCompleted(env, Math.min(300, +url.searchParams.get('limit') || 100)) });
+    if ((r = path.match(/^\/tasks\/([\w-]+)\/history$/)) && method === 'GET') {
+      const t = await T.getTask(env, r[1]);
+      if (!t) throw new T.InputError('Aufgabe nicht gefunden');
+      return json(await taskHistory(env, t));
+    }
     if (path === '/tasks' && method === 'POST') return json(await T.createTask(env, body), 201);
     if ((r = m(/^\/tasks\/([\w-]+)$/))) {
       if (method === 'GET') return json(await T.getTask(env, r[1]));
@@ -59,27 +68,24 @@ export async function handleApi(request, env) {
       return json({ ok: true });
     }
 
-    // top 3 of the day: pin / remove (skip for today) / reset
-    if (path === '/top3' && method === 'POST') {
-      const today = localNow(env.TIMEZONE).date;
-      const st = top3State(JSON.parse((await T.getSetting(env, 'top3')) || 'null'), today);
-      const id = typeof body.task_id === 'string' ? body.task_id : '';
-      if (body.action === 'pin') {
-        if (!st.pin.includes(id)) {
-          if (st.pin.length >= TOP_N) throw new T.InputError(`Höchstens ${TOP_N} Aufgaben anpinnen`);
-          st.pin.push(id);
-        }
-        st.skip = st.skip.filter((x) => x !== id);
-      } else if (body.action === 'remove') {
-        st.pin = st.pin.filter((x) => x !== id);
-        if (!st.skip.includes(id)) st.skip.push(id);
-      } else if (body.action === 'reset') {
-        st.pin = []; st.skip = [];
-      } else throw new T.InputError('Unbekannte Aktion');
-      await T.setSetting(env, 'top3', JSON.stringify(st));
-      await nativeRefreshWidgets(env).catch(() => {});
-      return json(st);
+    // habits; after a change from a browser the iPhone reloads its widgets (the app does that by itself)
+    const inApp = request.headers.has('Authorization') || /NTDApp\//.test(request.headers.get('User-Agent') || '');
+    const hab = async (change) => { const res = await change; if (!inApp) await nativeRefreshWidgets(env); return res; };
+    if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });
+    if (path === '/habits' && method === 'POST') {
+      const made = await hab(H.createHabit(env, body));
+      if (made.kind === 'sleep' && await applySleep(env)) return json((await H.listHabits(env)).find((h) => h.id === made.id), 201); // nights Health has already reported
+      return json(made, 201);
     }
+    if (path === '/habits/order' && method === 'POST') return json({ habits: await hab(H.sortHabits(env, Array.isArray(body.ids) ? body.ids : [])) });
+    if (path === '/habits/suggestion' && method === 'GET') return json({ suggestion: await H.suggestHabit(env) });
+    if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
+    if ((r = m(/^\/habits\/([\w-]+)$/))) {
+      if (method === 'PATCH') return json(await hab(H.updateHabit(env, r[1], body)));
+      if (method === 'DELETE') return json(await hab(H.deleteHabit(env, r[1])));
+    }
+    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await hab(H.logHabit(env, r[1], body)));
+    if ((r = m(/^\/habits\/([\w-]+)\/snooze$/)) && method === 'POST') return json(await H.snoozeHabit(env, r[1], body.minutes));
 
     // areas & projects
     if (path === '/projects' && method === 'POST') return json(await T.createProject(env, body), 201);

@@ -21,6 +21,7 @@ struct Look: DynamicProperty {
 
     var dark: Bool { scheme == .dark }
     var flat: Bool { mode != .fullColor }
+    var page: Color { dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
     var card: Color { flat ? .white.opacity(0.12) : dark ? Color(hex: 0x2c2c2e) : .white }
     var topCard: Color { flat ? .white.opacity(0.18) : dark ? Color(hex: 0x3d332d) : Color(hex: 0xfff0e0) }
     var track: Color { .primary.opacity(0.14) }
@@ -33,7 +34,7 @@ struct Look: DynamicProperty {
 /// Page colour behind the cards.
 struct PageBackground: View {
     var look = Look()
-    var body: some View { look.dark ? Color(hex: 0x1c1c1e) : Color(hex: 0xf2f2f7) }
+    var body: some View { look.page }
 }
 
 /// Same colours as the checkboxes in the app (P1 red, P2 orange, P3 blue, none grey).
@@ -204,6 +205,19 @@ struct EventBlock: View {
     }
 }
 
+/// In front of the checkbox of a task that keeps being postponed, as in the app.
+struct MovedMark: View {
+    let task: WidgetTask
+
+    var body: some View {
+        if task.moved == 2 {
+            Text("!").font(.system(size: 18, weight: .black)).foregroundStyle(Color(hex: 0xc724ff)).fixedSize()
+        } else if task.moved == 1 {
+            Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Color(hex: 0xff9f0a))
+        }
+    }
+}
+
 /// Task with a working checkbox; a tap on the title opens it.
 struct TaskLine: View {
     let task: WidgetTask
@@ -212,10 +226,11 @@ struct TaskLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            MovedMark(task: task)
             TickButton(task: task, size: size)
             Link(destination: URL(string: "ntd://task/\(task.id)")!) {
                 HStack(spacing: 6) {
-                    Text(task.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                    Text(task.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
                     Spacer(minLength: 0)
                     meta
                 }
@@ -228,10 +243,10 @@ struct TaskLine: View {
             DeadlineTag(text: dl, urgent: task.dl_urgent == true).fixedSize()
         } else if task.overdue {
             note("überfällig").foregroundStyle(Look.red)
-        } else if showTime, let time = task.time {
-            note(time).foregroundStyle(.secondary)
-        } else if showTime, let dur = task.dur {
-            note(dur).foregroundStyle(.secondary)
+        } else if showTime, let when = task.when {
+            note(when).foregroundStyle(Color.secondary)
+        } else if !showTime, let end = task.end { // the start is on the left
+            note("bis \(end)").foregroundStyle(Color.secondary)
         }
     }
 
@@ -266,7 +281,9 @@ struct PlanRow: View {
                 .font(.system(size: 11.5))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(width: 33, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize() // never wraps, whatever the font on the device measures
+                .frame(width: 38, alignment: .leading)
             switch item.kind {
             case .event(let e): EventBlock(event: e, showTime: eventTime)
             case .task(let t): TaskLine(task: t, showTime: false).frame(minHeight: 22)

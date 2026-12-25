@@ -6,12 +6,16 @@ on:
   push:
     branches: ['ios-preview/**']
   workflow_dispatch:
+    inputs:
+      nur:
+        description: 'nur ein Test, z. B. test0HabitLayout (leer = alle)'
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-preview
+  group: ios-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,11 +48,32 @@ jobs:
           grep -q "TEST BUILD SUCCEEDED" build.log
 
       - name: Bilder machen
+        env:
+          NUR: ${{ inputs.nur || 'test3HomeScreen' }}
         run: |
           cd ios/preview
           xcrun simctl bootstatus "$DEV" -b
-          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd test-without-building 2>&1 | tee test.log | grep -E "error:|Test Case|LIVE ERROR|TEST" || true
-          ls -la /tmp/ntd-shots
+          ONLY=(); [ -n "$NUR" ] && ONLY=(-only-testing:"PreviewUITests/PreviewUITests/$NUR")
+          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd ${ONLY[@]+"${ONLY[@]}"} test-without-building > test.log 2>&1 || true
+
+      # eigener Schritt: GitHub schneidet das Ende einer langen Ausgabe manchmal ab, und ein Fehler soll den Lauf rot machen
+      - name: Ergebnis
+        run: |
+          cd ios/preview
+          grep -E "LAYOUT|LIVE ERROR" test.log | sort -u > layout.txt || true
+          cat layout.txt; sleep 5
+          grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE" test.log || true
+          sleep 5
+          grep -q "TEST EXECUTE SUCCEEDED" test.log
+
+      # stürzt etwas ab (Widget, Homescreen), steht hier wo: nur Text, keine Bilder
+      - name: Abstürze
+        if: always()
+        run: |
+          ls -l /tmp/ntd-shots 2>/dev/null | awk '{print "BILD", $5, $NF}' || true
+          grep -E "HOME " ios/preview/test.log | sort -u || true
+          python3 ios/preview/crashes.py
+          sleep 3
 
       - uses: actions/upload-artifact@v4
         if: always()

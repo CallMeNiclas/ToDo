@@ -4,6 +4,8 @@
 import { getSetting, getUserSettings, InputError, uid } from './tasks.js';
 import { localNow, zonedToUtc } from './time.js';
 import { liveActivitySync } from './native.js';
+import { addHabitFocus, listHabits } from './habits.js';
+import { habitState } from '../public/js/habits.js';
 
 const KEY = 'focus';
 
@@ -26,8 +28,9 @@ const cfgOf = (s) => ({
 const left = (st, now) => (st.status === 'running' ? Math.max(0, Math.ceil((st.ends_at - now) / 1000)) : st.remaining);
 const focusedSoFar = (st, now) => (st && st.phase === 'focus' && st.status !== 'ready' ? st.duration - left(st, now) : 0);
 
-/** State after the current phase is over (time up or skipped). */
+/** State after the current phase is over (time up or skipped). A habit's timer is one round without breaks. */
 function nextState(st, cfg, now) {
+  if (st.habit_id) return null;
   if (st.phase === 'focus') {
     const phase = st.round % cfg.every === 0 ? 'long' : 'short';
     const duration = cfg[phase];
@@ -39,9 +42,22 @@ function nextState(st, cfg, now) {
 
 async function logFocus(env, st, seconds, completed, now) {
   if (!completed && seconds < 60) return; // ignore fragments under a minute
+  if (st.habit_id) {
+    const h = await env.DB.prepare('SELECT name FROM habit_items WHERE id = ?').bind(st.habit_id).first();
+    await env.DB.prepare('INSERT INTO focus_log (habit_id, title, seconds, completed, ended_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(st.habit_id, h?.name || null, Math.round(seconds), completed ? 1 : 0, new Date(now).toISOString()).run();
+    return addHabitFocus(env, st.habit_id, seconds, completed, new Date(now));
+  }
   const t = st.task_id ? await env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first() : null;
   await env.DB.prepare('INSERT INTO focus_log (task_id, title, seconds, completed, ended_at) VALUES (?, ?, ?, ?, ?)')
     .bind(st.task_id || null, t?.title || null, Math.round(seconds), completed ? 1 : 0, new Date(now).toISOString()).run();
+}
+
+async function notifyHabit(env, deliver, st, h) {
+  if (!h) return;
+  const { done, left, streak } = habitState(h, localNow(env.TIMEZONE).date), unit = h.period === 'week' ? 'Wochen' : 'Tage';
+  const body = [`${Math.round(st.duration / 60)} Min. Fokus`, done ? (streak > 1 ? `${streak} ${unit} in Folge` : 'Ziel erreicht') : h.kind === 'focus' ? `noch ${Math.ceil(left)} Min.` : ''].filter(Boolean).join(' · ');
+  try { await deliver(env, { title: `${done ? '✅' : '🍅'} ${h.name}${done ? ' geschafft' : ''}`, body, tag: 'focus', path: '/#/habits' }); } catch (e) { console.error('focus notify', e); }
 }
 
 async function notifyPhase(env, deliver, prev, next) {
@@ -66,8 +82,8 @@ async function advanceIfDue(env, deliver, now = Date.now()) {
     if (!st || st.status !== 'running' || st.ends_at > now + 1500) return st;
     const next = nextState(st, cfgOf(await getUserSettings(env)), now);
     if (!(await cas(env, raw, next))) continue;
-    if (st.phase === 'focus') await logFocus(env, st, st.duration, true, now);
-    await Promise.all([notifyPhase(env, deliver, st, next), syncLive(env, next)]);
+    const habit = st.phase === 'focus' ? await logFocus(env, st, st.duration, true, now) : null;
+    await Promise.all([st.habit_id ? notifyHabit(env, deliver, st, habit) : notifyPhase(env, deliver, st, next), syncLive(env, next)]);
     return next;
   }
   return null;
@@ -87,12 +103,13 @@ export async function focusState(env) {
   const day = localNow(env.TIMEZONE).date;
   const since = zonedToUtc(day, '00:00', env.TIMEZONE).toISOString();
   const sum = 'SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log';
-  const [today, task, title] = await Promise.all([
+  const [today, task, title, habit] = await Promise.all([
     env.DB.prepare(`${sum} WHERE ended_at >= ?`).bind(since).first(),
     st?.task_id ? env.DB.prepare(`${sum} WHERE task_id = ?`).bind(st.task_id).first() : null,
     st?.task_id ? env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first() : null,
+    st?.habit_id ? env.DB.prepare('SELECT name FROM habit_items WHERE id = ?').bind(st.habit_id).first() : null,
   ]);
-  return { state: st, now: Date.now(), today, task, task_title: title?.title || null };
+  return { state: st, now: Date.now(), today, task, task_title: title?.title || habit?.name || null };
 }
 
 export async function focusAction(env, body = {}, deliver) {
@@ -106,22 +123,34 @@ export async function focusAction(env, body = {}, deliver) {
     taskId = body.task_id || null;
     if (taskId && !(await env.DB.prepare('SELECT 1 FROM tasks WHERE id = ?').bind(taskId).first())) throw new InputError('Aufgabe nicht gefunden');
   }
-  const mins = body.minutes != null ? Math.round(Number(body.minutes)) : null;
+  let mins = body.minutes != null ? Math.round(Number(body.minutes)) : null;
+  const habitId = action === 'start' && body.habit_id ? String(body.habit_id) : null;
+  if (habitId) {
+    const h = (await listHabits(env)).find((x) => x.id === habitId);
+    if (!h) throw new InputError('Habit nicht gefunden');
+    // what is still missing for a focus habit, otherwise the length set for it
+    const left = Math.ceil(habitState(h, localNow(env.TIMEZONE).date).left);
+    mins ??= Math.min(180, h.kind === 'focus' ? left || cfg.focus / 60 : h.focus_min || cfg.focus / 60);
+  }
   if (mins != null && !(mins >= 1 && mins <= 180)) throw new InputError('Dauer: 1–180 Minuten');
 
   for (let i = 0; i < 3; i++) {
     const { raw, st } = await read(env);
     let next = st;
     let partial = 0; // focus seconds to log as an unfinished round
-    const withTask = (s) => (taskId !== undefined ? { ...s, task_id: taskId } : s);
+    const withTask = (s) => (taskId !== undefined ? { ...s, task_id: taskId, habit_id: null } : s);
     if (action === 'start') {
-      if (st && st.status === 'ready' && !(mins && st.phase !== 'focus')) {
+      if (habitId) {
+        partial = focusedSoFar(st, now);
+        const duration = mins * 60;
+        next = { id: st?.id || uid(), task_id: null, habit_id: habitId, phase: 'focus', round: 1, duration, focus_len: duration, status: 'running', ends_at: now + duration * 1000, remaining: duration, started_at: now };
+      } else if (st && st.status === 'ready' && !(mins && st.phase !== 'focus')) {
         const duration = st.phase === 'focus' && mins ? mins * 60 : st.remaining;
         next = withTask({ ...st, duration, remaining: duration, status: 'running', ends_at: now + duration * 1000, started_at: now, ...(st.phase === 'focus' && mins ? { focus_len: mins * 60 } : {}) });
       } else {
         partial = focusedSoFar(st, now);
         const duration = mins ? mins * 60 : cfg.focus;
-        const round = !st ? 1 : st.phase === 'focus' ? st.round : st.phase === 'long' ? 1 : st.round + 1;
+        const round = !st || st.habit_id ? 1 : st.phase === 'focus' ? st.round : st.phase === 'long' ? 1 : st.round + 1;
         next = withTask({ id: st?.id || uid(), task_id: st?.task_id || null, phase: 'focus', round, duration, focus_len: duration, status: 'running', ends_at: now + duration * 1000, remaining: duration, started_at: now });
       }
     } else if (!st) {

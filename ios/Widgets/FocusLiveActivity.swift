@@ -174,16 +174,17 @@ struct FocusLockScreenView: View {
                 Art(state.icon, 38)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(state.headline).font(.system(size: 15.5, weight: .semibold)).lineLimit(2)
-                    Text(state.detail).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.white.opacity(0.66)).lineLimit(1)
+                    Text(state.detail).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.white.opacity(0.66))
+                        .lineLimit(1).minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading) // "Danach Runde 3 · bis 20:58" needs about 170 pt
                 FocusTimeText(state: state)
                     .font(.system(size: 37, weight: .light))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(width: 106, alignment: .trailing)
+                    .frame(width: 100, alignment: .trailing)
                     .opacity(state.status == "paused" ? 0.55 : 1)
             }
             RoundBar(state: state)

@@ -11,7 +11,7 @@ struct TaskAttributes: ActivityAttributes {
         var done: Bool
         var dl: String? = nil      // "noch 5 Tage"
         var urgent: Bool? = nil    // deadline today or over
-        var meta: String? = nil    // time · duration · list
+        var meta: String? = nil    // "17:00–17:15" (or time or duration) · list
         var badge: String? = nil   // the one fact next to the camera: "5 Tage", "22:30"
         var badgeDl: Bool? = nil   // … is it the deadline?
         var left: Int? = nil       // open tasks today, sent once the task is done
@@ -60,16 +60,22 @@ struct LiveTaskDoneIntent: LiveActivityIntent {
     }
 }
 
-/// "Lösen": removes the pin everywhere.
+/// "Lösen": releases this task, other pinned tasks stay.
 struct LiveTaskUnpinIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Aufgabe vom Sperrbildschirm lösen"
     static var isDiscoverable: Bool = false
 
+    @Parameter(title: "Aufgabe")
+    var taskId: String
+
+    init() {}
+    init(taskId: String) { self.taskId = taskId }
+
     func perform() async throws -> some IntentResult {
-        for activity in Activity<TaskAttributes>.activities {
+        for activity in Activity<TaskAttributes>.activities where activity.attributes.taskId == taskId {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
-        _ = try await API.request("/native/live-task", method: "POST", body: ["task_id": NSNull()])
+        _ = try await API.request("/native/live-task", method: "POST", body: ["task_id": taskId, "on": false])
         return .result()
     }
 }

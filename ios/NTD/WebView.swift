@@ -39,6 +39,9 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         config.applicationNameForUserAgent = "NTDApp/\(version) Mobile/15E148 Safari/604.1"
         let controller = WKUserContentController()
         config.userContentController = controller
+        if HealthSync.available { // the web app then offers „Health verbinden“
+            controller.addUserScript(WKUserScript(source: "window.ntdHealth = true", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         controller.add(WeakScriptHandler(self), name: "ntd")
@@ -120,6 +123,18 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         return String(arr.dropFirst().dropLast())
     }
 
+    /// New values on the server that did not come from the page itself.
+    func refresh() {
+        guard loaded else { return }
+        run("window.ntdNative && window.ntdNative.refresh && window.ntdNative.refresh()")
+    }
+
+    private func connectHealth() async {
+        var answer = "{ok: true}"
+        do { try await HealthSync.shared.connect() } catch { answer = "{ok: false, error: \(Self.jsString(error.localizedDescription))}" }
+        run("window.ntdNative && window.ntdNative.health && window.ntdNative.health(\(answer))")
+    }
+
     private func reauth() {
         started = false
         start()
@@ -155,6 +170,8 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             reauth()
         case "notificationSettings":
             if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+        case "health":
+            Task { await connectHealth() }
         case "requestNotifications":
             AppDelegate.requestNotifications()
         default:

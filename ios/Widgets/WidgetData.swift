@@ -11,12 +11,19 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var evening: Bool
     var overdue: Bool
     var deadline: Bool
-    var top: Bool? = nil       // in today's top 3
+    var top: Bool? = nil       // in today's „Top 2“
     var dl: String? = nil      // deadline in a list row: "Deadline heute", "überfällig", "morgen", "5 Tage"
     var dl_long: String? = nil // … where there is room: "noch 5 Tage"
     var dl_urgent: Bool? = nil
+    var moved: Int? = nil      // postponed again and again: 1 = 5 times or more, 2 = 10 times or more
     var dur: String? = nil     // "30 Min."
+    var end: String? = nil     // "17:15", only with a time and a duration
     var list: String? = nil    // list name, nil for the inbox
+
+    /// "17:00–17:15", without a duration "17:00".
+    var span: String? { time.map { t in end.map { "\(t)–\($0)" } ?? t } }
+    /// Time or, without one, the duration.
+    var when: String? { span ?? dur }
 }
 
 /// A calendar event of today (local times, already cut to the day by the server).
@@ -39,7 +46,8 @@ struct WidgetFocus: Codable, Hashable {
     var remaining: Int
     var duration: Int
     var round: Int
-    var task_title: String?
+    var task_title: String?      // or the name of the habit
+    var habit_id: String? = nil
 }
 
 struct WidgetData: Codable {
@@ -52,6 +60,10 @@ struct WidgetData: Codable {
     var every: Int
     var focus_min: Int? = nil          // default length of a focus round
     var focus_today: FocusToday? = nil // focus time logged today
+    var top_name: String? = nil        // „Top 2“, see TOP_NAME in public/js/rules.js
+    var habits: [WidgetHabit]? = nil   // see HabitWidget.swift
+    var habits_next: [WidgetHabit]? = nil
+    var habit_chart: HabitChart? = nil
 }
 
 struct FocusToday: Codable, Hashable {
@@ -101,7 +113,7 @@ enum WidgetStore {
     static var sample: WidgetData {
         WidgetData(today: DayClock.dayString(Date()), tasks: [
             WidgetTask(id: "1", title: "Angebot für den Umbau prüfen", time: nil, priority: 1, evening: false, overdue: false, deadline: true, top: true, dl: "Deadline heute", dl_long: "Deadline heute", dl_urgent: true, dur: "1 Std.", list: "Arbeit"),
-            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: "22:30", priority: 2, evening: false, overdue: false, deadline: false, top: true, list: "Arbeit"),
+            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: "22:30", priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: "23:15", list: "Arbeit"),
             WidgetTask(id: "3", title: "Steuererklärung abschicken", time: nil, priority: 3, evening: false, overdue: false, deadline: false, top: true, dl: "5 Tage", dl_long: "noch 5 Tage", dl_urgent: false, dur: "30 Min.", list: "Privat"),
             WidgetTask(id: "4", title: "Zahnarzt anrufen", time: "23:15", priority: 4, evening: false, overdue: false, deadline: false),
             WidgetTask(id: "5", title: "Einkaufsliste schreiben", time: "23:40", priority: 4, evening: false, overdue: false, deadline: false),
@@ -110,7 +122,22 @@ enum WidgetStore {
         ], events: [
             WidgetEvent(id: "a", title: "Geburtstag Oma", all_day: true, color: "#0b8043", dark_ink: false),
             WidgetEvent(id: "b", title: "Teamrunde", start: "23:00", end: "23:45", all_day: false, color: "#e67c73", dark_ink: true),
-        ], open: 7, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2))
+        ], open: 7, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2), habits: sampleHabits, habit_chart: sampleChart)
+    }
+
+    static let sampleHabits = [
+        WidgetHabit(id: "h1", name: "Schritte", icon: "shoe", color: "#2fa858", kind: "number", p: 0.86, done: false, sub: "noch 1.100"),
+        WidgetHabit(id: "h2", name: "AG1", icon: "drink", color: "#e0821f", kind: "check", p: 1, done: true, sub: "erledigt 09:04", flip: HabitFace(p: 0, done: false, sub: "offen")),
+        WidgetHabit(id: "h3", name: "Lesen", icon: "reader", color: "#4a8cf7", kind: "check", focus_min: 10, p: 0, done: false, sub: "10 Min. Fokus", flip: HabitFace(p: 1, done: true, sub: "erledigt")),
+        WidgetHabit(id: "h4", name: "Laufen", icon: "dumbbell", color: "#2fa858", kind: "check", p: 0.5, done: false, sub: "Woche: 1/2", flip: HabitFace(p: 1, done: true, sub: "Woche: 2/2")),
+    ]
+
+    static var sampleChart: HabitChart {
+        let heights = [0.78, 0.61, 0.87, 1, 0.91, 0.96, 0.75]
+        let names = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]
+        let day = DayClock.calendar.component(.weekday, from: Date()) - 1
+        return HabitChart(name: "Schritte", icon: "shoe", color: "#2fa858", dots: false, value: "6.900", goal: "von 8.000", streak: "4 Tage", line: 0.87,
+                          bars: heights.enumerated().map { i, v in HabitChart.Bar(label: names[(day + i + 1) % 7], v: v, done: v >= 0.87, now: i == 6, off: false) })
     }
 }
 
@@ -254,7 +281,7 @@ extension WidgetData {
         return PlanItem(id: t.id, time: nil, start: 0, end: 0, kind: .task(t))
     }
 
-    /// Next entries for the lock screen: with a time first, then the top 3 and the rest.
+    /// Next entries for the lock screen: with a time first, then the top tasks and the rest.
     func upcoming(at now: Int, limit: Int) -> [PlanItem] {
         let timedItems = timed(at: now, withTops: true).filter { $0.start > now - 60 || !$0.isTask }
         let rest = tasks.filter { t in !timedItems.contains { $0.id == t.id } }

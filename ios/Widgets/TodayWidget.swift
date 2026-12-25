@@ -84,7 +84,7 @@ struct TodayWidgetView: View {
             Spacer(minLength: 4)
             if let d = entry.data, let n = d.next(at: d.now(entry.date)) {
                 Text(nextLabel(n, now: d.now(entry.date)))
-                    .font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.bottom, 5)
                 switch n.kind {
                 case .event(let e):
@@ -107,10 +107,11 @@ struct TodayWidgetView: View {
 
     private func nextLabel(_ n: PlanItem, now: Int) -> String {
         if case .event(let e) = n.kind, n.start <= now { return "Jetzt · bis \(e.end ?? "")" }
+        if case .task(let t) = n.kind, t.end != nil, let span = t.span { return "Als Nächstes · \(span)" }
         return n.time.map { "Als Nächstes · \($0)" } ?? "Als Nächstes"
     }
 
-    // MARK: medium – top 3 with details
+    // MARK: medium – the next tasks with details, top ones first
 
     private var medium: some View {
         HStack(spacing: 12) {
@@ -147,10 +148,11 @@ struct TodayWidgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(d.tasks.prefix(n)) { t in
                 HStack(alignment: .top, spacing: 7) {
+                    MovedMark(task: t)
                     TickButton(task: t, size: 18)
                     Link(destination: URL(string: "ntd://task/\(t.id)")!) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(t.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1)
+                            Text(t.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
                             details(t)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,13 +164,13 @@ struct TodayWidgetView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .card(d.tops.isEmpty ? look.card : look.topCard)
+        .card(d.tasks.prefix(n).allSatisfy { $0.top == true } ? look.topCard : look.card)
     }
 
     /// 🎯 noch 5 Tage · 1 Std. · Liste
     private func details(_ t: WidgetTask) -> some View {
         let dl = t.dl_long ?? t.dl
-        let rest = [t.overdue && dl == nil ? "überfällig" : nil, t.time, t.dur, t.list].compactMap { $0 }.joined(separator: " · ")
+        let rest = [t.overdue && dl == nil ? "überfällig" : nil, t.when, t.list].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 3) {
             if let dl { DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 11.5).fixedSize() }
             Text(dl != nil && !rest.isEmpty ? "· " + rest : rest)
@@ -179,10 +181,10 @@ struct TodayWidgetView: View {
         .frame(height: 15)
     }
 
-    // MARK: large – top 3 and plan of the day
+    // MARK: large – top tasks and plan of the day
 
     private var large: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
                 Leaf(day: today, size: 34)
                 VStack(alignment: .leading, spacing: 0) {
@@ -201,7 +203,7 @@ struct TodayWidgetView: View {
             if let d = entry.data {
                 if !d.tops.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
-                        CardTitle(icon: "pin", title: "Top 3").padding(.bottom, 2)
+                        CardTitle(icon: "pin", title: d.top_name ?? "Top 2").padding(.bottom, 2)
                         ForEach(d.tops) { TaskLine(task: $0).frame(minHeight: 22) }
                     }
                     .padding(.horizontal, 10)
@@ -210,7 +212,6 @@ struct TodayWidgetView: View {
                 }
                 planCard(d)
             }
-            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -237,7 +238,7 @@ struct TodayWidgetView: View {
                             }
                         }
                         if let note = all.isEmpty ? (cut.moreFree > 0 ? "+ \(cut.moreFree) weitere" : nil) : cut.note {
-                            Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, all.isEmpty ? 27 : 42)
+                            Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, all.isEmpty ? 27 : 45)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -300,7 +301,7 @@ struct TodayWidget: Widget {
             Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Heute")
-        .description("Top 3, Tagesplan und was als Nächstes ansteht, direkt abhaken.")
+        .description("Das Wichtigste, Tagesplan und was als Nächstes ansteht, direkt abhaken.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
         .contentMarginsDisabled()
     }

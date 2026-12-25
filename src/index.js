@@ -2,7 +2,9 @@ import { OAuthProvider, AuthorizationError, CimdFetchError } from '@cloudflare/w
 import { handleApi } from './api.js';
 import { handleAuth, getSession, devLogin } from './auth.js';
 import { handleMcp } from './mcp.js';
-import { handleLocationHook, runDueNotifications, deliver } from './notify.js';
+import { handleLocationHook, runDueNotifications, deliver, log } from './notify.js';
+import { habitCron } from './habits.js';
+import { healthCron, bedCron } from './health.js';
 import { maybeAnnounceWrapped } from './stats.js';
 import { focusCron } from './focus.js';
 import { handleNativeAuth, handleNativeApi, nativeDevice, liveTaskCron, badgeSync } from './native.js';
@@ -156,6 +158,9 @@ export default {
     ctx.waitUntil(maybeAnnounceWrapped(env, deliver).catch((e) => console.error('wrapped', e)));
     ctx.waitUntil(liveTaskCron(env).catch((e) => console.error('live task', e)));
     ctx.waitUntil(badgeSync(env).catch((e) => console.error('badge', e)));
+    ctx.waitUntil(habitCron(env, deliver, log).catch((e) => console.error('habits', e)));
+    ctx.waitUntil(healthCron(env, (e) => nativeRefreshWidgets(e, { health: 1 })).catch((e) => console.error('health', e)));
+    ctx.waitUntil(bedCron(env, deliver, log).catch((e) => console.error('bed', e)));
     ctx.waitUntil(focusCron(env, deliver).catch((e) => console.error('focus', e)));
   },
 };

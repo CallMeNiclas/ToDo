@@ -45,6 +45,10 @@
 	<array>
 		<string>todo.hinske-niclas.workers.dev</string>
 	</array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>NTD's zeigt deinen Schlaf als Habit und gleicht abends deine Schritte ab. Gelesen werden nur Schlaf und Schritte.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>NTD's schreibt nichts in Health.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Für die Spracheingabe von Aufgaben.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -65,6 +65,7 @@ enum FocusSync {
             await activity.update(ActivityContent(state: next, staleDate: nil))
         }
         WidgetCenter.shared.reloadTimelines(ofKind: "NTDFocus")
+        WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
     }
 }
 
@@ -79,16 +80,21 @@ struct FocusActionIntent: LiveActivityIntent {
     @Parameter(title: "Aufgabe")
     var taskId: String?
 
+    @Parameter(title: "Habit")
+    var habitId: String?
+
     init() {}
-    init(action: String, taskId: String? = nil) {
+    init(action: String, taskId: String? = nil, habitId: String? = nil) {
         self.action = action
         self.taskId = taskId
+        self.habitId = habitId
     }
 
     func perform() async throws -> some IntentResult {
-        if taskId == nil { await Self.optimistic(action) } // with a task a new round starts: wait for the server
+        if taskId == nil && habitId == nil { await Self.optimistic(action) } // with a task or habit a new round starts: wait for the server
         var body: [String: Any] = ["action": action]
         if let taskId, !taskId.isEmpty { body["task_id"] = taskId }
+        if let habitId { body["habit_id"] = habitId }
         do {
             let response = try await API.json("/focus", method: "POST", body: body)
             await FocusSync.apply(response)

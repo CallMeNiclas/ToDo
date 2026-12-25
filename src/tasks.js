@@ -4,6 +4,7 @@
 // "Jederzeit" in 12/2026: the column stays, but is always 0; when="someday" is accepted and means "anytime".
 import { zonedToUtc, localNow, nextOccurrence } from './time.js';
 import { cancelEmergency } from './pushover.js';
+import { logCreate, logMove } from './history.js';
 
 export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 export class InputError extends Error {}
@@ -53,7 +54,7 @@ const SETTING_RULES = {
   auto_break: (v) => v === '0' || v === '1',
   focus_shortcut: (v) => v.length <= 60,
   push_channel: (v) => ['auto', 'both', 'pushover'].includes(v),
-  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'top', 'lock', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus'].includes(k))),
+  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'top', 'lock', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus', 'history'].includes(k))),
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();
@@ -97,6 +98,7 @@ export function rowToTask(r) {
     place_id: r.place_id,
     place_event: r.place_event,
     sort: r.sort,
+    postponed: r.postponed || 0,
     completed_at: r.completed_at,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -287,7 +289,8 @@ export async function completionsSince(env, isoUtc) {
 }
 
 // ---------- task mutations ----------
-export async function createTask(env, input) {
+/** who = nic | claude, for the history */
+export async function createTask(env, input, who = 'nic') {
   if (!input || !String(input.title || '').trim()) throw new InputError('Titel fehlt');
   const clientId = typeof input.id === 'string' && /^[a-f0-9]{16}$/.test(input.id) ? input.id : null;
   if (clientId) {
@@ -303,12 +306,13 @@ export async function createTask(env, input) {
   const cols = { id, sort: max.s, ...c };
   const keys = Object.keys(cols);
   await env.DB.prepare(`INSERT INTO tasks (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => cols[k])).run();
+  if (!cols.parent_id) await logCreate(env, id, who).catch((e) => console.error('history', e));
   const task = await getTask(env, id);
   await scheduleNotifications(env, task);
   return task;
 }
 
-export async function updateTask(env, id, input) {
+export async function updateTask(env, id, input, who = 'nic') {
   const existing = await getTask(env, id);
   if (!existing) throw new InputError('Aufgabe nicht gefunden: ' + id);
   const c = await toColumns(env, input, existing);
@@ -318,6 +322,7 @@ export async function updateTask(env, id, input) {
     const stmts = [env.DB.prepare(`UPDATE tasks SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => c[k]), id)];
     if (c.project_id && c.project_id !== existing.project_id) stmts.push(env.DB.prepare('UPDATE tasks SET project_id = ? WHERE parent_id = ?').bind(c.project_id, id));
     await env.DB.batch(stmts);
+    if (c.due_date && !existing.recurrence && !c.recurrence) await logMove(env, existing, c.due_date, c.priority ?? existing.priority, who).catch((e) => console.error('history', e));
   }
   const task = await getTask(env, id);
   await scheduleNotifications(env, task);
@@ -389,6 +394,7 @@ export async function deleteTask(env, id) {
     env.DB.prepare('DELETE FROM tasks WHERE parent_id = ?').bind(id),
     env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(id),
   ]);
+  await env.DB.prepare('DELETE FROM task_log WHERE task_id = ?').bind(id).run().catch(() => {});
   await cancelEmergency(env, id);
   return { deleted: id };
 }

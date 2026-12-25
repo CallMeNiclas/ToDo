@@ -481,7 +481,7 @@ struct FocusWidgetView: View {
 
     private var mediumIdle: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if entry.suggestion?.top == true { label("pin", "Aus deinen Top 3") }
+            if entry.suggestion?.top == true { label("pin", "Wichtig für heute") }
             else { label(entry.suggestion == nil ? "focus" : "clip", entry.suggestion == nil ? "Fokus" : "Vorschlag") }
             Text(entry.suggestion?.title ?? "Bereit für eine Runde?")
                 .font(.system(size: 16, weight: .semibold))
@@ -506,7 +506,7 @@ struct FocusWidgetView: View {
         if let dl = t.dl_long ?? t.dl {
             DeadlineTag(text: dl, urgent: t.dl_urgent == true, size: 12)
         } else {
-            let text = [t.time, t.dur, t.list].compactMap { $0 }.joined(separator: " · ")
+            let text = [t.when, t.list].compactMap { $0 }.joined(separator: " · ")
             if !text.isEmpty { Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(FW.dim).lineLimit(1) }
         }
     }

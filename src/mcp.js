@@ -2,8 +2,11 @@
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { touchLiveTask } from './native.js';
+import { touchLiveTask, nativeRefreshWidgets } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
+import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
+import { taskHistory } from './history.js';
+import { isAnytime, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -37,19 +40,21 @@ const TOOLS = [
   { name: 'get_overview', description: 'Überblick für heute: Heute, Heute Abend, überfällig, Deadlines der nächsten 7 Tage, Termine aus Google Kalender. Guter Startpunkt.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   {
     name: 'find_tasks',
-    description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime (ohne Datum), inbox, overdue, all.',
+    description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime (Jederzeit: ohne Datum oder mit Label „jederzeit“, ohne Inbox), inbox, overdue, all.',
     inputSchema: {
       type: 'object',
       properties: {
         view: { type: 'string', enum: ['today', 'evening', 'upcoming', 'anytime', 'inbox', 'overdue', 'all'] },
         project: { type: 'string', description: 'Projekt oder Bereich (ID/Name/Pfad), Bereiche schließen ihre Projekte ein' },
         label: { type: 'string' }, priority: { type: 'integer' }, search: { type: 'string' },
+        min_postponed: { type: 'integer', description: 'Nur einmalige Aufgaben, die mindestens so oft verschoben wurden' },
         from_date: { type: 'string' }, to_date: { type: 'string' }, limit: { type: 'integer', default: 100 },
       },
     },
     annotations: { readOnlyHint: true },
   },
   { name: 'get_task', description: 'Eine Aufgabe inkl. Notizen und Checkliste.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
+  { name: 'get_task_history', description: 'Historie einer Aufgabe: wer sie wann angelegt hat (Nic oder Claude), wie oft und von wem sie verschoben wurde (altes → neues Datum). Gezählt wird bei einmaligen Aufgaben jeder Wechsel auf ein späteres Datum; ab 5 wird sie automatisch P2, ab 10 P1. Geht auch für erledigte Aufgaben.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
   {
     name: 'add_tasks',
     description: 'Aufgaben anlegen. checklist: Liste von Checklistenpunkten (Texte).',
@@ -77,6 +82,35 @@ const TOOLS = [
   },
   { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
   { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Dazu Fokuszeit (Pomodoro) in Minuten. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines, Fokuszeit.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
+  { name: 'get_habits', description: 'Habits mit Stand heute bzw. diese Woche, Ziel und Serie. Habits sind keine Aufgaben. Arten: check (abhaken), number (Tagesstand, z. B. Schritte), focus (Fokuszeit in Minuten), sleep (letzte Nacht aus Apple Health).', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'log_habit', description: 'Habit eintragen: abhaken (value 1, zurücknehmen 0), Tagesstand setzen (ganzer Stand des Tages, nicht der Zuwachs) oder Fokus-Minuten setzen. Ohne date gilt heute.', inputSchema: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, value: { type: 'number', default: 1 }, date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['habit'] } },
+  {
+    name: 'manage_habit',
+    description: 'Habit anlegen, ändern oder löschen. Vor dem Anlegen mit get_habits prüfen, ob es ihn schon gibt. Ein neues Ziel gilt ab heute, alte Tage behalten ihres. Art und Rhythmus stehen fest, sobald es Einträge gibt. Löschen nur auf ausdrücklichen Wunsch.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'update', 'delete'] },
+        habit: { type: 'string', description: 'ID oder Name (bei update und delete)' },
+        name: { type: 'string', description: 'Name, bei update der neue Name' },
+        kind: { type: 'string', enum: ['check', 'number', 'focus'], description: 'check = abhaken (Standard), number = Zahl eintragen (z. B. Schritte), focus = Fokuszeit in Minuten' },
+        period: { type: 'string', enum: ['day', 'week'], description: 'täglich (Standard) oder wöchentlich' },
+        goal: { type: 'number', description: 'Ziel je Tag bzw. Woche: check wöchentlich 1–7 (Mal pro Woche), number = Zahl (0 = nur notieren, z. B. Gewicht), focus = Minuten, Schlaf = Minuten für Mo–Fr. Bei check täglich weglassen.' },
+        goal_weekend: { type: 'integer', description: 'Nur Schlaf: Ziel in Minuten für Sa und So' },
+        wake: { type: 'string', description: 'Nur Schlaf: Aufstehen Mo–Fr (HH:MM), daraus und aus dem Ziel ergibt sich die Bettzeit' },
+        wake_weekend: { type: 'string', description: 'Nur Schlaf: Aufstehen Sa und So (HH:MM)' },
+        unit: { type: 'string', description: 'Einheit bei number, z. B. "Schritte", "kg", "ml"' },
+        category: { type: 'string', description: 'z. B. Bewegung, Supplements, Kopf oder eine eigene' },
+        reminders: { type: 'array', items: { type: 'string' }, description: 'Uhrzeiten HH:MM (mehrere möglich, ersetzt bisherige). Erinnert wird nur, solange das Ziel offen ist.' },
+        days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: feste Wochentage (1 = Montag), leer = egal, an welchen. Nur an diesen Tagen steht er in „Heute“ und wird erinnert. Bei check das Ziel (goal) auf die Anzahl der Tage setzen, z. B. Mo–Fr = 5' },
+        focus_min: { type: ['integer', 'null'], description: 'Fokus-Timer in Minuten für check und number, null = ohne' },
+        show_in_today: { type: 'boolean', description: 'In „Heute“ zeigen (Standard ja)' },
+        show_in_widget: { type: 'boolean', description: 'Oben im iPhone-Widget „Heute“ zeigen (Standard ja)' },
+        icon: { type: 'string', enum: HABIT_ICONS, description: 'Sonst passend zum Namen gewählt' },
+      },
+      required: ['action'],
+    },
+  },
   { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'add_place', description: 'Ort anlegen (iPhone-Kurzbefehl-Automation nötig, siehe App-Einstellungen).', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
 ];
@@ -143,6 +177,7 @@ function view(c, t, all) {
   if (t.deadline) out.deadline = t.deadline;
   if (t.duration_min) out.duration_min = t.duration_min;
   if (t.recurrence) out.recurrence = t.recurrence;
+  else if (t.postponed) out.postponed = t.postponed;
   if (t.labels.length) out.labels = t.labels;
   if (t.reminders.length) out.reminders = t.reminders;
   if (t.notes) out.notes = t.notes.length > 300 ? t.notes.slice(0, 300) + '…' : t.notes;
@@ -164,12 +199,18 @@ async function calendar(env, from, toInclusive) {
     return { error: e instanceof GoogleNotConnected ? 'Google Kalender nicht verbunden' : e.message };
   }
 }
+function findHabit(list, ref) {
+  const q = String(ref || '').trim().toLowerCase();
+  const h = list.find((x) => x.id === ref) || list.find((x) => x.name.toLowerCase() === q);
+  if (!h) throw new T.InputError(`Habit "${ref || ''}" nicht gefunden. Vorhanden: ${list.map((x) => x.name).join(', ') || 'keine'}`);
+  return h;
+}
 function subtree(c, id) {
   return new Set([id, ...c.projects.filter((p) => p.parent_id === id).map((p) => p.id)]);
 }
 
 // ---------- tools ----------
-async function callTool(env, name, a = {}) {
+export async function callTool(env, name, a = {}) {
   const c = await ctx(env);
   const top = (list) => list.filter((t) => !t.parent_id);
   switch (name) {
@@ -186,6 +227,7 @@ async function callTool(env, name, a = {}) {
         deadlines_next_7_days: open.filter((t) => t.deadline && t.deadline <= addDays(c.today, 7)).sort((x, y) => x.deadline.localeCompare(y.deadline)).map((t) => view(c, t, all)),
         inbox_count: open.filter((t) => t.project_id === 'inbox' && !t.due_date).length,
         calendar_today: await calendar(env, c.today, c.today),
+        habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)),
       };
     }
     case 'find_tasks': {
@@ -199,9 +241,10 @@ async function callTool(env, name, a = {}) {
       if (v === 'overdue') list = list.filter((t) => t.due_date && t.due_date < c.today);
       if (v === 'someday') list = list.filter((t) => t.someday);
       if (v === 'inbox') list = list.filter((t) => t.project_id === 'inbox' && !t.due_date);
-      if (v === 'anytime') list = list.filter((t) => t.project_id !== 'inbox');
+      if (v === 'anytime') list = list.filter(isAnytime);
       if (a.project) { const ids = subtree(c, resolveProject(c, a.project)); list = list.filter((t) => ids.has(t.project_id)); }
       if (a.label) list = list.filter((t) => t.labels.some((l) => l.toLowerCase() === a.label.replace(/^[@#]/, '').toLowerCase()));
+      if (a.min_postponed) list = list.filter((t) => !t.recurrence && t.postponed >= a.min_postponed);
       if (a.priority) list = list.filter((t) => t.priority === a.priority);
       if (a.from_date) list = list.filter((t) => t.due_date && t.due_date >= a.from_date);
       if (a.to_date) list = list.filter((t) => t.due_date && t.due_date <= a.to_date);
@@ -214,11 +257,22 @@ async function callTool(env, name, a = {}) {
       const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE parent_id = ? ORDER BY sort, created_at').bind(t.id).all();
       return { ...view(c, t), notes: t.notes, checklist: results.map(T.rowToTask).map((s) => ({ id: s.id, title: s.title, done: !!s.completed_at })) };
     }
+    case 'get_task_history': {
+      const t = await T.getTask(env, a.id);
+      if (!t) throw new T.InputError('Aufgabe nicht gefunden');
+      const h = await taskHistory(env, t), WHO = { nic: 'Nic', claude: 'Claude', auto: 'automatisch' };
+      const local = (iso) => { const n = localNow(env.TIMEZONE, new Date(iso)); return `${n.date} ${n.time}`; };
+      return {
+        id: h.id, title: h.title, created_at: local(h.created_at), created_by: WHO[h.created_by] || 'unbekannt (vor dem 24.12.2026 angelegt)', postponed: h.recurring ? undefined : h.postponed,
+        completed_at: h.completed_at ? local(h.completed_at) : undefined,
+        events: h.events.map((e) => ({ at: local(e.at), by: WHO[e.who], what: e.kind === 'move' ? 'verschoben' : 'Priorität geändert', from: e.kind === 'prio' ? 'P' + e.from : e.from, to: e.kind === 'prio' ? 'P' + e.to : e.to })),
+      };
+    }
     case 'add_tasks': {
       const created = [], failures = [];
       for (const [i, item] of (a.tasks || []).entries()) {
         try {
-          const t = await T.createTask(env, toInput(c, item));
+          const t = await T.createTask(env, toInput(c, item), 'claude');
           const out = view(c, t);
           for (const cl of item.checklist || []) await T.createTask(env, { title: String(cl), parent_id: t.id });
           if (item.checklist?.length) out.checklist = item.checklist.length;
@@ -235,7 +289,7 @@ async function callTool(env, name, a = {}) {
       for (const item of a.tasks || []) {
         try {
           const existing = await T.getTask(env, item.id);
-          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing))));
+          updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing), 'claude')));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id: item.id, error: e.message });
@@ -295,6 +349,35 @@ async function callTool(env, name, a = {}) {
       if (a.month) out.wrapped = await getWrapped(env, a.month);
       return out;
     }
+    case 'get_habits':
+      return { today: c.today, habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)) };
+    case 'log_habit': {
+      const h = findHabit(await listHabits(env, c.today), a.habit);
+      if (h.kind === 'sleep') throw new T.InputError('Schlaf kommt aus Apple Health und wird nicht eingetragen');
+      if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
+      const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
+      await nativeRefreshWidgets(env);
+      return habitView(logged, c.today);
+    }
+    case 'manage_habit': {
+      const list = await listHabits(env, c.today);
+      let { action, habit, reminders, show_in_today: inToday, show_in_widget: widget, ...input } = a;
+      if (reminders !== undefined) input.times = reminders;
+      if (inToday !== undefined) input.in_today = inToday;
+      const { goal_weekend: goalWe, wake, wake_weekend: wakeWe, ...rest } = input;
+      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe || widget !== undefined) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }), ...(widget !== undefined && { widget }) } }) };
+      if (input.category) [input.category, input.color] = habitCategory(input.category, list);
+      if (action === 'create') {
+        if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);
+        const made = await createHabit(env, input);
+        await nativeRefreshWidgets(env);
+        return habitView(made, c.today);
+      }
+      const h = findHabit(list, habit);
+      if (action === 'update') { const now = await updateHabit(env, h.id, input); await nativeRefreshWidgets(env); return habitView(now, c.today); }
+      if (action === 'delete') { await deleteHabit(env, h.id); await nativeRefreshWidgets(env); return { deleted: h.name }; }
+      throw new T.InputError('Unbekannte action');
+    }
     case 'list_places':
       return { places: c.places.map((p) => ({ id: p.id, name: p.name })) };
     case 'add_place':
@@ -317,7 +400,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (alles ohne Datum); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. „Top 2“ oben in Heute = heutige und überfällige Deadlines, dann P1 von heute. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben.",
       });
     case 'ping':
       return result({});
