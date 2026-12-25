@@ -105,6 +105,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
   - Ziel jederzeit änderbar, alte Tage behalten ihres (`goals` = [{from, goal}]). Ziel 0 = nur notieren (z. B. Gewicht): Linie statt Balken, in der Woche zählt der letzte Eintrag
   - Erinnern mehrmals am Tag, nur solange offen; mehr als 30 Min. zu spät verfällt. „Später“ = in einer Stunde. Wochentage nur bei wöchentlichen Habits
   - Knöpfe in der Mitteilung (`HABIT_CHECK`/`HABIT_NUMBER`/`HABIT_FOCUS` in `ios/NTD/AppDelegate.swift`): Erledigt, Stand eintragen (Text), Fokus starten, Später
+  - Stand eintragen (`openHabitLog`): auf Touch-Geräten öffnet die Tastatur erst beim Tippen ins Feld, am PC steht der Cursor sofort drin. Alle Blätter (`.scrim`) rutschen per `--kb` über die Tastatur
   - Fokus für einen Habit = eine Runde ohne Pause; Abhak-Habits werden nur bei vollem Timer erledigt
   - Habits zählen nicht als erledigte Aufgaben und nicht in der Zahl am App-Icon
   - Vorschläge aus Aufgaben: Wiederholung täglich/wöchentlich, gleiche Aufgabe ≥ 3× in 14 Tagen angelegt, ≥ 3× verschoben (`tasks.postponed`); „Nein danke“ gilt dauerhaft

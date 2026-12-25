@@ -1848,7 +1848,7 @@ function openHabitLog(h, day = S.today) {
   const cur = h.log[day]?.[0] || 0, goal = h.period === 'day' ? goalOn(h, day) : 0, unit = habUnit(h) || (h.kind === 'number' ? h.unit : '');
   const step = goal ? [500, 250, 100, 50, 25, 10, 5, 2, 1].find((x) => x <= goal / 12) || 0 : 0; // 8.000 → + 500 / 1.000 / 2.000
   const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${esc(h.name)}</b><small>${day === S.today ? 'Heute' : esc(relShort(day))}${goal ? ` · Ziel ${nfd(goal)}` : ''}</small></div></div>
-    <div class="hl-in"><input id="hl-v" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="${cur ? nfd(cur) : '0'}" aria-label="${esc(h.name)}: Stand">${unit ? `<span>${esc(unit)}</span>` : ''}</div>
+    <label class="hl-in"><input id="hl-v" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="${cur ? nfd(cur) : '0'}" aria-label="${esc(h.name)}: Stand">${unit ? `<span>${esc(unit)}</span>` : ''}</label>
     <div class="hl-note" id="hl-n"></div>
     ${step ? `<div class="hl-add">${[1, 2, 4].map((k) => `<button class="c-chip" data-plus="${k * step}">+ ${nfd(k * step)}</button>`).join('')}${cur < goal ? '<button class="c-chip" data-goal>Ziel erreicht</button>' : ''}</div>` : ''}
     <div class="hl-foot">${cur ? '<button class="btn danger" data-clear>Löschen</button>' : '<button class="btn" data-close>Abbrechen</button>'}<button class="btn blue" data-ok>Sichern</button></div>`, { wide: true });
@@ -1871,7 +1871,8 @@ function openHabitLog(h, day = S.today) {
     if (e.target.closest('[data-ok]')) save();
   });
   draw();
-  inp.focus();
+  // touch: the keyboard only comes up when the field is tapped, so the sheet and its "+ 1.000" buttons are visible first
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) inp.focus();
 }
 /** The seven days of a week, to correct entries of a weekly habit. */
 function openHabitWeek(h, start) {
