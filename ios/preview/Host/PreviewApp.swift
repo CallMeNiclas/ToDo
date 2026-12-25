@@ -302,6 +302,8 @@ struct Gallery: View {
             .frame(width: w ?? size(f).width, height: h ?? size(f).height)
             .background { if page.contains("glas") { Color.black.opacity(0.35) } else { FocusWidgetBackground(isBreak: s.map { !$0.isWork } ?? false) } }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("widget")
     }
 
     /// Height is printed on top: iOS cuts a Live Activity off at 160 pt.
