@@ -1786,8 +1786,8 @@ const nfd = (n) => Number(n).toLocaleString('de-DE', { maximumFractionDigits: 2 
 const goalShort = (h, g) => (h.kind === 'check' ? `${g}×` : g >= 1000 ? nfd(Math.round(g / 100) / 10) + 'k' : nfd(g));
 const streakText = (h, n) => `${n} ${h.period === 'week' ? (n === 1 ? 'Woche' : 'Wochen') : n === 1 ? 'Tag' : 'Tage'}`;
 const habRuns = (h) => S.focus?.habit_id === h.id;
-/** In the „Heute“ card: daily ones; weekly ones until the week's goal was reached on an earlier day, with fixed weekdays from the first of them on. */
-const todayHabits = () => [...S.habits.filter((h) => h.kind !== 'sleep'), ...S.habits.filter((h) => h.kind === 'sleep')].filter((h) => { if (!h.in_today) return false; if (h.period === 'day') return true; const s = hst(h); return s.dayValue > 0 || (!s.done && (!h.days.length || isoWeekday(S.today) >= h.days[0])); });
+/** In the „Heute“ card: daily ones; weekly ones until the week's goal was reached on an earlier day, with fixed weekdays only on these. */
+const todayHabits = () => [...S.habits.filter((h) => h.kind !== 'sleep'), ...S.habits.filter((h) => h.kind === 'sleep')].filter((h) => { if (!h.in_today) return false; if (h.period === 'day') return true; const s = hst(h); return s.dayValue > 0 || (!s.done && (!h.days.length || h.days.includes(isoWeekday(S.today)))); });
 /** Nothing left to do today: goal reached, or a weekly habit ticked for today. */
 const habDone = (h, s = hst(h)) => s.done || (h.period === 'week' && h.kind === 'check' && s.dayValue > 0);
 const openHabits = () => S.habits.filter((h) => h.period === 'day' && h.kind !== 'sleep' && !hst(h).done).length;
@@ -2131,7 +2131,7 @@ function openHabit(h, preset = null) {
     const n = weekdays().length, g = +d.goal;
     if (!n) return 'Keiner gewählt = egal, an welchen Tagen.';
     if (n === 7) return 'Jeden Tag.';
-    return [d.kind === 'check' && g < n && `Du hast ${n} Tage gewählt, das Ziel ist aber nur ${g}× pro Woche.`, `Nur ${n === 1 ? 'an diesem Tag' : 'an diesen Tagen'} wirst du erinnert.`, d.in_today && `In „Heute“ steht der Habit ab ${WDL[d.days[0]]}, bis das Wochenziel geschafft ist.`].filter(Boolean).join(' ');
+    return [d.kind === 'check' && g < n && `Du hast ${n} Tage gewählt, das Ziel ist aber nur ${g}× pro Woche.`, `Nur ${n === 1 ? 'an diesem Tag' : 'an diesen Tagen'} ${d.in_today ? 'steht er in „Heute“ und erinnert dich' : 'wirst du erinnert'}.`].filter(Boolean).join(' ');
   };
   const draw = () => {
     const week = d.period === 'week';
