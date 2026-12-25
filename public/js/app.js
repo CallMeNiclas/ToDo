@@ -1996,7 +1996,7 @@ function healthCard() {
 /** Goal, bedtime and reminder of the sleep habit; without one it is created. */
 function sleepSheet(h) {
   const g = h?.goals.at(-1) || { goal: 450, we: 510 };
-  const d = { goal: g.goal, goal_we: g.we, wake: '06:45', wake_we: '08:30', remind: 30, cal: true, ...h?.opts, in_today: h ? h.in_today : true };
+  const d = { goal: g.goal, goal_we: g.we, wake: '06:45', wake_we: '08:30', remind: 30, cal: true, widget: true, ...h?.opts, in_today: h ? h.in_today : true };
   const row = (icon, label, body, stack) => `<div class="ts-row${stack ? ' stack' : ''}"><div class="ts-l">${icon === 'today' ? leaf(S.today) : art(icon, S.today)}${label}</div><div class="ts-c">${body}</div></div>`;
   const pair = (a, b, cls = '') => `<div class="sl-2${cls}">${[['Mo – Fr', a], ['Sa & So', b]].map(([l, x]) => `<label><small>${l}</small>${x}</label>`).join('')}</div>`;
   const goalSel = (k) => `<select data-num="${k}">${[...new Set([...Array.from({ length: 25 }, (_, i) => 300 + i * 15), d[k]])].sort((a, b) => a - b).map((m) => `<option value="${m}" ${m === d[k] ? 'selected' : ''}>${hm(m)} Std.</option>`).join('')}</select>`;
@@ -2014,10 +2014,13 @@ function sleepSheet(h) {
       ${row('bell', 'Ans Bett erinnern', `<span class="ts-pick2"><select class="field" data-num="remind" aria-label="Ans Bett erinnern">${[0, 15, 30, 45, 60, 90].map((m) => `<option value="${m}" ${m === d.remind ? 'selected' : ''}>${m ? `${m} Min. vorher` : 'Aus'}</option>`).join('')}</select></span>`)}
       ${S.google ? `${row('dayplan', 'Termine beachten', tgl('cal', 'Termine beachten'))}<div class="ts-row he-hint"><div class="ts-hint">Ist morgens ein Termin, bist du spätestens 60 Min. vorher wach. Die Bettzeit rückt dann nach vorn.</div></div>` : ''}
       ${row('today', 'In „Heute“ zeigen', tgl('in_today', 'In Heute zeigen'))}
+      ${row('overview', 'Im Heute-Widget zeigen', tgl('widget', 'Im Heute-Widget zeigen'))}
     </div>
     <div class="ts-list">${row('heart', 'Apple Health', health)}</div>
     ${h ? `<div class="ts-foot">${S.habits.indexOf(habit(h.id)) > 0 ? `<button class="btn" data-up>${ic('up')}Nach oben</button>` : ''}<button class="btn danger" data-del>${ic('trash')}Löschen</button></div>` : ''}`, { wide: true });
   el.classList.add('ts', 'he');
+  const widgetRow = () => { $('[data-tog="widget"]', el).closest('.ts-row').hidden = !d.in_today; }; // the widget shows what „Heute“ shows
+  widgetRow();
   el.addEventListener('input', (e) => {
     const { num, time } = e.target.dataset;
     if (num) d[num] = +e.target.value;
@@ -2028,13 +2031,13 @@ function sleepSheet(h) {
   el.addEventListener('click', async (e) => {
     const t = (sel) => e.target.closest(sel);
     if (t('[data-close]')) return closePop();
-    if (t('[data-tog]')) { const b = t('[data-tog]'); d[b.dataset.tog] = !d[b.dataset.tog]; b.classList.toggle('on', d[b.dataset.tog]); b.setAttribute('aria-checked', d[b.dataset.tog]); return; }
+    if (t('[data-tog]')) { const b = t('[data-tog]'); d[b.dataset.tog] = !d[b.dataset.tog]; b.classList.toggle('on', d[b.dataset.tog]); b.setAttribute('aria-checked', d[b.dataset.tog]); widgetRow(); return; }
     if (t('[data-health]')) return connectHealth();
     if (t('[data-up]')) return habitUp(h);
     if (t('[data-del]')) return habitDelete(h);
     if (!t('[data-ok]') || saving) return;
     saving = true;
-    const body = { goal: d.goal, goal_we: d.goal_we, in_today: d.in_today, opts: { wake: d.wake, wake_we: d.wake_we, remind: d.remind, cal: d.cal } };
+    const body = { goal: d.goal, goal_we: d.goal_we, in_today: d.in_today, opts: { wake: d.wake, wake_we: d.wake_we, remind: d.remind, cal: d.cal, widget: d.widget } };
     try {
       putHabit(await api(h ? '/habits/' + h.id : '/habits', { method: h ? 'PATCH' : 'POST', body: h ? body : { name: 'Schlaf', kind: 'sleep', category: 'Körper', color: '#8b7cf0', ...body } }));
       closePop(); render(); toast(h ? 'Gespeichert' : 'Schlaf ist dabei');
@@ -2111,6 +2114,7 @@ function openHabit(h, preset = null) {
   const locked = !!h && (h.run_end || Object.keys(h.log).length > 0);
   let icons = false, newCat = false, drop = true;
   d.sync = h?.opts?.sync || '';
+  d.widget = h?.opts?.widget !== false;
   const steps = () => !!h && d.kind === 'number' && d.period === 'day' && (canHealth() || healthOn()) && /schritt|steps/i.test(d.name + d.unit); // the only number Health is asked for
   const seg = (attr, items, on, dis) => `<div class="seg">${items.map(([k, l]) => `<button class="${k === on ? 'on' : ''}" data-${attr}="${k}" aria-pressed="${k === on}" ${dis && k !== on ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
   const row = (icon, label, body, stack = true) => `<div class="ts-row${stack ? ' stack' : ''}"><div class="ts-l">${icon === 'today' ? leaf(S.today) : art(icon, S.today)}${label}</div><div class="ts-c">${body}</div></div>`;
@@ -2143,6 +2147,7 @@ function openHabit(h, preset = null) {
       ${steps() ? `${row('heart', 'Mit Health abgleichen', `<span class="ts-pick2"><select class="field" id="he-sync" aria-label="Mit Health abgleichen"><option value="">Aus</option>${[...new Set([...HEALTH_AT, ...(d.sync ? [d.sync] : [])])].sort().map((t) => `<option ${t === d.sync ? 'selected' : ''}>${t}</option>`).join('')}</select></span>`, false)}<div class="ts-row he-hint"><div class="ts-hint">${healthOn() ? '' : 'Health ist noch nicht verbunden (Einstellungen → Apple Health). '}Hat deine Uhr mehr gezählt, wird dein Stand erhöht und das Ziel abgehakt. Gesenkt wird er nie.</div></div>` : ''}
       ${d.kind === 'focus' ? '' : row('focus', 'Fokuszeit', minSel('he-fmin', d.focus_min, 'Aus'), false)}
       ${row('today', 'In „Heute“ zeigen', `<button class="tgl${d.in_today ? ' on' : ''}" role="switch" aria-checked="${!!d.in_today}" aria-label="In Heute zeigen" data-tog="today"></button>`, false)}
+      ${d.in_today ? row('overview', 'Im Heute-Widget zeigen', `<button class="tgl${d.widget ? ' on' : ''}" role="switch" aria-checked="${d.widget}" aria-label="Im Heute-Widget zeigen" data-tog="widget"></button>`, false) : ''}
       ${preset?.tasks?.length ? row('clip', 'Todo danach löschen', `<button class="tgl${drop ? ' on' : ''}" role="switch" aria-checked="${drop}" aria-label="Todo danach löschen" data-tog="drop"></button>`, false) : ''}
     </div>
     ${h ? `<div class="ts-foot">${S.habits.indexOf(habit(h.id)) > 0 ? `<button class="btn" data-up>${ic('up')}Nach oben</button>` : ''}<button class="btn danger" data-del>${ic('trash')}Löschen</button></div>` : ''}`;
@@ -2197,7 +2202,7 @@ function openHabit(h, preset = null) {
     addTime();
     if (newCat) addCat();
     if (!d.name.trim()) { redraw(); $('#he-name', el).focus(); return toast('Bitte einen Namen eingeben'); }
-    const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today, ...(steps() && { opts: { sync: d.sync } }) };
+    const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today, opts: { widget: d.widget, ...(steps() && { sync: d.sync }) } };
     saving = true;
     try {
       putHabit(await api(h ? '/habits/' + h.id : '/habits', { method: h ? 'PATCH' : 'POST', body }));
@@ -2227,7 +2232,7 @@ function openHabit(h, preset = null) {
     if (t('[data-n]')) { d.goal = +t('[data-n]').dataset.n; return redraw(); }
     if (t('[data-tdel]')) { d.times = d.times.filter((x) => x !== t('[data-tdel]').dataset.tdel); return redraw(); }
     if (t('[data-wday]')) { const n = +t('[data-wday]').dataset.wday, cur = d.days.length ? d.days : [1, 2, 3, 4, 5, 6, 7], next = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].sort(); d.days = next.length === 7 || !next.length ? [] : next; return redraw(); }
-    if (t('[data-tog]')) { if (t('[data-tog]').dataset.tog === 'today') d.in_today = !d.in_today; else drop = !drop; const b = t('[data-tog]'); b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); return; }
+    if (t('[data-tog]')) { const k = t('[data-tog]').dataset.tog; if (k === 'today') { d.in_today = !d.in_today; return redraw(); } if (k === 'widget') d.widget = !d.widget; else drop = !drop; const b = t('[data-tog]'); b.classList.toggle('on'); b.setAttribute('aria-checked', b.classList.contains('on')); return; }
     if (t('[data-up]')) { if (await habitUp(h)) redraw(); return; }
     if (t('[data-del]')) habitDelete(h);
   });

@@ -74,6 +74,7 @@ function clean(env, input, old) {
   if (has('opts')) {
     const o = input.opts || {}, time = (k) => { if (!TIME_RE.test(o[k])) throw new InputError('Uhrzeit als HH:MM angeben'); return o[k]; };
     c.opts = { ...old?.opts };
+    if (o.widget !== undefined) c.opts.widget = !!o.widget; // on top of the iPhone widget „Heute“, for all kinds; unset = yes
     if ((old?.kind || c.kind) === 'sleep') {
       for (const k of ['wake', 'wake_we']) if (o[k] !== undefined) c.opts[k] = time(k);
       if (o.remind !== undefined) c.opts.remind = [0, 15, 30, 45, 60, 90].includes(+o.remind) ? +o.remind : 30;
@@ -269,7 +270,7 @@ function widgetFace(h, day, tz) {
 export function widgetHabits(list, day, tz) {
   // last night comes last: nothing to do about it any more, the widget does not count it either
   return [...list.filter((h) => h.kind !== 'sleep'), ...list.filter((h) => h.kind === 'sleep')].map((h) => [h, habitState(h, day)]).filter(([h, st]) => inToday(h, st, day)).map(([h, st]) => ({
-    id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, ...widgetFace(h, day, tz),
+    id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, widget: h.opts.widget !== false, ...widgetFace(h, day, tz),
     flip: h.kind === 'check' ? widgetFace({ ...h, log: { ...h.log, [day]: [st.dayValue ? 0 : 1, null] } }, day, tz) : null,
   }));
 }
@@ -442,7 +443,7 @@ export function habitView(h, today) {
     id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,
     value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`,
     reminders: h.times.length ? h.times : undefined, days: h.days.length ? h.days : undefined, focus_min: h.focus_min || undefined,
-    show_in_today: h.in_today ? undefined : false,
+    show_in_today: h.in_today ? undefined : false, show_in_widget: h.opts.widget === false ? false : undefined,
   };
 }
 export { habitState, weekStart };

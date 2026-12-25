@@ -346,6 +346,24 @@ async function widgetEvents(env, today) {
   }
 }
 
+const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const GRID_MIN = 45; // lowest block in minutes, so that the title still fits
+/** Places in the hour grid of the widget „Heute“: `g` = [top, bottom, column, columns] in minutes of the day. What overlaps stands side by side. */
+export function placeGrid(items) {
+  const list = items.map((x) => { const top = Math.min(mins(x.from), 1440 - GRID_MIN); return { x, top, bottom: Math.min(1440, Math.max(x.to ? mins(x.to) : 0, top + GRID_MIN)) }; })
+    .sort((a, b) => a.top - b.top || b.bottom - a.bottom);
+  let group = [], ends = [];
+  const close = () => { for (const p of group) p.x.item.g = [p.top, p.bottom, p.col, ends.length]; group = []; ends = []; };
+  for (const p of list) {
+    if (group.length && p.top >= Math.max(...ends)) close();
+    p.col = ends.findIndex((e) => e <= p.top);
+    if (p.col < 0) p.col = ends.length;
+    ends[p.col] = p.bottom;
+    group.push(p);
+  }
+  close();
+}
+
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
@@ -370,18 +388,22 @@ export async function widgetData(env) {
     const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
     focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
   }
+  const rows = ordered.slice(0, 30).map((t) => ({
+    id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
+    overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
+    moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
+    ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
+  }));
+  // only what has its time today; the time of an overdue task belongs to another day
+  const timed = rows.filter((r, i) => r.time && ordered[i].due_date === today);
+  placeGrid([...events.filter((e) => !e.all_day).map((e) => ({ item: e, from: e.start, to: e.end })), ...timed.map((r) => ({ item: r, from: r.time, to: r.end }))]);
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
     events, top_name: TOP_NAME,
     // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
-    tasks: ordered.slice(0, 30).map((t) => ({
-      id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
-      overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-      moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
-      ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
-    })),
+    tasks: rows,
   };
 }
 

@@ -105,6 +105,7 @@ const TOOLS = [
         days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: Wochentage der Erinnerungen (1 = Montag), leer = jeden Tag' },
         focus_min: { type: ['integer', 'null'], description: 'Fokus-Timer in Minuten für check und number, null = ohne' },
         show_in_today: { type: 'boolean', description: 'In „Heute“ zeigen (Standard ja)' },
+        show_in_widget: { type: 'boolean', description: 'Oben im iPhone-Widget „Heute“ zeigen (Standard ja)' },
         icon: { type: 'string', enum: HABIT_ICONS, description: 'Sonst passend zum Namen gewählt' },
       },
       required: ['action'],
@@ -360,11 +361,11 @@ export async function callTool(env, name, a = {}) {
     }
     case 'manage_habit': {
       const list = await listHabits(env, c.today);
-      let { action, habit, reminders, show_in_today: inToday, ...input } = a;
+      let { action, habit, reminders, show_in_today: inToday, show_in_widget: widget, ...input } = a;
       if (reminders !== undefined) input.times = reminders;
       if (inToday !== undefined) input.in_today = inToday;
       const { goal_weekend: goalWe, wake, wake_weekend: wakeWe, ...rest } = input;
-      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }) } }) };
+      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe || widget !== undefined) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }), ...(widget !== undefined && { widget }) } }) };
       if (input.category) [input.category, input.color] = habitCategory(input.category, list);
       if (action === 'create') {
         if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);
