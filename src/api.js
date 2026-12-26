@@ -1,6 +1,7 @@
 // REST API for the web app. Every route requires the owner session (checked in index.js).
 import * as T from './tasks.js';
-import { listEvents, GoogleNotConnected } from './google.js';
+import { listEvents, moveEvent, canMoveEvents, GoogleNotConnected } from './google.js';
+import { calendarAccessUrl } from './auth.js';
 import { getVapid, pushDevices, pushLog, subscribe, sendTest, deliver } from './notify.js';
 import { getFocus, focusState, focusAction } from './focus.js';
 import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } from './pushover.js';
@@ -32,7 +33,7 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin, breaks] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin, breaks, calWrite] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
@@ -41,10 +42,11 @@ export async function handleApi(request, env) {
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
         T.doneMinutes(env, startOfToday),
         listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
+        canMoveEvents(env),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
-        doneToday, doneMin, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
+        doneToday, doneMin, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
         liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done),
       });
     }
@@ -140,6 +142,20 @@ export async function handleApi(request, env) {
         return json({ connected: true, events: [], error: e.message });
       }
     }
+
+    if (path === '/calendar/event' && method === 'PATCH') {
+      try {
+        const event = await moveEvent(env, body);
+        if (!inApp) await nativeRefreshWidgets(env);
+        return json({ event });
+      } catch (e) {
+        if (e instanceof GoogleNotConnected) throw new T.InputError(e.message);
+        if (e.status === 412) throw new T.InputError('Der Termin wurde gerade woanders geändert – bitte neu laden');
+        if (e.status === 403 || e.status === 404) throw new T.InputError('Google lässt diese Änderung nicht zu');
+        throw e;
+      }
+    }
+    if (path === '/calendar/access' && method === 'POST') return json({ url: await calendarAccessUrl(env, url.origin, body) });
 
     // push
     if (path === '/push/key' && method === 'GET') return json({ key: (await getVapid(env)).publicKey });

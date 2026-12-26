@@ -91,6 +91,7 @@ export function rowToTask(r) {
     priority: r.priority,
     due_date: r.due_date,
     due_time: r.due_time,
+    usual_time: r.usual_time || null,
     evening: !!r.evening,
     someday: !!r.someday,
     deadline: r.deadline || null,
@@ -231,6 +232,11 @@ async function toColumns(env, input, existing) {
     if (r && !due) throw new InputError('Wiederholung braucht ein Startdatum');
     c.recurrence = r ? JSON.stringify(r) : null;
   }
+  // `only_today`: a repeating task moved in the plan keeps its usual time for the next time; any other change of the time is for good
+  if (existing?.recurrence && has('due_time') && input.only_today && c.recurrence !== null) {
+    const usual = existing.usual_time || existing.due_time || '-', back = (c.due_time || '-') === usual;
+    if (!back || existing.usual_time) c.usual_time = back ? null : usual;
+  } else if (existing?.usual_time && (c.recurrence === null || (c.due_time !== undefined && c.due_time !== existing.due_time))) c.usual_time = null;
   if (has('labels')) c.labels = JSON.stringify(normLabels(input.labels));
   if (has('reminders')) {
     const dueDate = c.due_date !== undefined ? c.due_date : existing?.due_date;
@@ -406,6 +412,7 @@ export async function completeTask(env, id) {
       logCompletion(env, t),
       env.DB.prepare('UPDATE tasks SET due_date = ?, evening = 0, mission = NULL, updated_at = ? WHERE id = ?').bind(next, now, id),
       env.DB.prepare('UPDATE tasks SET completed_at = NULL WHERE parent_id = ?').bind(id), // checklist resets
+      ...(t.usual_time ? [env.DB.prepare('UPDATE tasks SET due_time = ?, usual_time = NULL WHERE id = ?').bind(t.usual_time === '-' ? null : t.usual_time, id)] : []),
     ]);
     const task = await getTask(env, id);
     await Promise.all([scheduleNotifications(env, task), cancelEmergency(env, id)]);
@@ -429,14 +436,15 @@ export async function setChecked(env, id, checked) {
 }
 
 /** Reopens a task and removes its last completion from the statistics.
- *  For recurring tasks (never marked completed) pass the previous due_date to undo the jump. */
-export async function uncompleteTask(env, id, { due_date } = {}) {
+ *  For recurring tasks (never marked completed) pass the previous due_date to undo the jump, and `moved_time` if it was moved for that day. */
+export async function uncompleteTask(env, id, { due_date, moved_time } = {}) {
   const t = await getTask(env, id);
   if (!t) throw new InputError('Aufgabe nicht gefunden: ' + id);
   const undoRecurring = !t.completed_at && t.recurrence && due_date && DATE_RE.test(due_date);
   const now = new Date().toISOString();
   const stmts = [env.DB.prepare('UPDATE tasks SET completed_at = NULL, updated_at = ? WHERE id = ?').bind(now, id)];
   if (undoRecurring) stmts.push(env.DB.prepare('UPDATE tasks SET due_date = ?, mission = (SELECT mission FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1) WHERE id = ?').bind(due_date, id, id));
+  if (undoRecurring && (moved_time === null || TIME_RE.test(moved_time || ''))) stmts.push(env.DB.prepare("UPDATE tasks SET usual_time = COALESCE(due_time, '-'), due_time = ? WHERE id = ?").bind(moved_time, id));
   if (t.completed_at || undoRecurring) {
     stmts.push(env.DB.prepare('DELETE FROM completions WHERE id = (SELECT id FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1)').bind(id));
   }

@@ -1,6 +1,6 @@
 // The time grid of „Heute“: what is shown, where it sits, what counts as free. node scripts/test-plan.mjs
 import assert from 'node:assert/strict';
-import { planSplit, planLayout, eventSlots, PX } from '../public/js/plan.js';
+import { planSplit, planLayout, eventSlots, dropTime, PX } from '../public/js/plan.js';
 const M = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const ev = (k, a, b) => ({ k, ev: {}, s: M(a), e: M(b) }), tk = (k, at, d = 0, h = 44) => ({ k, task: {}, s: M(at), d, h });
 const ks = (l) => l.map((x) => x.k).join(' ');
@@ -61,5 +61,18 @@ ok('no two labels touch, none under the clock', () => {
     const L = planLayout({ evs: S.show.filter((x) => x.ev), tasks: S.show.filter((x) => x.task), now, from: S.from, cut: S.cut }), y = [...L.lines.filter((l) => l.label).map((l) => l.y), L.now.y].sort((a, b) => a - b);
     y.slice(1).forEach((v, i) => assert.ok(v - y[i] >= 16.9, `${now}: ${v - y[i]}`)); assert.ok([...L.blocks, ...L.cards].every((b) => b.y >= 0 && b.y + b.h <= L.h + 1), String(now));
   }
+});
+ok('dragging: steps of 15 minutes, whole length before midnight, never before the start', () => {
+  const at = (y, from, len, min) => dropTime(y, M(from), len, min === undefined ? undefined : M(min));
+  assert.equal(at(0, '10:00', 30), M('10:00')); assert.equal(at(22 * PX, '10:00', 30), M('10:15')); assert.equal(at(23 * PX, '10:00', 30), M('10:30')); assert.equal(at(-500, '10:00', 30), M('10:00')); assert.equal(at(-500, '10:20', 30), M('10:30'));
+  assert.equal(at(1e5, '10:00', 0), M('23:45')); assert.equal(at(1e5, '10:00', 90), M('22:30')); assert.equal(at(1e5, '10:00', 50), M('23:00')); assert.equal(at(0, '00:00', 1440), 0); assert.equal(at(-60 * PX, '10:00', 30, '09:00'), M('09:00'));
+});
+ok('dragging: nothing is cut, from the full hour until midnight', () => {
+  const items = [ev('a', '09:00', '09:30'), tk('b', '12:10', 30), ev('c', '18:00', '19:00')], now = M('10:40'), S = planSplit(items, now, false, true);
+  assert.equal(S.from, M('10:00')); assert.ok(!S.cut); assert.equal(planSplit(items, now).from, planSplit(items, now, false, false).from);
+  const L = planLayout({ evs: S.show.filter((x) => x.ev), tasks: S.show.filter((x) => x.task), now, from: S.from, cut: S.cut, full: true });
+  assert.equal(L.gaps.length, 0); near(L.cards[0].y, 130 * PX); near(L.blocks[0].y, 480 * PX); assert.ok(L.h >= 840 * PX); assert.deepEqual(L.lines.map((l) => l.m), Array.from({ length: 15 }, (_, i) => M('10:00') + i * 60));
+  const E = planSplit([], now, false, true), e = planLayout({ evs: [], tasks: [], now, from: E.from, cut: E.cut, full: true }); assert.equal(E.from, M('10:00')); assert.ok(e.h >= 840 * PX);
+  for (let t = 0; t < 1440; t += 13) { const s = planSplit(items, t, false, true); assert.ok(s.from <= t && s.from >= 0 && s.from <= Math.min(...s.show.map((x) => x.s), t)); }
 });
 console.log(`plan: ${n} groups ok`);

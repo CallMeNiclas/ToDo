@@ -1,6 +1,6 @@
 // The day plan of „Heute“ as a time grid: what is in it and where it sits. Pure calculation, no DOM (tested by scripts/test-plan.mjs).
 // All times are minutes of the day. An item is an appointment { k, ev, s, e } or a task { k, task, s, d } (d = duration, 0 = none).
-export const PX = 1.3; // height of a minute: an hour is 78 px
+export const PX = 1.6; // height of a minute: an hour is 96 px
 const GRACE = 30;      // a task without a duration stays in the grid that long after its time
 const BACK = 120;      // of something running for hours, only the last two are drawn
 const GAP = 45;        // free time longer than this becomes a strip …
@@ -9,11 +9,14 @@ const MIN_EV = 17;     // px, one line of text
 export const TIGHT = 42; // px, below that a block has less padding, so that half an hour still shows its time
 const NEAR = 18;       // px, two labels closer than this would touch
 
+export const SNAP = 15; // minutes, steps while dragging
+
 const isEv = (it) => !!it.ev;
 const until = (it) => (isEv(it) ? it.e : it.s + Math.max(it.d, GRACE));
 
-/** What the plan shows at `now`: `show` = in the grid from minute `from` on, `past` = appointments before that (folded), `late` = tasks before that. */
-export function planSplit(items, now, open = false) {
+/** What the plan shows at `now`: `show` = in the grid from minute `from` on, `past` = appointments before that (folded), `late` = tasks before that. `full`: something is being dragged, so the hour that is running can be reached from its start. */
+export function planSplit(items, now, open = false, full = false) {
+  if (full) { const s = planSplit(items, now, open), from = Math.min(s.from, Math.floor(now / 60) * 60); return { ...s, from, cut: s.cut && from === s.from }; }
   const ahead = items.filter((it) => until(it) > now);
   if (open) return { from: Math.min(now, ...items.map((it) => it.s)), cut: false, show: items, past: [], late: [] };
   if (!ahead.length) return { from: now, cut: false, show: [], past: items.filter(isEv), late: items.filter((it) => !isEv(it)) };
@@ -21,6 +24,12 @@ export function planSplit(items, now, open = false) {
   const show = items.filter((it) => ahead.includes(it) || (isEv(it) ? it.e : it.s) > from);
   const rest = items.filter((it) => !show.includes(it));
   return { from, cut: from > first, show, past: rest.filter(isEv), late: rest.filter((it) => !isEv(it)) };
+}
+
+/** The time something lands on when its top is `y` px below the start of the grid; `len` = minutes it takes, `min` = earliest time. */
+export function dropTime(y, from, len = 0, min = from) {
+  const m = Math.round((from + y / PX) / SNAP) * SNAP;
+  return Math.max(0, Math.ceil(min / SNAP) * SNAP, Math.min(m, Math.floor((1440 - Math.max(SNAP, len)) / SNAP) * SNAP));
 }
 
 /** Appointments at the same time: started together = next to each other, a later one = indented on top of the earlier one. x and w are shares of the column. */
@@ -44,9 +53,10 @@ export function eventSlots(evs) {
 
 /**
  * Positions in px. `tasks` carry `h`, the height their card needs. Everything is drawn to scale; only long free time is cut to a strip.
+ * `full`: nothing is cut and the grid goes on until midnight, so that every time can be a target.
  * Cards never cover each other: one that starts while the card above is still there moves down, its bar stays at the real time.
  */
-export function planLayout({ evs, tasks, now, from, cut = false }) {
+export function planLayout({ evs, tasks, now, from, cut = false, full = false }) {
   let low = -Infinity;
   const cards = [...tasks].sort((a, b) => a.s - b.s).map((t) => {
     const s = Math.max(t.s, from), len = Math.max(0, Math.min(t.s + t.d, 1440) - s), h = Math.max(t.h, len * PX - 3), top = Math.max(s, low);
@@ -61,7 +71,7 @@ export function planLayout({ evs, tasks, now, from, cut = false }) {
   let start = from, end = from, y = 0;
   const close = () => { parts.push({ a: start, b: end, y, h: (end - start) * PX }); y += (end - start) * PX; };
   for (const [a, b] of occ) {
-    if (a - end > GAP) {
+    if (a - end > GAP && !full) {
       close();
       const busy = Math.max(...real.filter((r) => r[0] <= end).map((r) => r[1])); // the card may be longer than the task takes
       gaps.push({ y, h: STRIP, free: a > now ? a - busy : 0 });
@@ -69,6 +79,7 @@ export function planLayout({ evs, tasks, now, from, cut = false }) {
     }
     end = Math.max(end, b);
   }
+  if (full) end = Math.max(end, 1440);
   close();
   const at = (m) => { const p = parts.find((x) => m >= x.a && m <= x.b + .01) || parts.at(-1); return p.y + (m - p.a) * PX; };
 

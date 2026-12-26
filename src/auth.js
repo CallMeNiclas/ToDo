@@ -1,6 +1,6 @@
 // Owner-only session: Google sign-in, then an HMAC-signed cookie.
 import { ensureSetting } from './tasks.js';
-import { googleAuthUrl, exchangeCode, storeTokens } from './google.js';
+import { googleAuthUrl, exchangeCode, storeTokens, canMoveEvents, CAL_READ, CAL_WRITE } from './google.js';
 import { b64url, unb64url } from './push.js';
 import { getSetting } from './tasks.js';
 
@@ -60,6 +60,31 @@ function safeNext(next) {
   return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 }
 
+// ---------------------------------------------------------------- extra consent: moving calendar events
+// The state lives in KV, not in a cookie: the iPhone app opens Google in Safari, which has other cookies. Only the signed-in owner can create one.
+/** Google's page where the owner allows the app to change events. `native`: finish with a page that leads back to the app. */
+export async function calendarAccessUrl(env, origin, { native = false } = {}) {
+  const state = 'cal_' + b64url(crypto.getRandomValues(new Uint8Array(24)));
+  await env.OAUTH_KV.put('state:' + state, JSON.stringify({ native: !!native }), { expirationTtl: 900 });
+  return googleAuthUrl(env, origin, state, { consent: true, write: true });
+}
+async function takeCalendarState(env, state) {
+  if (!/^cal_[\w-]{32}$/.test(state || '')) return null;
+  const v = await env.OAUTH_KV.get('state:' + state);
+  if (v) await env.OAUTH_KV.delete('state:' + state);
+  return v ? JSON.parse(v) : null;
+}
+const page = (title, text, native, status = 200) => new Response(`<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NTD’s</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.45 -apple-system,system-ui,sans-serif;background:#1c1c1e;color:#f5f5f7}main{max-width:340px;padding:24px;text-align:center}h1{font-size:24px;margin:0 0 8px}p{margin:0 0 22px;color:#a1a1a6}a{display:inline-block;padding:13px 22px;border-radius:14px;background:#3a86ff;color:#fff;font-weight:600;text-decoration:none}</style><main><h1>${title}</h1><p>${text}</p><a href="${native ? 'ntd://today' : '/#/today'}">Zurück zu NTD’s</a></main></html>`, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+async function calendarCallback(env, origin, url, { native }) {
+  if (url.searchParams.get('error') || !url.searchParams.get('code')) return page('Nicht erlaubt', 'Es bleibt alles, wie es war. Termine kannst du weiter nur ansehen.', native);
+  const { tokens, email, verified } = await exchangeCode(env, origin, url.searchParams.get('code'));
+  if (!verified || email !== env.OWNER_EMAIL.toLowerCase()) return page('Falsches Konto', 'Bitte nimm das Google-Konto, mit dem du in NTD’s angemeldet bist.', native, 403);
+  const got = String(tokens.scope || '').split(' ');
+  if (![CAL_READ, CAL_WRITE].every((s) => got.includes(s))) return page('Ein Häkchen fehlt', 'Bitte versuch es noch einmal und lass bei Google alle Häkchen gesetzt. Bis dahin bleibt alles, wie es war.', native); // the old connection stays
+  await storeTokens(env, tokens);
+  return page('Geschafft', 'Du kannst Termine jetzt im Tagesplan verschieben.', native);
+}
+
 export async function handleAuth(request, env) {
   const url = new URL(request.url);
   const origin = url.origin;
@@ -71,12 +96,14 @@ export async function handleAuth(request, env) {
     const state = b64url(crypto.getRandomValues(new Uint8Array(18)));
     const next = safeNext(url.searchParams.get('next'));
     const hasRefresh = !!(await getSetting(env, 'google_refresh_token'));
-    const headers = new Headers({ Location: googleAuthUrl(env, origin, state, { consent: !hasRefresh || url.searchParams.has('reconnect') }) });
+    const headers = new Headers({ Location: googleAuthUrl(env, origin, state, { consent: !hasRefresh || url.searchParams.has('reconnect'), write: await canMoveEvents(env) }) });
     headers.append('Set-Cookie', `todo_oauth_state=${state}|${encodeURIComponent(next)}; Max-Age=600${cookieAttrs(request)}`);
     return new Response(null, { status: 302, headers });
   }
 
   if (url.pathname === '/auth/callback') {
+    const extra = await takeCalendarState(env, url.searchParams.get('state'));
+    if (extra) return calendarCallback(env, origin, url, extra);
     const [state, nextEnc] = (getCookie(request, 'todo_oauth_state') || '').split('|');
     if (!state || state !== url.searchParams.get('state')) return new Response('Ungültiger Login-Status. Bitte erneut versuchen.', { status: 400 });
     if (url.searchParams.get('error')) return new Response('Login abgebrochen: ' + url.searchParams.get('error'), { status: 400 });

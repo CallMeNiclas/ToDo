@@ -1,5 +1,6 @@
-// Google: sign-in (OpenID), Calendar (read-only) and Gmail (send to yourself).
-import { getSetting, setSetting } from './tasks.js';
+// Google: sign-in (OpenID), Calendar (read; moving events only after an extra consent) and Gmail (send to yourself).
+import { getSetting, setSetting, InputError } from './tasks.js';
+import { zonedToUtc } from './time.js';
 
 export const GOOGLE_SCOPES = [
   'openid',
@@ -8,12 +9,17 @@ export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
 ];
 
-export function googleAuthUrl(env, origin, state, { consent }) {
+/** Not part of the sign-in: asked for once, when the owner wants to move an event (POST /api/calendar/access). */
+export const CAL_WRITE = 'https://www.googleapis.com/auth/calendar.events';
+export const CAL_READ = GOOGLE_SCOPES[2];
+export const canMoveEvents = async (env) => String((await getSetting(env, 'google_scopes')) || '').split(' ').includes(CAL_WRITE);
+
+export function googleAuthUrl(env, origin, state, { consent, write = false }) {
   const p = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: origin + '/auth/callback',
     response_type: 'code',
-    scope: GOOGLE_SCOPES.join(' '),
+    scope: [...GOOGLE_SCOPES, ...(write ? [CAL_WRITE] : [])].join(' '),
     state,
     access_type: 'offline',
     include_granted_scopes: 'true',
@@ -87,7 +93,7 @@ async function gfetch(env, url, init = {}) {
   const res = await fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: 'Bearer ' + token } });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Google API ${res.status}: ${text.slice(0, 300)}`);
+    throw Object.assign(new Error(`Google API ${res.status}: ${text.slice(0, 300)}`), { status: res.status });
   }
   return res.json();
 }
@@ -107,9 +113,56 @@ const EVENT_COLORS = {
   11: '#d50000', // Tomate
 };
 
+const guestsOf = (e) => (e.attendees || []).filter((a) => !a.self && !a.resource).length;
+/** Why an event cannot be moved here: read = calendar is read-only, guest = someone else invited, type = all-day, birthday … ('' = it can). */
+export function fixedReason(e, role) {
+  if (role !== 'owner' && role !== 'writer') return 'read';
+  if (e.start?.date || e.locked || !['default', 'focusTime', 'outOfOffice'].includes(e.eventType || 'default')) return 'type';
+  return e.organizer && !e.organizer.self && !e.guestsCanModify ? 'guest' : '';
+}
+const toEvent = (e, cal) => ({
+  id: e.id,
+  cal: cal.id,
+  title: e.summary || '(ohne Titel)',
+  allDay: !!e.start.date,
+  start: e.start.dateTime || e.start.date,
+  end: e.end.dateTime || e.end.date,
+  color: EVENT_COLORS[e.colorId] || cal.backgroundColor || '#039be5',
+  calendar: cal.summaryOverride || cal.summary,
+  location: e.location || '',
+  url: e.htmlLink,
+  fixed: fixedReason(e, cal.accessRole),
+  guests: guestsOf(e),
+  series: !!e.recurringEventId,
+});
+export const FIXED_TEXT = { read: 'Dieser Kalender ist nur zum Lesen freigegeben', guest: 'Diesen Termin kann nur der Organisator verschieben', type: 'Diesen Termin kannst du nur in Google Kalender ändern' };
+/**
+ * Moves an event to another time and keeps its length; of a series only this one. Its guests get a mail from Google,
+ * so it needs `guests: true` when there are any.
+ */
+export async function moveEvent(env, { cal, id, date, time, guests = false }) {
+  if (!cal || !id || typeof cal !== 'string' || typeof id !== 'string') throw new InputError('Termin fehlt');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time || '')) throw new InputError('date YYYY-MM-DD und time HH:MM angeben');
+  if (!(await canMoveEvents(env))) throw new InputError('NTD’s darf deinen Kalender noch nicht ändern');
+  const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(id)}`;
+  const [info, e] = await Promise.all([gfetch(env, `https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(cal)}`), gfetch(env, url)]);
+  const fixed = fixedReason(e, info.accessRole), n = guestsOf(e);
+  if (e.status === 'cancelled') throw new InputError('Den Termin gibt es nicht mehr');
+  if (fixed) throw new InputError(FIXED_TEXT[fixed]);
+  if (n && !guests) throw new InputError('Der Termin hat Gäste – bitte noch einmal verschieben und bestätigen');
+  const start = zonedToUtc(date, time, env.TIMEZONE), end = new Date(+start + Date.parse(e.end.dateTime) - Date.parse(e.start.dateTime));
+  const at = (d, old) => ({ dateTime: d.toISOString(), timeZone: old.timeZone || env.TIMEZONE });
+  const moved = await gfetch(env, `${url}?sendUpdates=${n ? 'all' : 'none'}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...(e.etag ? { 'If-Match': e.etag } : {}) },
+    body: JSON.stringify({ start: at(start, e.start), end: at(end, e.end) }),
+  });
+  return toEvent(moved, info);
+}
+
 /**
  * Events from all calendars that are switched on in Google Calendar.
- * from/to: ISO instants. Returns [{id,title,start,end,allDay,color,calendar,location,url}]
+ * from/to: ISO instants. Returns [{id,cal,title,start,end,allDay,color,calendar,location,url,fixed,guests,series}]
  */
 export async function listEvents(env, fromIso, toIso) {
   const list = await gfetch(env, 'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader');
@@ -121,17 +174,7 @@ export async function listEvents(env, fromIso, toIso) {
       return (data.items || [])
         .filter((e) => e.status !== 'cancelled')
         .filter((e) => !(e.attendees || []).some((a) => a.self && a.responseStatus === 'declined'))
-        .map((e) => ({
-          id: e.id,
-          title: e.summary || '(ohne Titel)',
-          allDay: !!e.start.date,
-          start: e.start.dateTime || e.start.date,
-          end: e.end.dateTime || e.end.date,
-          color: EVENT_COLORS[e.colorId] || cal.backgroundColor || '#039be5',
-          calendar: cal.summaryOverride || cal.summary,
-          location: e.location || '',
-          url: e.htmlLink,
-        }));
+        .map((e) => toEvent(e, cal));
     } catch {
       return [];
     }

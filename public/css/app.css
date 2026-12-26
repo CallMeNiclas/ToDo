@@ -953,6 +953,34 @@ body.no-scroll { overflow: hidden; }
 .dg-p:has(.up) .dg-l { width: 100%; margin-left: 0; }
 .dg-p:has(.up) .dg-f { margin-left: var(--ax); }
 @media (prefers-reduced-motion: reduce) { .dg-f svg.i { transition: none; } }
+.dg-0 { padding: 22px 10px 24px; text-align: center; color: var(--muted); font-size: 14.5px; }
+/* dragging: .src stays behind, .lift hangs on the finger, .dg-s shows where it lands */
+.dg-e, .dg-t { -webkit-user-drag: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.dragging, .dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.dragging #page { padding-bottom: 100vh; }
+.dragging .src { opacity: .28; }
+.lift, .crd.plan .dg-w > .lift { position: fixed; z-index: 60; margin: 0; pointer-events: none; opacity: .94; box-shadow: 0 0 0 1.5px var(--card), 0 14px 34px rgba(0, 0, 0, .38); animation: lift .14s ease-out; }
+@keyframes lift { from { transform: scale(.97); } 60% { transform: scale(1.03); } }
+.dg-s { position: absolute; left: 0; right: 0; height: 0; pointer-events: none; }
+.dg-s[hidden] { display: none; }
+.dg-s::before { content: ''; position: absolute; left: var(--ax); right: 0; top: -1px; height: 2px; border-radius: 2px; background: var(--blue); z-index: 5; }
+.dg-s span { z-index: 61; position: absolute; left: 2px; top: -11px; padding: 0 6px; border-radius: 7px; background: var(--blue); color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; font-variant-numeric: tabular-nums; }
+.dg-s i { z-index: 5; position: absolute; top: 0; left: calc(var(--ax) + var(--l) + var(--gap)); right: 0; box-sizing: border-box; border: 2px dashed var(--blue); border-radius: 12px; background: color-mix(in srgb, var(--blue) 16%, transparent); }
+.dg-s.ev i { left: var(--ax); right: auto; width: var(--l); }
+.dg-out { position: fixed; left: calc(50% + var(--side-w) / 2); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 55; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 15px 24px; border-radius: 99px; border: 2px dashed color-mix(in srgb, var(--muted) 70%, transparent); background: var(--card); box-shadow: var(--shadow-lg); font-weight: 600; white-space: nowrap; }
+.dg-out .art { width: 22px; height: 22px; }
+@media (max-width: 820px) { .dg-out { left: 50%; } }
+.dg-out.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 22%, var(--card)); }
+.crd.free.on { box-shadow: 0 0 0 2px var(--blue); }
+.dragging .omni { visibility: hidden; }
+.ct .us { font-weight: 500; }
+@media (pointer: coarse) { .page.today .task { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
+@media (prefers-reduced-motion: reduce) { .lift { animation: none; } }
+@media (min-width: 1180px) {
+  .page.wide.today { max-width: 1440px; }
+  .two.most > div:first-child { flex: 1 1 0; min-width: 272px; }
+  .two.most > div:last-child { flex: 3 1 0; }
+}
 @media (pointer: coarse) {
   .pl-t { padding-top: 12px; font-size: 13.5px; }
   .pl-ev .pl-t { padding-top: 10px; }
@@ -1017,6 +1045,7 @@ body.sheet-open .main { overflow: hidden; }
 /* ---------- habits: tile in „Heute“, page, sheets, statistics (--c = the habit's colour) ---------- */
 .hab-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 2px; }
 .hab-g.one { grid-template-columns: 1fr; }
+.crd.habs { container-type: inline-size; }
 .hab { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 8px 10px 10px; border: 0; border-radius: 14px; background: var(--hover-card); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .hab:active { transform: scale(.985); }
 .hab.done { background: color-mix(in srgb, var(--c) 20%, var(--card)); }
@@ -1031,6 +1060,15 @@ body.sheet-open .main { overflow: hidden; }
 .hab-t b { display: block; font-size: 14.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hab-t small { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hab.done .hab-t small { color: var(--fg2); }
+@container (max-width: 310px) { /* narrow column: one below the other, so that nothing is cut */
+  .hab-g { grid-template-columns: 1fr; gap: 6px; }
+  .hab { padding: 6px 10px; }
+  .hab-r, .hab-r > svg:first-child { width: 36px; height: 36px; }
+  .hab-r .art { width: 20px; height: 20px; }
+  .hab-t { flex: 1; display: flex; align-items: baseline; gap: 8px; }
+  .hab-t b { flex: 1 1 auto; min-width: 0; }
+  .hab-t small { flex: none; max-width: 60%; }
+}
 .sec.hab-all { padding: 10px 8px; }
 .hab-all .sec-h { padding: 0 6px; }
 .crd:is(.hab-all, .habs) .sec-h > span.hab-min { display: inline-flex; gap: 11px; margin-left: 8px; overflow: visible; }
