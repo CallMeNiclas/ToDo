@@ -1,6 +1,7 @@
 // Habit rules – one module for the web app (public/js/app.js) and the Worker (src/habits.js, src/stats.js).
-// h: { kind, period, goals: [{from, goal, we}], opts, start_day, run, run_end, log: { day: [value, done_at, note] } }
-// kind sleep: value = minutes asleep with naps, note = "22:58–06:46" or with 25 minutes of naps "22:58–06:46+25" (m… = by hand), goal.we = own goal for Saturday and Sunday
+// h: { kind, period, goals: [{from, goal, we}], breaks: [{from, to, kind, goal}], opts, start_day, run, run_end, log: { day: [value, done_at, note] } }
+// goal.we = own goal for Saturday and Sunday (daily numbers, focus and sleep); breaks („Urlaub & Pause“): goal null = the habit rests, 0 = as usual, to null = open end
+// kind sleep: value = minutes asleep with naps, note = "22:58–06:46" or with 25 minutes of naps "22:58–06:46+25" (m… = by hand)
 import { addDays, isoWeekday } from './parse.js';
 
 export const LOG_DAYS = 35; // days the web app gets with every sync (five weeks)
@@ -9,8 +10,13 @@ export const weekStart = (d) => addDays(d, 1 - isoWeekday(d));
 export const periodOf = (h, day) => (h.period === 'week' ? weekStart(day) : day);
 export const prevPeriod = (h, start) => addDays(start, h.period === 'week' ? -7 : -1);
 
-/** The goal that applied on that day. 0 = no target, any entry counts. */
-export function goalOn(h, day) {
+/** The break („Urlaub & Pause“) a day belongs to; the latest one wins. */
+export const breakOn = (h, day) => { const b = h.breaks?.findLast((x) => x.from <= day && (!x.to || day <= x.to)); return b && b.goal !== 0 ? b : null; };
+const rests = (h, day) => { const b = breakOn(h, day); return !!b && b.goal === null; };
+/** The goal that applied on that day, with the one of a break. 0 = no target, any entry counts. */
+export const goalOn = (h, day) => breakOn(h, day)?.goal ?? baseGoal(h, day);
+/** The usual goal of that day. */
+export function baseGoal(h, day) {
   let goal = h.goals[0]?.goal ?? 1;
   for (const g of h.goals) if (g.from <= day) goal = g.we && isoWeekday(day) > 5 ? g.we : g.goal;
   return goal;
@@ -27,36 +33,53 @@ export function nightOfNote(note, value) {
   return { hand: !!m[1], start: only ? null : m[2], end: only ? null : m[3], nap };
 }
 export const UP_BEFORE = 60; // minutes between getting up and the first appointment
-/** Getting up on `day` and going to bed for it, in minutes from that day's midnight (negative = evening before). first = "07:00", start of the first appointment. */
+/** Getting up on `day` (with a break's own goal as late as at the weekend) and going to bed for it, in minutes from that day's midnight (negative = evening before). first = "07:00", start of the first appointment. */
 export function bedPlan(h, day, first = null) {
-  const usual = minOf((isoWeekday(day) > 5 ? h.opts.wake_we : h.opts.wake) || '07:00'), early = first && h.opts.cal !== false ? minOf(first) - UP_BEFORE : usual;
+  const usual = minOf((isoWeekday(day) > 5 || breakOn(h, day)?.goal ? h.opts.wake_we : h.opts.wake) || '07:00'), early = first && h.opts.cal !== false ? minOf(first) - UP_BEFORE : usual;
   const up = Math.min(usual, early);
   return { up, bed: up - goalOn(h, day), first: early < usual ? first : null };
+}
+/** A week's goal: every day adds its share, days off add nothing. With Mo–Fr and four of them off, 5× becomes 1×. null = the whole week rests. */
+function weekGoal(h, start) {
+  const base = baseGoal(h, addDays(start, 6)), days = h.days?.length ? h.days : [1, 2, 3, 4, 5, 6, 7];
+  const on = days.map((d) => breakOn(h, addDays(start, d - 1))), left = on.filter((b) => !b || b.goal !== null);
+  if (left.length === on.length && !on.some(Boolean)) return base;
+  if (!left.length) return null;
+  const sum = left.reduce((a, b) => a + (b?.goal ?? base), 0) / days.length;
+  return !base && !sum ? 0 : h.kind === 'check' ? Math.max(1, Math.round(sum)) : sum >= 10 ? Math.round(sum) : Math.max(.1, Math.round(sum * 10) / 10);
 }
 /** The night ahead belongs to this day: after midnight it is already today. */
 export const nightOf = (date, time) => (time < '04:00' ? date : addDays(date, 1));
 export const met = (value, goal) => (goal > 0 ? value >= goal - 1e-6 : value > 0);
 
-/** One period: { start, value, goal, done, at }. `value` of a weekly habit = ticks or sum of that week, without a goal the latest entry. */
+/** One period: { start, value, goal, done, at }, `pause` = it rests and was not done anyway, so it counts neither way. `value` of a weekly habit = ticks or sum of that week, without a goal the latest entry. */
 export function periodState(h, start) {
   if (h.period === 'week') {
-    const goal = goalOn(h, addDays(start, 6)), days = [];
+    const own = weekGoal(h, start), goal = own ?? baseGoal(h, addDays(start, 6)), days = [];
     for (let i = 0; i < 7; i++) days.push(h.log[addDays(start, i)]?.[0] || 0);
     const value = goal ? days.reduce((a, v) => a + v, 0) : days.filter(Boolean).at(-1) || 0;
-    return { start, value: round(value), goal, done: met(value, goal) };
+    const done = met(value, goal);
+    return { start, value: round(value), goal, done, pause: own === null && !done };
   }
   const [value = 0, at = null] = h.log[start] || [];
-  const goal = goalOn(h, start);
-  return { start, value, goal, done: met(value, goal), at };
+  const goal = goalOn(h, start), done = met(value, goal);
+  return { start, value, goal, done, at, pause: !done && rests(h, start) };
 }
 export const round = (n) => Math.round(n * 100) / 100;
 
-/** State on `today`: value, goal, left, done and the streak (an open day or week does not break it). */
+/** The period before `start` that counts, back to `stop`: resting ones neither break a streak nor add to it. */
+function prevCounted(h, start, stop) {
+  let p = prevPeriod(h, start);
+  while (p > stop && periodState(h, p).pause) p = prevPeriod(h, p);
+  return p;
+}
+/** State on `today`: value, goal, left, done and the streak (an open day or week does not break it). `rest` = nothing to do today because of a break. */
 export function habitState(h, today) {
   const p = periodState(h, periodOf(h, today));
   const day = h.log[today] || [];
-  const alive = h.run_end && h.run_end >= prevPeriod(h, p.start);
-  return { ...p, left: Math.max(0, round(p.goal - p.value)), dayValue: day[0] || 0, at: day[1] || null, streak: alive ? h.run : 0 };
+  const alive = h.run_end && h.run_end >= prevCounted(h, p.start, h.run_end);
+  const rest = rests(h, today) && !(h.period === 'week' ? day[0] > 0 || p.done : p.done);
+  return { ...p, left: Math.max(0, round(p.goal - p.value)), dayValue: day[0] || 0, at: day[1] || null, rest, streak: alive ? h.run : 0 };
 }
 
 /** The last n periods, oldest first. `off` = before the habit started. */
@@ -70,12 +93,12 @@ export function lastPeriods(h, today, n) {
   return out;
 }
 
-/** All finished periods from..to that count for the quota: an open current one and an unfinished first one are left out. */
+/** All finished periods from..to that count for the quota: an open current one, an unfinished first one and resting ones are left out. */
 export function countedPeriods(h, from, to, today) {
   const cur = periodOf(h, today), first = periodOf(h, h.start_day), out = [];
   for (let s = periodOf(h, from < h.start_day ? h.start_day : from); s <= to && s <= cur; s = addDays(s, h.period === 'week' ? 7 : 1)) {
     const p = periodState(h, s);
-    if (p.done || (s !== cur && s !== first)) out.push(p);
+    if (p.done || (s !== cur && s !== first && !p.pause)) out.push(p);
   }
   return out;
 }
@@ -84,7 +107,7 @@ export function countedPeriods(h, from, to, today) {
 export function runs(h, starts) {
   let run = 0, best = 0, last = null;
   for (const s of starts) {
-    run = last && prevPeriod(h, s) === last ? run + 1 : 1;
+    run = last && prevCounted(h, s, last) === last ? run + 1 : 1;
     if (run > best) best = run;
     last = s;
   }

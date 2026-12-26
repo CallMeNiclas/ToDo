@@ -1,5 +1,5 @@
 // Service worker: offline app shell, push notifications, notification clicks.
-const CACHE = 'ntd-shell-v92';
+const CACHE = 'ntd-shell-v93';
 const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/parse.js', '/js/rules.js', '/js/habits.js', '/js/icons.js', '/manifest.webmanifest', '/icons/logo-v5.png', '/icons/icon-v5-192.png'];
 
 self.addEventListener('install', (e) => {

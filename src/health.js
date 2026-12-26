@@ -8,7 +8,7 @@ import { getSetting, setSetting, InputError } from './tasks.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { listEvents } from './google.js';
 import { listHabits, writeHealth } from './habits.js';
-import { bedPlan, nightOf, nightOfNote, goalOn, hm, minOf, clockOf, LOG_DAYS } from '../public/js/habits.js';
+import { breakOn, bedPlan, nightOf, nightOfNote, goalOn, hm, minOf, clockOf, LOG_DAYS } from '../public/js/habits.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -106,6 +106,8 @@ export async function bedCron(env, deliver, log, at = new Date()) {
   if (!r) return;
   const now = localNow(env.TIMEZONE, at), day = nightOf(now.date, now.time);
   const h = sleepHabit(await listHabits(env, now.date));
+  const b = breakOn(h, day);
+  if (b && b.goal === null) return; // „Urlaub & Pause“
   const plan = bedPlan(h, day, h.opts.cal === false ? null : await firstEvent(env, day, now, at));
   const late = nowFor(now, day) - (plan.bed - h.opts.remind);
   if (!h.opts.remind || late < 0 || late > LATE_MIN || r.last_slot === bedSlot(day)) return;

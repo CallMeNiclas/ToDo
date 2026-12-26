@@ -2,7 +2,7 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday } from './time.js';
-import { LOG_DAYS, quota, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
+import { LOG_DAYS, quota, habitState, breakOn, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
 import { bedMoved, byHand } from './health.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 
@@ -15,7 +15,7 @@ function rowToHabit(r) {
   return {
     id: r.id, name: r.name, icon: r.icon, category: r.category, color: r.color, kind: r.kind, period: r.period,
     goals: JSON.parse(r.goals), unit: r.unit, times: JSON.parse(r.times), days: JSON.parse(r.days), focus_min: r.focus_min,
-    in_today: !!r.in_today, sort: r.sort, start_day: r.start_day, run: r.run, run_end: r.run_end, best: r.best ?? null, opts: JSON.parse(r.opts || '{}'), log: {},
+    in_today: !!r.in_today, sort: r.sort, start_day: r.start_day, run: r.run, run_end: r.run_end, best: r.best ?? null, opts: JSON.parse(r.opts || '{}'), breaks: [], log: {},
   };
 }
 const fill = (habits, rows) => {
@@ -24,13 +24,22 @@ const fill = (habits, rows) => {
   return habits;
 };
 
+// on its own and not in the batch: right after a deploy the table may be missing for some seconds, the habits must still arrive
+const breakRows = (env) => env.DB.prepare('SELECT kind, from_day, to_day, habits, created_at FROM habit_breaks ORDER BY created_at, rowid').all().then((r) => r.results.map((b) => ({ ...b, night: nightAt(env, b.created_at) })), (e) => { console.error('habit breaks', e); return []; });
+const nightAt = (env, iso) => { const n = localNow(env.TIMEZONE, new Date(iso)); return nightOf(n.date, n.time); };
+/** Hands every habit its part of the breaks (src/breaks.js). A goal for sleep counts from the first night after it was entered: the one before is over. */
+const withBreaks = (habits, rows) => {
+  for (const r of rows) { const own = JSON.parse(r.habits); for (const h of habits) { const goal = h.id in own ? own[h.id] : 0; h.breaks.push({ from: goal && h.kind === 'sleep' && r.night > r.from_day ? r.night : r.from_day, to: r.to_day, kind: r.kind, goal }); } }
+  return habits;
+};
+
 /** All habits with the entries of the last five weeks. */
 export async function listHabits(env, today = localNow(env.TIMEZONE).date) {
-  const [items, days] = await env.DB.batch([
+  const [[items, days], breaks] = await Promise.all([env.DB.batch([
     env.DB.prepare('SELECT * FROM habit_items WHERE archived = 0 ORDER BY sort, created_at'),
     env.DB.prepare('SELECT habit_id, day, value, done_at, note FROM habit_days WHERE day > ?').bind(addDays(today, -LOG_DAYS)),
-  ]);
-  const list = fill(items.results.map(rowToHabit), days.results);
+  ]), breakRows(env)]);
+  const list = withBreaks(fill(items.results.map(rowToHabit), days.results), breaks);
   for (const [i, h] of list.entries()) if (items.results[i].best === null) h.best = await refreshRun(env, h.id); // only once, for habits from before the column
   return list;
 }
@@ -39,11 +48,11 @@ async function getHabit(env, id, { full = false } = {}) {
   const r = await env.DB.prepare('SELECT * FROM habit_items WHERE id = ? AND archived = 0').bind(id).first();
   if (!r) throw new InputError('Habit nicht gefunden');
   const since = full ? '' : addDays(localNow(env.TIMEZONE).date, -LOG_DAYS);
-  const { results } = await env.DB.prepare('SELECT * FROM habit_days WHERE habit_id = ? AND day > ?').bind(id, since).all();
-  return fill([rowToHabit(r)], results)[0];
+  const [days, breaks] = await Promise.all([env.DB.prepare('SELECT * FROM habit_days WHERE habit_id = ? AND day > ?').bind(id, since).all(), breakRows(env)]);
+  return withBreaks(fill([rowToHabit(r)], days.results), breaks)[0];
 }
 /** Refreshes the stored streak and the longest one from all entries. */
-async function refreshRun(env, id) {
+export async function refreshRun(env, id) {
   const h = await getHabit(env, id, { full: true });
   const { run, end, best } = runs(h, doneStarts(h));
   await env.DB.prepare('UPDATE habit_items SET run = ?, run_end = ?, best = ? WHERE id = ?').bind(run, end, best, id).run();
@@ -94,7 +103,11 @@ function clean(env, input, old) {
 const SLEEP_GOAL = 450, SLEEP_WE = 510;
 /** What a new goal looks like in `goals` (without its start day). */
 function newGoal(input, kind, period, old) {
-  if (kind !== 'sleep') return { goal: cleanGoal(input, kind, period) };
+  if (kind !== 'sleep') {
+    const goal = cleanGoal(input, kind, period), own = input.goal_we === undefined ? old?.we : input.goal_we;
+    const we = own && goal && kind !== 'check' && period === 'day' ? cleanGoal({ goal: own }, kind, period) : 0; // daily numbers and focus can have a goal for the weekend
+    return we && we !== goal ? { goal, we } : { goal };
+  }
   const min = (v, d) => { const n = Math.round(Number(v ?? d)); if (!(n >= 240 && n <= 720)) throw new InputError('Schlaf-Ziel: 4 bis 12 Stunden'); return n; };
   return { goal: min(input.goal, old?.goal ?? SLEEP_GOAL), we: min(input.goal_we, old?.we ?? SLEEP_WE) };
 }
@@ -149,7 +162,7 @@ export async function updateHabit(env, id, input) {
   const kind = c.kind || h.kind, period = c.period || h.period, now = localNow(env.TIMEZONE), today = now.date;
   if (input.goal !== undefined || input.goal_we !== undefined || c.kind || c.period) {
     const last = h.goals.at(-1), sleep = kind === 'sleep';
-    const goal = newGoal(sleep ? input : { goal: input.goal ?? goalOn(h, today) }, kind, period, last);
+    const goal = newGoal(sleep ? input : { ...input, goal: input.goal ?? last.goal }, kind, period, last);
     const from = sleep ? nightOf(today, now.time) : periodOf({ period }, today); // sleep: from the coming night on
     // a new goal counts from today (or this week) on; without entries there is no history to keep
     const old = used ? h.goals.filter((g) => g.from < from) : [];
@@ -258,7 +271,7 @@ export async function snoozeHabit(env, id, minutes = 60) {
 const WD = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const widgetIcon = (h) => (HABIT_ICONS.includes(h.icon) ? h.icon : 'habits');
 const isDone = (h, st) => st.done || (h.period === 'week' && h.kind === 'check' && st.dayValue > 0);
-const inToday = (h, st, day) => h.in_today && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || h.days.includes(isoWeekday(day)))));
+const inToday = (h, st, day) => h.in_today && !st.rest && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || h.days.includes(isoWeekday(day)))));
 
 /** Ring (0–1), done and the small line of a habit. */
 function widgetFace(h, day, tz) {
@@ -281,10 +294,10 @@ export function widgetHabits(list, day, tz) {
 /** Course of one habit for the large widget: a number with a goal if there is one, else focus time, else the first to tick. */
 export function widgetChart(list, day) {
   const rank = (h) => (h.period === 'week' ? 4 : 0) + (h.kind === 'number' ? (goalOn(h, day) ? 0 : 2) : h.kind === 'focus' ? 1 : 3);
-  const h = list.filter((x) => x.in_today && x.kind !== 'sleep').sort((a, b) => rank(a) - rank(b))[0];
+  const h = list.filter((x) => x.in_today && x.kind !== 'sleep' && !habitState(x, day).rest).sort((a, b) => rank(a) - rank(b))[0];
   if (!h) return null;
   const week = h.period === 'week', dots = h.kind === 'check' && !week, st = habitState(h, day);
-  const all = lastPeriods(h, day, week ? 5 : 7), max = Math.max(st.goal, ...all.map((x) => x.value)) || 1, known = all.filter((x) => !x.off);
+  const all = lastPeriods(h, day, week ? 5 : 7), max = Math.max(st.goal, ...all.map((x) => x.value)) || 1, known = all.filter((x) => !x.off && !x.pause);
   const u = h.kind === 'focus' ? 'Min.' : h.kind === 'check' ? '' : h.unit && h.unit !== h.name ? h.unit : '';
   return {
     name: h.name, icon: widgetIcon(h), color: h.color, dots,
@@ -292,7 +305,7 @@ export function widgetChart(list, day) {
     goal: dots ? `von ${known.length} ${known.length === 1 ? 'Tag' : 'Tagen'}` : [st.goal ? `von ${nf(st.goal)}` : '', u, week ? 'diese Woche' : ''].filter(Boolean).join(' '),
     streak: st.streak ? `${st.streak} ${week ? (st.streak === 1 ? 'Woche' : 'Wochen') : st.streak === 1 ? 'Tag' : 'Tage'}` : null,
     line: st.goal && !dots ? round(st.goal / max) : null,
-    bars: all.map((x) => ({ label: week ? `${+x.start.slice(8)}.${+x.start.slice(5, 7)}.` : WD[isoWeekday(x.start)], v: round(x.value / max), done: x.done, now: x.current, off: x.off })),
+    bars: all.map((x) => ({ label: week ? `${+x.start.slice(8)}.${+x.start.slice(5, 7)}.` : WD[isoWeekday(x.start)], v: round(x.value / max), done: x.done, now: x.current, off: x.off || x.pause })), // a resting day looks like one before the start
   };
 }
 
@@ -310,8 +323,8 @@ export function reminderText(h, st, nth = 1) {
   if (week) return { title: h.name, body: `${st.value} von ${st.goal} diese Woche` };
   return { title: h.name, body: `Heute noch offen${nth > 1 ? ` · ${nth}. Erinnerung` : ''}` };
 }
-/** Still something to do today? A weekly habit is quiet for the day after an entry. */
-export const isOpen = (h, st) => !st.done && !(h.period === 'week' && st.dayValue > 0);
+/** Still something to do today? Not during a break; a weekly habit is quiet for the day after an entry. */
+export const isOpen = (h, st) => !st.done && !st.rest && !(h.period === 'week' && st.dayValue > 0);
 
 /** Cron (every minute): remind at the chosen times, only while the goal is open. */
 export async function habitCron(env, deliver, log, at = new Date()) {
@@ -359,7 +372,7 @@ export async function suggestHabit(env) {
     env.DB.prepare('SELECT title, COUNT(*) AS n FROM tasks WHERE created_at >= ? AND parent_id IS NULL AND recurrence IS NULL GROUP BY lower(trim(title)) HAVING COUNT(*) >= 3').bind(since),
     env.DB.prepare('SELECT name FROM habit_items WHERE archived = 0'),
   ]);
-  const taken = [...no.keys, ...habits.results.map((h) => keyOf(h.name))].filter(Boolean);
+  const taken = [...no.keys.filter((k) => !k.startsWith('break:')), ...habits.results.map((h) => keyOf(h.name))].filter(Boolean);
   const list = [];
   const add = (title, score, text, preset, tasks) => {
     const name = plain(title), key = keyOf(title);
@@ -386,7 +399,7 @@ export async function suggestHabit(env) {
 export async function dismissSuggestion(env, key) {
   const no = JSON.parse((await getSetting(env, 'habit_no')) || '{"keys":[],"day":""}');
   if (typeof key === 'string' && key && !no.keys.includes(key)) no.keys.push(key.slice(0, 200));
-  no.day = localNow(env.TIMEZONE).date;
+  if (!String(key).startsWith('break:')) no.day = localNow(env.TIMEZONE).date; // a holiday from the calendar is a different question (src/breaks.js)
   no.keys = no.keys.slice(-300);
   await setSetting(env, 'habit_no', JSON.stringify(no));
   return { ok: true };
@@ -395,10 +408,10 @@ export async function dismissSuggestion(env, key) {
 // ---------------------------------------------------------------- statistics
 /** Everything for the statistics page: all entries with their focus seconds. */
 export async function habitStats(env) {
-  const [items, days] = await env.DB.batch([
+  const [[items, days], breaks] = await Promise.all([env.DB.batch([
     env.DB.prepare('SELECT * FROM habit_items WHERE archived = 0 ORDER BY sort, created_at'),
     env.DB.prepare('SELECT habit_id, day, value, focus_sec FROM habit_days ORDER BY day'),
-  ]);
+  ]), breakRows(env)]);
   const habits = items.results.map((r) => { const { times, sort, focus_min, in_today, opts, ...h } = rowToHabit(r); return { ...h, focus: {} }; });
   const by = new Map(habits.map((h) => [h.id, h]));
   for (const r of days.results) {
@@ -407,7 +420,7 @@ export async function habitStats(env) {
     h.log[r.day] = [r.value];
     if (r.focus_sec) h.focus[r.day] = r.focus_sec;
   }
-  return habits;
+  return withBreaks(habits, breaks);
 }
 
 /** The habits page of the monthly review; null when nothing was tracked in that month. */
@@ -439,7 +452,8 @@ export function wrappedHabits(habits, ym, today) {
 /** Short view for Claude (MCP). */
 export function habitView(h, today) {
   const st = habitState(h, today), week = h.period === 'week', q = quota(h, today), best = Math.max(h.best || 0, st.streak);
-  const facts = { longest_streak: best ? `${best} ${week ? 'Wochen' : 'Tage'}` : undefined, quota: q ? `${q.pct} % (${q.done} von ${q.n} ${week ? 'Wochen' : 'Tagen'})` : undefined };
+  const b = breakOn(h, today), until = b && (b.to ? `bis ${b.to}` : 'ohne Enddatum');
+  const facts = { paused: b && b.goal === null ? until : undefined, own_goal: b?.goal ? `${{ holiday: 'Urlaub', sick: 'Krank', pause: 'Ausnahme' }[b.kind]}, ${until}` : undefined, goal_weekend: h.kind !== 'sleep' && h.goals.at(-1).we || undefined, longest_streak: best ? `${best} ${week ? 'Wochen' : 'Tage'}` : undefined, quota: q ? `${q.pct} % (${q.done} von ${q.n} ${week ? 'Wochen' : 'Tagen'})` : undefined };
   if (h.kind === 'sleep') {
     const g = h.goals.at(-1), n = nightOfNote(h.log[today]?.[2], st.value);
     return { id: h.id, name: h.name, kind: h.kind, source: 'Apple Health', last_night: st.value ? hm(st.value) : undefined, asleep: n?.start ? `${n.start}–${n.end}` : undefined, naps: n?.nap ? hm(n.nap) : undefined, goal: hm(st.goal), done: st.done, streak: `${st.streak} Tage`, ...facts, goal_minutes: g.goal, goal_weekend_minutes: g.we, wake: h.opts.wake, wake_weekend: h.opts.wake_we, bed_reminder_minutes: h.opts.remind };

@@ -10,6 +10,7 @@ import { getStats, getWrapped } from './stats.js';
 import { taskHistory } from './history.js';
 import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
 import * as H from './habits.js';
+import { listBreaks, saveBreak, endBreak, suggestBreak } from './breaks.js';
 import { applySleep, healthView } from './health.js';
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -31,7 +32,7 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin, breaks] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
@@ -39,11 +40,12 @@ export async function handleApi(request, env) {
         healthView(env).catch((e) => { console.error('health', e); return null; }),
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
         T.doneMinutes(env, startOfToday),
+        listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday, doneMin, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
-        liveTasks: live.map((p) => p.task_id), habits, health, missionsDone: missions.filter((m) => m.done),
+        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done),
       });
     }
 
@@ -80,8 +82,10 @@ export async function handleApi(request, env) {
       return json(made, 201);
     }
     if (path === '/habits/order' && method === 'POST') return json({ habits: await hab(H.sortHabits(env, Array.isArray(body.ids) ? body.ids : [])) });
-    if (path === '/habits/suggestion' && method === 'GET') return json({ suggestion: await H.suggestHabit(env) });
+    if (path === '/habits/suggestion' && method === 'GET') { const [suggestion, rest] = await Promise.all([H.suggestHabit(env), suggestBreak(env)]); return json({ suggestion, break: rest }); }
     if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
+    if (path === '/habits/breaks' && method === 'POST') return json(await hab(saveBreak(env, body)));
+    if ((r = m(/^\/habits\/breaks\/([\w-]+)$/)) && method === 'DELETE') return json(await hab(endBreak(env, r[1], url.searchParams.get('from'))));
     if ((r = m(/^\/habits\/([\w-]+)$/))) {
       if (method === 'PATCH') return json(await hab(H.updateHabit(env, r[1], body)));
       if (method === 'DELETE') return json(await hab(H.deleteHabit(env, r[1])));

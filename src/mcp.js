@@ -5,6 +5,7 @@ import { localNow, addDays, isoWeekday, zonedToUtc } from './time.js';
 import { touchLiveTask, nativeRefreshWidgets } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
+import { listBreaks, saveBreak, endBreak } from './breaks.js';
 import { taskHistory } from './history.js';
 import { isAnytime, isMission, missionDay, missionOk, TOP_N, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
@@ -98,7 +99,7 @@ const TOOLS = [
         kind: { type: 'string', enum: ['check', 'number', 'focus'], description: 'check = abhaken (Standard), number = Zahl eintragen (z. B. Schritte), focus = Fokuszeit in Minuten' },
         period: { type: 'string', enum: ['day', 'week'], description: 'täglich (Standard) oder wöchentlich' },
         goal: { type: 'number', description: 'Ziel je Tag bzw. Woche: check wöchentlich 1–7 (Mal pro Woche), number = Zahl (0 = nur notieren, z. B. Gewicht), focus = Minuten, Schlaf = Minuten für Mo–Fr. Bei check täglich weglassen.' },
-        goal_weekend: { type: 'integer', description: 'Nur Schlaf: Ziel in Minuten für Sa und So' },
+        goal_weekend: { type: ['number', 'null'], description: 'Eigenes Ziel für Sa und So: Schlaf in Minuten, täglich auch bei number und focus. null = am Wochenende wie sonst (nicht bei Schlaf)' },
         wake: { type: 'string', description: 'Nur Schlaf: Aufstehen Mo–Fr (HH:MM), daraus und aus dem Ziel ergibt sich die Bettzeit' },
         wake_weekend: { type: 'string', description: 'Nur Schlaf: Aufstehen Sa und So (HH:MM)' },
         unit: { type: 'string', description: 'Einheit bei number, z. B. "Schritte", "kg", "ml"' },
@@ -109,6 +110,26 @@ const TOOLS = [
         show_in_today: { type: 'boolean', description: 'In „Heute“ zeigen (Standard ja)' },
         show_in_widget: { type: 'boolean', description: 'Oben im iPhone-Widget „Heute“ zeigen (Standard ja)' },
         icon: { type: 'string', enum: HABIT_ICONS, description: 'Sonst passend zum Namen gewählt' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'manage_break',
+    description: 'Urlaub & Pause: ein Zeitraum, in dem Habits pausieren (keine Erinnerung, Serie und Quote bleiben stehen) oder ein eigenes Ziel haben. set = eintragen oder den laufenden Zeitraum ändern, end = beenden. Was läuft und geplant ist, steht in get_habits unter breaks. Beginn höchstens 3 Tage rückwirkend. Nur auf Wunsch des Nutzers eintragen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['set', 'end'] },
+        id: { type: 'string', description: 'ID aus get_habits → breaks, nur für einen geplanten Zeitraum nötig. Ohne id gilt der laufende.' },
+        kind: { type: 'string', enum: ['holiday', 'sick', 'pause'], description: 'holiday = Urlaub (Standard), sick = Krank, pause = Anderes, z. B. Messe' },
+        from: { type: 'string', description: 'Erster Tag YYYY-MM-DD, Standard heute' },
+        to: { type: ['string', 'null'], description: 'Letzter Tag YYYY-MM-DD, null = offen (z. B. bei Krank)' },
+        habits: {
+          type: 'array', description: 'Regel je Habit. Weglassen = alle pausieren. Nicht genannte laufen normal weiter (bei einer Änderung bleiben sie, wie sie sind).',
+          items: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, mode: { type: 'string', enum: ['pause', 'goal', 'normal'] }, goal: { type: 'number', description: 'Bei mode goal: eigenes Ziel je Tag bzw. Woche (Schlaf in Minuten)' } }, required: ['habit', 'mode'] },
+        },
+        end_from: { type: 'string', enum: ['today', 'tomorrow'], description: 'Bei end: ab wann wieder die normalen Ziele gelten (Standard today)' },
       },
       required: ['action'],
     },
@@ -204,6 +225,8 @@ async function calendar(env, from, toInclusive) {
     return { error: e instanceof GoogleNotConnected ? 'Google Kalender nicht verbunden' : e.message };
   }
 }
+/** „Urlaub & Pause“ with the names of the habits. */
+const breakView = (b, list) => ({ id: b.id, kind: b.kind, from: b.from, to: b.to || 'offen', habits: Object.fromEntries(list.filter((h) => h.id in b.habits).map((h) => [h.name, b.habits[h.id] === null ? 'Pause' : `Ziel ${b.habits[h.id]}`])) });
 function findHabit(list, ref) {
   const q = String(ref || '').trim().toLowerCase();
   const h = list.find((x) => x.id === ref) || list.find((x) => x.name.toLowerCase() === q);
@@ -374,7 +397,7 @@ export async function callTool(env, name, a = {}) {
       return out;
     }
     case 'get_habits':
-      return { today: c.today, habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)) };
+      { const [list, breaks] = await Promise.all([listHabits(env, c.today), listBreaks(env, c.today)]); return { today: c.today, habits: list.map((h) => habitView(h, c.today)), breaks: breaks.length ? breaks.map((b) => breakView(b, list)) : undefined }; }
     case 'log_habit': {
       const h = findHabit(await listHabits(env, c.today), a.habit);
       if (h.kind === 'sleep') throw new T.InputError('Schlaf kommt aus Apple Health und wird nicht eingetragen');
@@ -382,6 +405,22 @@ export async function callTool(env, name, a = {}) {
       const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
       await nativeRefreshWidgets(env);
       return habitView(logged, c.today);
+    }
+    case 'manage_break': {
+      const [list, breaks] = await Promise.all([listHabits(env, c.today), listBreaks(env, c.today)]);
+      const running = breaks.find((b) => b.from <= c.today), b = a.id ? breaks.find((x) => x.id === a.id) : a.action === 'end' || !(a.from > c.today) ? running : null;
+      if (a.id && !b) throw new T.InputError('Diesen Zeitraum gibt es nicht');
+      let r;
+      if (a.action === 'end') {
+        if (!b) throw new T.InputError('Gerade läuft weder Urlaub noch Pause');
+        r = await endBreak(env, b.id, a.end_from);
+      } else if (a.action === 'set') {
+        const fresh = !b || (a.kind && a.kind !== b.kind), habits = fresh ? (a.habits ? {} : Object.fromEntries(list.map((h) => [h.id, null]))) : { ...b.habits };
+        for (const x of a.habits || []) { const h = findHabit(list, x.habit); if (x.mode === 'normal') delete habits[h.id]; else habits[h.id] = x.mode === 'pause' ? null : x.goal ?? ''; }
+        r = await saveBreak(env, { id: b?.id, kind: a.kind, from: a.from, to: a.to, habits });
+      } else throw new T.InputError('Unbekannte action');
+      await nativeRefreshWidgets(env);
+      return { breaks: r.breaks.map((x) => breakView(x, r.habits)) };
     }
     case 'manage_habit': {
       const list = await listHabits(env, c.today);
@@ -424,7 +463,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben; Urlaub, Krankheit und Pausen für Habits mit manage_break.",
       });
     case 'ping':
       return result({});
