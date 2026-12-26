@@ -43,8 +43,7 @@ jobs:
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
-          brew install xcodegen
-          cd ios && xcodegen generate
+          bash ios/ci/xcodegen.sh ios
 
       - name: Prüf-Build (Simulator, ohne Signatur)
         if: env.ASC_KEY_P8 == ''
