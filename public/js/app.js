@@ -698,9 +698,9 @@ function planBody() {
   const now = mins(nowHM()), { past, late, show } = PLAN.split = planSplit(PLAN.items, now, planOpen, !!DRAG);
   const card = (it) => {
     const t = it.task, over = (it.d ? it.s + it.d <= now : it.s < now), src = DRAG?.it.k === it.k ? ' src' : '';
-    if (!it.small && planUp(t.id)) return `<div class="dg-t up" data-k="${it.k}">${cardHtml(t)}</div>`;
-    if (!it.small) return `<div class="dg-t${src}" data-k="${it.k}">${rowHtml(t, { inToday: true, grid: over ? 'overdue' : 'time' })}</div>`;
-    return `<div class="dg-t small${isMission(t) ? ' mis' : ''}${src}" data-k="${it.k}"><div class="task" data-open="${t.id}">${art(isMission(t) ? 'mission' : 'moon', S.today)}<div class="tbody"><div class="tt">${esc(t.title)}</div><div class="tmeta"><span class="m${over ? ' overdue' : ''}">${gridTime(t)}</span></div></div></div></div>`;
+    if (!it.small && planUp(t.id)) return `<div class="dg-t up" data-k="${it.k}" style="${toneOf(t)}">${cardHtml(t)}</div>`;
+    if (!it.small) return `<div class="dg-t${src}" data-k="${it.k}" style="${toneOf(t)}">${rowHtml(t, { inToday: true, grid: over ? 'overdue' : 'time' })}</div>`;
+    return `<div class="dg-t small${isMission(t) ? ' mis' : ''}${src}" data-k="${it.k}" style="${toneOf(t)}"><div class="task" data-open="${t.id}">${art(isMission(t) ? 'mission' : 'moon', S.today)}<div class="tbody"><div class="tt">${esc(t.title)}</div><div class="tmeta"><span class="m${over ? ' overdue' : ''}">${gridTime(t)}</span></div></div></div></div>`;
   };
   const n = planOpen ? planSplit(PLAN.items, now).past.length : past.length, rest = late.filter((it) => !it.small);
   const fold = n ? `<button class="dg-f" data-act="plan-past" aria-expanded="${planOpen}">${planOpen ? 'Weniger' : `<span>${n} <span class="w">${n === 1 ? 'Termin' : 'Termine'} </span>vorbei</span>`}${ic('down')}</button>` : '';
@@ -708,6 +708,8 @@ function planBody() {
     + (!show.length && !fold && !rest.length && !DRAG ? '<div class="dg-0">Heute steht noch nichts mit Uhrzeit an.<br>Zieh eine Aufgabe hierher.</div>' : '')
     + (show.length || DRAG ? `<div class="dg" style="height:${planH}px"><div class="dg-b"></div>${show.filter((it) => it.task).map(card).join('')}</div>` : '');
 }
+/** Colour of the area (repeating tasks have a second tone) for a card or bar in the plan. */
+const toneOf = (t) => { const c = RULES.taskTone?.(t, S.projects); return c ? `--tone:${esc(c)};` : ''; };
 const gridTime = (t) => (endTime(t) ? `${t.due_time}\u2060–\u2060${endTime(t)}` : t.due_time);
 /** Where everything in the grid is right now, so that it can move from there to its new place. */
 const planSpots = () => { const g = $('.dg'); return g && { h: g.offsetHeight, y: new Map($$('[data-k]', g).map((el) => [el.dataset.k, el.offsetTop])) }; };
@@ -727,7 +729,7 @@ function layoutPlan(was) {
   $('.dg-b', g).innerHTML = L.lines.map((l) => `<div class="dg-h" data-k="h${l.m}" style="top:${px(l.y)}">${l.label ? `<span>${dayTime(l.m)}</span>` : ''}</div>`).join('')
     + L.gaps.map((x) => `<div class="dg-g" style="top:${px(x.y)};height:${x.h}px">${x.free && PLAN.sure ? `<span>${planSpan(x.free)} frei</span>` : ''}</div>`).join('')
     + L.blocks.map(block).join('')
-    + L.cards.map((c) => `<i class="dg-r${c.it.small && isMission(c.it.task) ? ' mis' : ''}" style="top:${px(c.bar.y)};height:${px(c.bar.h)}"></i>`).join('')
+    + L.cards.map((c) => `<i class="dg-r${c.it.small && isMission(c.it.task) ? ' mis' : ''}" style="${toneOf(c.it.task)}top:${px(c.bar.y)};height:${px(c.bar.h)}"></i>`).join('')
     + `<div class="dg-n${L.now.live ? ' live' : ''}" data-k="now" style="top:${px(L.now.y)}"><span>${dayTime(now)}</span></div>`;
   let h = L.h;
   for (const c of L.cards) {
@@ -797,7 +799,7 @@ function lift({ it, el }, x, y) {
   const now = box ? $$('[data-k]', w).find((n) => n.dataset.k === it.k) : el;
   main.scrollTop += now.getBoundingClientRect().top - r.top;
   now.classList.add('src');
-  if (box) { g.innerHTML = el.outerHTML; DRAG.el = g.firstElementChild; } else { g.innerHTML = `<div class="dg-t">${rowHtml(it.task, { inToday: true, ...(it.s === null ? {} : { grid: 'time' }) })}</div>`; DRAG.el = g.firstElementChild; }
+  if (box) { g.innerHTML = el.outerHTML; DRAG.el = g.firstElementChild; } else { g.innerHTML = `<div class="dg-t" style="${toneOf(it.task)}">${rowHtml(it.task, { inToday: true, ...(it.s === null ? {} : { grid: 'time' }) })}</div>`; DRAG.el = g.firstElementChild; }
   DRAG.time = it.s !== null && $$('*', DRAG.el).find((n) => !n.children.length && n.textContent.includes(dayTime(it.s)));
   const width = box ? r.width : Math.min(r.width, 260);
   Object.assign(DRAG, box ? { dx: x - r.left, dy: y - r.top } : { dx: Math.min(x - r.left, width / 2), dy: 22 });
@@ -1450,7 +1452,7 @@ const ticking = new Map(); // id -> timer: box is ticked, the task leaves when t
 let tickAnim = null; // the box that was just ticked pops once (not again on later re-renders)
 /** Checkbox tap: fill the box, keep the row a moment (tap again = undo), then fold it away and complete. */
 function tick(id) {
-  haptic();
+  haptic('medium');
   if (ticking.has(id)) { clearTimeout(ticking.get(id)); ticking.delete(id); render(); return; }
   if (!byId(id)) return;
   ticking.set(id, setTimeout(() => commitTick(id), TICK_MS));
@@ -2313,7 +2315,7 @@ async function habitLog(id, value, day = S.today) {
   if (!r) return;
   if (r !== 'later') { putHabit(r); store.set('stats', null); render(); }
   const done = !was && periodState(habit(id), periodOf(h, day)).done;
-  haptic(done ? 'success' : 'light');
+  haptic(done ? 'success' : 'medium');
   const n = hst(habit(id)).streak, when = day === S.today ? '' : ` · ${relShort(day)}`;
   const text = done ? `🎉 ${h.name} geschafft${n > 1 ? ` · ${streakText(h, n)} in Folge` : when}` : h.kind === 'check' ? (value ? `${h.name} erledigt${when}` : `${h.name} wieder offen${when}`) : value ? `${h.name}: ${nfd(value)}${habUnit(h) ? ' ' + habUnit(h) : ''}${when}` : `${h.name}: Eintrag gelöscht${when}`;
   toast(text, 'Rückgängig', () => habitLog(id, before?.[0] || 0, day));
@@ -3126,13 +3128,12 @@ function openNewList() {
     if (b.dataset.n === 'filter') editFilter(null);
   });
 }
-const COLORS = [['#3478f6', 'Blau'], ['#34c759', 'Grün'], ['#ff9500', 'Orange'], ['#af52de', 'Lila'], ['#ff3b30', 'Rot'], ['#5ac8fa', 'Hellblau'], ['#ffcc00', 'Gelb'], ['#ff2d55', 'Pink'], ['#8e8e93', 'Grau']];
 const goHome = () => go(isMobile() ? '#/home' : '#/today');
 function projectMenu(id) {
   const p = project(id);
   formPop(p.is_main ? 'Bereich bearbeiten' : 'Projekt bearbeiten', [{ name: 'name', label: 'Name', value: p.name },
     ...(p.is_main ? [] : [{ name: 'area_id', label: 'Bereich', type: 'select', options: areaOptions(p.parent_id) }]),
-    { name: 'color', label: 'Farbe', type: 'select', options: COLORS.map(([v, l]) => `<option value="${v}" ${p.color === v ? 'selected' : ''}>${l}</option>`).join('') }],
+    { name: 'color', label: 'Farbe', type: 'select', options: (RULES.AREA_COLORS || []).map(([v, l]) => `<option value="${v}" ${p.color === v ? 'selected' : ''}>${l}</option>`).join('') }],
   async (v) => { Object.assign(p, await api('/projects/' + id, { method: 'PATCH', body: { name: v.name, color: v.color, ...(p.is_main ? {} : { area_id: v.area_id || null }) } })); }, {
     remove: {
       sure: () => {

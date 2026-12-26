@@ -937,13 +937,16 @@ body.no-scroll { overflow: hidden; }
 .dg-e.tiny { padding-top: 0; padding-bottom: 0; }
 .dg-e.cut { border-top-left-radius: 0; border-top-right-radius: 0; }
 .dg-e.past { opacity: .45; }
-.dg-r { position: absolute; left: calc(var(--ax) + var(--l) + 6px); width: 4px; border-radius: 2px; background: var(--orange); }
+.dg-r { position: absolute; left: calc(var(--ax) + var(--l) + 6px); width: 4px; border-radius: 2px; background: var(--tone, var(--muted)); }
 .dg-n { position: absolute; left: 0; right: 0; height: 0; z-index: 3; pointer-events: none; }
 .dg-n::after { content: ''; position: absolute; left: var(--ax); right: 0; top: -1px; height: 2px; border-radius: 2px; background: var(--red); }
 .dg-n.live::after { left: calc(var(--ax) + var(--l) + 4px); }
 .dg-n span { position: absolute; left: 2px; top: -9px; padding: 0 6px; border-radius: 6px; background: var(--red); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
 .dg-e, .dg-t .tt { -webkit-hyphenate-limit-before: 4; -webkit-hyphenate-limit-after: 4; hyphenate-limit-chars: 9 4 4; }
 .dg-t { position: absolute; left: calc(var(--ax) + var(--l) + var(--gap)); right: 0; z-index: 4; border-radius: 12px; background: color-mix(in srgb, var(--fg) 7%, var(--card)); }
+.dg-t[style*="--tone"] { background: color-mix(in srgb, var(--tone) 24%, var(--card)); }
+.dg-t[style*="--tone"] .tmeta { color: color-mix(in srgb, var(--fg) 76%, var(--card)); }
+.dg-t[style*="--tone"] .cb.p4:not(.checked) { border-color: color-mix(in srgb, var(--fg) 48%, var(--card)); }
 .crd.plan .dg-w .dg-t > .task { height: 100%; box-sizing: border-box; gap: 9px; padding: 6px 8px 7px 9px; border-radius: inherit; }
 .dg-t .tt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; font-weight: 500; line-height: 19px; -webkit-hyphens: auto; hyphens: auto; }
 .dg-t .tmeta { margin-top: 0; font-size: 12.5px; line-height: 17px; font-variant-numeric: tabular-nums; }
@@ -953,7 +956,8 @@ body.no-scroll { overflow: hidden; }
 .dg-t .task > .mv { left: auto; right: 4px; top: 4px; }
 .dg-t .task > .mv + .cb + .tbody .tt { padding-right: 13px; }
 .dg-t.small { background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--moon) 45%, transparent); }
-.dg-t.small.mis { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--orange) 55%, transparent); }
+.dg-t.small.mis { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--muted) 55%, transparent); }
+.dg-t.small[style*="--tone"] { background: color-mix(in srgb, var(--tone) 11%, var(--card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 60%, transparent); }
 .dg-t.small .art { flex: none; width: 20px; height: 20px; }
 .dg-t.small .tt { -webkit-line-clamp: 2; font-size: 14px; line-height: 18px; }
 .dg-t.up { left: 0; right: -4px; z-index: 5; background: none; }

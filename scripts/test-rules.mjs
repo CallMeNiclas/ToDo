@@ -162,6 +162,20 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.deepEqual(['Müll rausbringen', 'Ohne Uhrzeit'].map((x) => w.find((y) => y.title === x)).map((x) => [x.time, x.end, x.dur]), [['17:00', '17:15', '15 Min.'], [null, null, '30 Min.']]);
   ok('Uhrzeit mit Dauer: von–bis');
 }
+{ // colour of a task: its area, repeating tasks in the second tone
+  const { taskTone, AREA_COLORS } = await import('../public/js/rules.js');
+  const work = await T.createProject(env, { name: 'Arbeit', kind: 'area', color: '#3478F6' }), list = await T.createProject(env, { name: 'Wochenplan', area_id: work.id, color: '#34c759' });
+  const odd = await T.createProject(env, { name: 'Verein', kind: 'area', color: '#123456' }), alone = await T.createProject(env, { name: 'Ohne Bereich', color: '#ff2d55' });
+  const all = await T.listProjects(env), every = { freq: 'week', interval: 1 }, tone = (p, recurrence = null) => taskTone({ project_id: p, recurrence }, all);
+  assert.deepEqual([tone(work.id), tone(work.id, every), tone(list.id), tone(list.id, every)], ['#3478F6', '#5ac8fa', '#3478F6', '#5ac8fa']);
+  assert.deepEqual([tone(odd.id), tone(odd.id, every), tone(alone.id), tone('inbox', every), tone('weg')], ['#123456', '#123456', null, null, null]);
+  assert.ok(AREA_COLORS.every(([a, , b]) => a !== b && /^#[0-9a-f]{6}$/.test(a + '') && /^#[0-9a-f]{6}$/.test(b)));
+  const d = (await widgetData(env)).today;
+  await T.createTask(env, { title: 'Farbe', project_id: list.id, due_date: d, recurrence: every }); await T.createTask(env, { title: 'Grau', due_date: d });
+  const w = (await widgetData(env)).tasks;
+  assert.deepEqual(['Farbe', 'Grau'].map((x) => w.find((y) => y.title === x).tone), ['#5ac8fa', null]);
+  ok('Farbe nach Bereich, wiederkehrend im zweiten Ton');
+}
 { // how full a day is
   const { dayLoad } = await import('../public/js/rules.js');
   const l = dayLoad({ events: [[600, 660], [540, 630], [840, 900]], tasks: [{ duration_min: 45 }, { duration_min: null }, {}], done: 15, cap: 540 });

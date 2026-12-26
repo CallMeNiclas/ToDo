@@ -9,7 +9,7 @@ import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
 import { json, later, randomToken, page, esc } from './util.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { topTasks, TOP_NAME, movedMark, endTime, timeSpan, byWhen } from '../public/js/rules.js';
+import { topTasks, TOP_NAME, movedMark, endTime, timeSpan, byWhen, taskTone } from '../public/js/rules.js';
 import { minOf } from '../public/js/habits.js';
 import { fmtDuration } from '../public/js/parse.js';
 import { listEvents } from './google.js';
@@ -404,7 +404,7 @@ export async function widgetData(env) {
   const rows = ordered.slice(0, 30).map((t) => ({
     id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
     overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-    moved: movedMark(t), dur: fmtDuration(t.duration_min) || null, list: listName.get(t.project_id) || null,
+    moved: movedMark(t), dur: fmtDuration(t.duration_min) || null, list: listName.get(t.project_id) || null, tone: taskTone(t, projects),
     ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
   }));
   // only what has its time today; the time of an overdue task belongs to another day

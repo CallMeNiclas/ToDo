@@ -92,6 +92,16 @@ export function endTime(t) {
 /** „17:00–17:15“, without a duration „17:00“, without a time ''. */
 export const timeSpan = (t) => { const end = endTime(t); return end ? `${t.due_time}–${end}` : t.due_time || ''; };
 
+// ---- colour of a task in the day plan: the colour of its area for one-off tasks, a related tone for repeating ones
+export const AREA_COLORS = [['#3478f6', 'Blau', '#5ac8fa'], ['#34c759', 'Grün', '#b5d334'], ['#ff9500', 'Orange', '#ffd60a'], ['#af52de', 'Lila', '#d8a5f2'], ['#ff3b30', 'Rot', '#ff9f97'],
+  ['#5ac8fa', 'Hellblau', '#3478f6'], ['#ffcc00', 'Gelb', '#ff9500'], ['#ff2d55', 'Pink', '#ff9db2'], ['#8e8e93', 'Grau', '#c7c7cc']]; // [one-off, name, repeating]
+/** null outside of an area. `projects` = all lists, a task may be in an area itself or in one of its projects. */
+export function taskTone(t, projects) {
+  const p = projects.find((x) => x.id === t.project_id), area = p && !p.is_main ? projects.find((x) => x.id === p.parent_id) : p;
+  if (!area?.is_main) return null;
+  return (t.recurrence && AREA_COLORS.find(([c]) => c === area.color.toLowerCase())?.[2]) || area.color;
+}
+
 // ---- habits: categories, their colours (checked for colour blindness) and the icons to choose from
 export const HABIT_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
 export const HABIT_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // for own categories
