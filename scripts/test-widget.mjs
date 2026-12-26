@@ -53,6 +53,24 @@ const [steps, ag1] = await H.listHabits(env);
   assert.equal(await tile('Versteckt'), undefined);
   ok('Antippen, Woche, feste Wochentage, ausgeblendet');
 }
+{ // tomorrow: the plan runs on over midnight
+  const t = async (title, x) => (await T.createTask(env, { title, ...x })).id;
+  const ids = [await t('Heute noch', { due_date: '2026-12-24', due_time: '22:30' }), await t('Morgen früh', { due_date: '2026-12-25', due_time: '08:00', duration_min: 30 }), await t('Morgen ohne Zeit', { due_date: '2026-12-25' }), await t('Übermorgen', { due_date: '2026-12-26' })];
+  const { tasks, tomorrow } = await w(), names = (l) => l.map((x) => x.title), of = (l, title) => l.find((x) => x.title === title);
+  assert.equal(tomorrow.today, '2026-12-25');
+  assert.ok(names(tasks).includes('Heute noch') && !names(tasks).includes('Morgen früh'));
+  assert.deepEqual(names(tomorrow.tasks).filter((x) => names(tasks).includes(x) || /orgen/.test(x)).sort(), ['Heute noch', 'Morgen früh', 'Morgen ohne Zeit']);
+  assert.deepEqual([of(tomorrow.tasks, 'Heute noch').overdue, of(tomorrow.tasks, 'Heute noch').g, of(tasks, 'Heute noch').overdue], [true, undefined, false], 'von heute offen: morgen überfällig, ohne Platz im Raster');
+  assert.deepEqual([of(tomorrow.tasks, 'Morgen früh').g, of(tomorrow.tasks, 'Morgen früh').end], [[480, 525, 0, 1], '08:30']);
+  assert.equal(tomorrow.open, tomorrow.tasks.length);
+  const event = (id) => ({ id, title: id, color: '#039be5', dark_ink: true, all_day: false, start: '10:00', end: '11:00' }), keep = (x) => T.setSetting(env, 'widget_events', JSON.stringify(x));
+  await keep({ day: '2026-12-24', at: Date.now() - 1000, events: [event('heute')], next: [event('morgen')] });
+  let d = await w(); assert.deepEqual([d.events.map((e) => e.id), d.tomorrow.events.map((e) => [e.id, e.g[0]])], [['heute'], [['morgen', 600]]]);
+  await keep({ day: '2026-12-23', at: Date.now() - 1000, events: [event('gestern')], next: [event('heute')] });
+  d = await w(); assert.deepEqual([d.events.map((e) => e.id), d.tomorrow.events], [['heute'], []], 'Google nicht erreichbar: der gemerkte nächste Tag gilt');
+  await keep(null); for (const id of ids) await T.deleteTask(env, id);
+  ok('Der nächste Tag für den Zeitstrahl über Mitternacht');
+}
 {
   assert.deepEqual(await tile('AG1', 'habits_next'), [0, false, 'offen']);
   assert.deepEqual(await tile('Schritte', 'habits_next'), [0, false, 'noch 8.000']);

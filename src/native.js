@@ -342,21 +342,21 @@ export function widgetEvent(e, day, tz) {
   return { ...base, all_day, start: all_day ? null : start, end: all_day ? null : end };
 }
 
-/** Today's events for the widgets. Kept for 5 minutes: each widget asks on its own and iOS allows few refreshes. */
+/** Events of today and tomorrow for the widgets. Kept for 5 minutes: each widget asks on its own and iOS allows few refreshes. */
 async function widgetEvents(env, today) {
   const old = JSON.parse((await T.getSetting(env, 'widget_events')) || 'null');
-  const mine = old?.day === today ? old.events : null;
+  const mine = old?.next && old.day === today ? [old.events, old.next] : null;
   if (mine && Date.now() - old.at < 300e3) return mine;
   try {
     const list = await Promise.race([
-      listEvents(env, zonedToUtc(today, '00:00', env.TIMEZONE).toISOString(), zonedToUtc(addDays(today, 1), '00:00', env.TIMEZONE).toISOString()),
+      listEvents(env, zonedToUtc(today, '00:00', env.TIMEZONE).toISOString(), zonedToUtc(addDays(today, 2), '00:00', env.TIMEZONE).toISOString()),
       new Promise((_, no) => setTimeout(() => no(new Error('Google antwortet nicht')), 6000)), // tasks must not wait for a slow calendar
     ]);
-    const events = list.map((e) => widgetEvent(e, today, env.TIMEZONE)).filter(Boolean).slice(0, 40);
-    await T.setSetting(env, 'widget_events', JSON.stringify({ day: today, at: Date.now(), events }));
-    return events;
+    const [events, next] = [today, addDays(today, 1)].map((day) => list.map((e) => widgetEvent(e, day, env.TIMEZONE)).filter(Boolean).slice(0, 40));
+    await T.setSetting(env, 'widget_events', JSON.stringify({ day: today, at: Date.now(), events, next }));
+    return [events, next];
   } catch {
-    return mine || []; // Google not connected or unreachable
+    return mine || [(old?.day === addDays(today, -1) && old.next) || [], []]; // Google not connected or unreachable
   }
 }
 
@@ -377,46 +377,51 @@ export function placeGrid(items) {
   close();
 }
 
+/** Tasks of one day as the widgets show them. `events` of that day get their place in the hour grid too. */
+function widgetDay(tasks, events, projects, day) {
+  const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= day) || (t.deadline && t.deadline <= day));
+  const isEve = (t) => t.evening && t.due_date === day;
+  const tops = topTasks(tasks, day);
+  const topIds = new Set(tops.map((t) => t.id));
+  const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
+  const urgent = (t) => (t.deadline && t.deadline <= day ? 0 : 1); // due deadlines come right after the Daily Missions
+  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort((a, b) => urgent(a) - urgent(b) || byWhen(a, b)), ...list.filter(isEve).sort(byWhen)];
+  const listName = new Map(projects.filter((p) => p.id !== 'inbox').map((p) => [p.id, plainName(p.name)]));
+  const rows = ordered.slice(0, 30).map((t) => ({
+    id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
+    overdue: !!(t.due_date && t.due_date < day), deadline: !!(t.deadline && t.deadline <= day), top: topIds.has(t.id),
+    moved: movedMark(t), dur: fmtDuration(t.duration_min) || null, list: listName.get(t.project_id) || null, tone: taskTone(t, projects),
+    ...(t.deadline && daysTo(t.deadline, day) <= 7 ? dlLabel(t.deadline, day) : {}),
+  }));
+  // only what has its time on that day; the time of an overdue task belongs to another one
+  const timed = rows.filter((r, i) => r.time && ordered[i].due_date === day);
+  placeGrid([...events.filter((e) => !e.all_day).map((e) => ({ item: e, from: e.start, to: e.end })), ...timed.map((r) => ({ item: r, from: r.time, to: r.end }))]);
+  return { today: day, open: ordered.length, events, tasks: rows };
+}
+
 export async function widgetData(env) {
   const today = localNow(env.TIMEZONE).date;
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-  const [events, projects, tasks, settings, focusRaw, done, focusToday, habits] = await Promise.all([
+  const [[events, next], projects, tasks, settings, focusRaw, done, focusToday, habits] = await Promise.all([
     widgetEvents(env, today), T.listProjects(env),
     T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.doneSince(env, startOfToday),
     env.DB.prepare('SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log WHERE ended_at >= ?')
       .bind(startOfToday).first(),
     listHabits(env, today).catch((e) => { console.error('widget habits', e); return []; }),
   ]);
-  const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
-  const isEve = (t) => t.evening && t.due_date === today;
-  const tops = topTasks(tasks, today);
-  const topIds = new Set(tops.map((t) => t.id));
-  const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
-  const urgent = (t) => (t.deadline && t.deadline <= today ? 0 : 1); // due deadlines come right after the Daily Missions
-  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort((a, b) => urgent(a) - urgent(b) || byWhen(a, b)), ...list.filter(isEve).sort(byWhen)];
-  const listName = new Map(projects.filter((p) => p.id !== 'inbox').map((p) => [p.id, plainName(p.name)]));
   const st = focusRaw ? JSON.parse(focusRaw) : null;
   let focus = null;
   if (st) {
     const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
     focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
   }
-  const rows = ordered.slice(0, 30).map((t) => ({
-    id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
-    overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-    moved: movedMark(t), dur: fmtDuration(t.duration_min) || null, list: listName.get(t.project_id) || null, tone: taskTone(t, projects),
-    ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
-  }));
-  // only what has its time today; the time of an overdue task belongs to another day
-  const timed = rows.filter((r, i) => r.time && ordered[i].due_date === today);
-  placeGrid([...events.filter((e) => !e.all_day).map((e) => ({ item: e, from: e.start, to: e.end })), ...timed.map((r) => ({ item: r, from: r.time, to: r.end }))]);
   return {
-    today, open: ordered.length, done: done.n, every: settings.long_every, focus,
+    ...widgetDay(tasks, events, projects, today), done: done.n, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
-    events, top_name: TOP_NAME, // read by app builds before 119
-    // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
+    top_name: TOP_NAME, // read by app builds before 119
+    // tomorrow, habits_next: the plan runs on over midnight, and the widget is right at 00:00 before iOS lets it load again
+    tomorrow: widgetDay(tasks, next, projects, addDays(today, 1)),
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
-    tasks: rows,
   };
 }
 

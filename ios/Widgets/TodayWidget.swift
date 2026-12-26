@@ -16,7 +16,7 @@ struct TodayProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (TodayEntry) -> Void) {
         if context.isPreview { return completion(placeholder(in: context)) }
-        completion(TodayEntry(date: Date(), data: WidgetStore.load() ?? WidgetStore.sample, signedIn: true))
+        completion(TodayEntry(date: Date(), data: WidgetStore.load()?.on(Date()) ?? WidgetStore.sample, signedIn: true))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
@@ -24,13 +24,13 @@ struct TodayProvider: TimelineProvider {
             let (data, signedIn) = await WidgetStore.fetch()
             let now = Date()
             // "Als Nächstes" and the plan move on by themselves, even when iOS delays the next refresh
-            let midnight = DayClock.calendar.startOfDay(for: now.addingTimeInterval(86_400)).addingTimeInterval(60)
-            var dates = Set([now] + (data?.changes(after: now) ?? []))
+            let midnight = DayClock.calendar.date(byAdding: .day, value: 1, to: DayClock.calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86_400)
+            var dates = Set([now, midnight] + (data?.on(now).changes(after: now) ?? []) + (data?.on(midnight).changes(after: midnight) ?? []))
             if context.family == .systemMedium || context.family == .systemLarge { // the red line in the hour grid
-                dates.formUnion((1...12).map { now.addingTimeInterval(Double($0) * 600) }.filter { $0 < midnight })
+                dates.formUnion((1...12).map { now.addingTimeInterval(Double($0) * 600) })
             }
-            let entries = dates.sorted().map { TodayEntry(date: $0, data: data, signedIn: signedIn) }
-            let next = min(now.addingTimeInterval(15 * 60), midnight)
+            let entries = dates.sorted().map { TodayEntry(date: $0, data: data?.on($0), signedIn: signedIn) }
+            let next = min(now.addingTimeInterval(15 * 60), midnight.addingTimeInterval(60))
             completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
@@ -238,7 +238,7 @@ struct PlanWidgetView: View {
             }
             .padding(.horizontal, 2)
             if let d = entry.data, !d.allDay.isEmpty { pills(d.allDay) }
-            if family == .systemLarge, let d = entry.data, entry.signedIn, !d.plan(at: d.now(entry.date), limit: 1).isEmpty {
+            if family == .systemLarge, let d = entry.data, entry.signedIn {
                 PlanCard(data: d, date: entry.date)
             } else {
                 content

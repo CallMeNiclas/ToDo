@@ -1,8 +1,10 @@
 import Foundation
 
 /// Where everything goes in the large widget „Tagesplan“: appointments on the left as long as they last, tasks on the right
-/// at their time, long free time cut to a strip. Same idea as public/js/plan.js, but here the height is given and the scale follows from it.
-/// Only numbers, no SwiftUI: times are minutes of the day, places are points from the top.
+/// at their time. Same idea as public/js/plan.js, but here the height is given and the scale follows from it.
+/// The hours run on to the bottom like in a calendar, in the evening over midnight into the next day. Long free time is cut to a
+/// strip only when the day would not fit otherwise.
+/// Only numbers, no SwiftUI: times are minutes of today (from 1440 on tomorrow), places are points from the top.
 struct PlanLayout: Equatable {
     struct Entry: Equatable {
         var id: String
@@ -46,19 +48,22 @@ struct PlanLayout: Equatable {
 
     var lines: [Line] = []
     var gaps: [Gap] = []
+    var midnight: Gap?     // strip with the date of the next day, free time until its first entry
     var blocks: [Block] = []
     var cards: [Card] = []
     var now: CGFloat = 0
     var height: CGFloat = 0
     var hidden = 0 // entries later in the day for which there is no room
 
-    var isEmpty: Bool { blocks.isEmpty && cards.isEmpty }
+    private var end: CGFloat = 0 // minute at the bottom
 
-    static let strip: CGFloat = 18      // height of long free time
+    static let strip: CGFloat = 18      // height of long free time and of the date …
+    private static let below: CGFloat = 10 // … which needs some air before the next label
     private static let gap = 45         // minutes, from here on free time is long
     private static let back = 30        // of something running, only the last half hour is drawn
     private static let least: CGFloat = 0.5 // points per minute: an hour is at least 30 pt …
-    private static let most: CGFloat = 1.5  // … and at most 90 pt
+    private static let most: CGFloat = 0.9  // … and at most 54 pt
+    private static let calm: CGFloat = 0.7  // from here on the day is drawn without strips
     private static let line: CGFloat = 14   // of a title
     private static let minEvent: CGFloat = 15
     private static let near: CGFloat = 13   // two labels closer than this would touch
@@ -73,32 +78,96 @@ struct PlanLayout: Equatable {
         }
     }
 
-    static func make(_ entries: [Entry], now: Int, height: CGFloat) -> PlanLayout {
-        let ahead = entries.filter { $0.until > now }.sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) }
-        guard !ahead.isEmpty else { return PlanLayout() }
+    /// `next`: entries of tomorrow, from minute 1440 on.
+    static func make(_ entries: [Entry], next: [Entry] = [], now: Int, height: CGFloat) -> PlanLayout {
+        let ahead = sorted(entries.filter { $0.until > now })
         // as much of the day as fits in the smallest scale …
-        func until(_ end: Int) -> [Entry] {
-            ahead.filter { $0.start <= end - 20 || end >= 1440 }.map { e in
-                var e = e
-                e.end = max(e.start, min(e.end, end))
-                return e
-            }
-        }
         var end = 1440
-        while end > now, draw(until(end), now, least, .title).height > height { end -= 10 }
-        let list = until(end)
-        guard !list.isEmpty else {
-            return PlanLayout(hidden: ahead.count)
-        }
+        while end > now, draw(cut(ahead, end), now, least, .title).height > height { end -= 10 }
+        let list = cut(ahead, end)
         // … and for that the largest scale, if possible with the whole titles and the times
-        func best(_ room: Room) -> PlanLayout? {
-            stride(from: most, through: least, by: -0.02).lazy.map { draw(list, now, $0, room) }.first { $0.height <= height }
+        func best(_ room: Room, calm: Bool = false) -> (PlanLayout, CGFloat)? {
+            for s in stride(from: most, through: calm ? Self.calm : least, by: -0.02) {
+                let plan = draw(list, now, s, room, calm: calm)
+                if plan.height <= height { return (plan, s) }
+            }
+            return nil
         }
-        var plan = best(.full) ?? best(.time) ?? best(.title) ?? draw(list, now, least, .title)
+        var (plan, scale) = best(.full, calm: true) ?? best(.full) ?? best(.time) ?? best(.title) ?? (draw(list, now, least, .title), least)
         plan.hidden = ahead.count - list.count
-        let whole = Dictionary(ahead.map { ($0.id, $0.end) }, uniquingKeysWith: { a, _ in a })
-        for i in plan.blocks.indices { plan.blocks[i].cut = (whole[plan.blocks[i].id] ?? 0) > end }
+        mark(&plan, ahead, end)
+
+        // the hours run on
+        let hidden = plan.hidden
+        let stop = hidden > 0 ? ahead.map(\.start).filter { $0 > end - 20 }.min() ?? end : 1440
+        let to = min(CGFloat(stop), plan.end + (height - plan.height) / scale)
+        if to > plan.end { plan.run(to: to, scale) }
+        guard hidden == 0, plan.end >= 1440, height - plan.height > strip + below + 14 else { return plan }
+
+        // tomorrow, below a strip with its date; the night until its first entry is left out
+        let room = height - plan.height
+        let coming = sorted(next)
+        func tomorrow(_ end: Int) -> PlanLayout { draw(cut(coming, end), 1440, scale, .full, over: true) }
+        var last = 2880
+        while last > 1440, !cut(coming, last).isEmpty, tomorrow(last).height > room { last -= 10 }
+        let shown = cut(coming, last)
+        var day = tomorrow(last)
+        mark(&day, coming, last)
+        let first = shown.count < coming.count ? coming.map(\.start).filter { $0 > last - 20 }.min() ?? last : 2880
+        let until = min(CGFloat(first), day.end + (room - day.height) / scale)
+        if until > day.end { day.run(to: until, scale) }
+        plan.lines.removeAll { $0.minute >= 1440 }
+        plan.add(day)
         return plan
+    }
+
+    private static func sorted(_ list: [Entry]) -> [Entry] { list.sorted { ($0.start, $0.end, $0.id) < ($1.start, $1.end, $1.id) } }
+
+    /// The entries until `end`, a longer one only up to there.
+    private static func cut(_ list: [Entry], _ end: Int) -> [Entry] {
+        let whole = end == 1440 || end == 2880
+        return list.filter { $0.start <= end - 20 || whole }.map { e in
+            var e = e
+            e.end = max(e.start, min(e.end, end))
+            return e
+        }
+    }
+
+    private static func mark(_ plan: inout PlanLayout, _ all: [Entry], _ end: Int) {
+        let ends = Dictionary(all.map { ($0.id, $0.end) }, uniquingKeysWith: { a, _ in a })
+        for i in plan.blocks.indices { plan.blocks[i].cut = (ends[plan.blocks[i].id] ?? 0) > end }
+    }
+
+    /// Empty hours below, up to the minute `to`.
+    private mutating func run(to: CGFloat, _ scale: CGFloat) {
+        let bottom = height - 2
+        for m in stride(from: Int(end / 60) * 60, through: Int(to), by: 60) where CGFloat(m) > end || (CGFloat(m) == end && lines.last?.minute != m) {
+            let y = bottom + (CGFloat(m) - end) * scale
+            if y - (lines.last?.y ?? -100) >= Self.near { lines.append(Line(minute: m, y: y)) }
+        }
+        height += (to - end) * scale
+        end = to
+    }
+
+    /// The next day below this one.
+    private mutating func add(_ day: PlanLayout) {
+        let y = height
+        lines += day.lines.map { Line(minute: $0.minute, y: $0.y + y) }
+        gaps += day.gaps.map { Gap(y: $0.y + y, free: $0.free) }
+        midnight = day.midnight.map { Gap(y: $0.y + y, free: $0.free) }
+        blocks += day.blocks.map { b in
+            var b = b
+            b.y += y
+            return b
+        }
+        cards += day.cards.map { c in
+            var c = c
+            c.y += y
+            c.barY += y
+            return c
+        }
+        height += day.height
+        end = day.end
     }
 
     private struct Placed {
@@ -116,9 +185,10 @@ struct PlanLayout: Equatable {
         var y: CGFloat
     }
 
-    private static func draw(_ list: [Entry], _ now: Int, _ scale: CGFloat, _ room: Room) -> PlanLayout {
+    /// `calm`: from the full hour on and without strips. `over`: the next day, with its date on top.
+    private static func draw(_ list: [Entry], _ now: Int, _ scale: CGFloat, _ room: Room, calm: Bool = false, over: Bool = false) -> PlanLayout {
         let first = list.map(\.start).min() ?? now
-        let from = max(min(first, now), now - back)
+        let from = calm ? now / 60 * 60 : max(min(first, now), now - back)
         let events = list.filter { !$0.isTask }.map { e in
             var e = e
             e.start = max(e.start, from)
@@ -131,7 +201,7 @@ struct PlanLayout: Equatable {
         var placed: [Placed] = []
         for t in list where t.isTask {
             let start = max(t.start, from)
-            let length = CGFloat(max(0, min(t.end, 1440) - start))
+            let length = CGFloat(max(0, t.end - start))
             let height = max(self.height(t, room), length * scale - 2)
             let top = max(CGFloat(start), low)
             low = top + (height + 3) / scale
@@ -150,9 +220,19 @@ struct PlanLayout: Equatable {
             parts.append(Part(from: start, to: end, y: y))
             y += (end - start) * scale
         }
+        if over {
+            let free = list.isEmpty ? 0 : first - now
+            plan.midnight = Gap(y: 0, free: free > gap ? free : 0)
+            y = strip + below
+            if free > gap {
+                start = CGFloat(first)
+                end = start
+                used.removeFirst()
+            }
+        }
         for u in used {
             let free = u.from - end
-            if free > CGFloat(gap), free * scale > strip + 4 {
+            if !calm, free > CGFloat(gap), free * scale > strip + 4 {
                 close()
                 let busy = list.filter { CGFloat($0.start) <= end }.map { CGFloat($0.end) }.max() ?? end // a card may be longer than its task
                 plan.gaps.append(Gap(y: y, free: Int(u.from - max(busy, CGFloat(now)))))
@@ -162,19 +242,20 @@ struct PlanLayout: Equatable {
             end = max(end, u.to)
         }
         close()
+        plan.end = end
         func at(_ minute: CGFloat) -> CGFloat {
             let p = parts.first { minute >= $0.from && minute <= $0.to + 0.01 } ?? parts[parts.count - 1]
             return p.y + (minute - p.from) * scale
         }
-        plan.now = at(CGFloat(now))
+        plan.now = over ? 0 : at(CGFloat(now))
         plan.height = y + 2
 
         for p in parts {
             let a = Int(p.from)
             var minutes: [Int] = []
             let cut = a == from && first < from // no round time, only where the drawing begins
-            if a % 60 != 0, !cut, abs(at(p.from) - plan.now) >= near { minutes.append(a) }
-            for m in stride(from: (a + 59) / 60 * 60, through: min(Int(p.to), 1440), by: 60) where minutes.isEmpty || CGFloat(m - a) * scale >= near || m == a {
+            if a % 60 != 0, !cut, over || abs(at(p.from) - plan.now) >= near { minutes.append(a) }
+            for m in stride(from: (a + 59) / 60 * 60, through: min(Int(p.to), over ? 2880 : 1440), by: 60) where minutes.isEmpty || CGFloat(m - a) * scale >= near || m == a {
                 minutes.append(m)
             }
             plan.lines += minutes.map { Line(minute: $0, y: at(CGFloat($0))) }

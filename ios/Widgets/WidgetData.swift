@@ -55,6 +55,14 @@ struct WidgetFocus: Codable, Hashable {
     var habit_id: String? = nil
 }
 
+/// Tasks and events of one day.
+struct WidgetDay: Codable {
+    var today: String
+    var tasks: [WidgetTask]
+    var events: [WidgetEvent]? = nil
+    var open: Int
+}
+
 struct WidgetData: Codable {
     var today: String
     var tasks: [WidgetTask]
@@ -68,6 +76,7 @@ struct WidgetData: Codable {
     var habits: [WidgetHabit]? = nil   // see HabitWidget.swift
     var habits_next: [WidgetHabit]? = nil
     var habit_chart: HabitChart? = nil
+    var tomorrow: WidgetDay? = nil     // for the hours after midnight and the change of day
 }
 
 struct FocusToday: Codable, Hashable {
@@ -100,6 +109,7 @@ enum WidgetStore {
         pending[id] = nil
         guard done, var saved = load(), let i = saved.tasks.firstIndex(where: { $0.id == id }) else { return }
         saved.tasks.remove(at: i)
+        saved.tomorrow?.tasks.removeAll { $0.id == id }
         saved.open = max(0, saved.open - 1)
         saved.done += 1
         save(saved)
@@ -129,6 +139,7 @@ enum WidgetStore {
         guard var value = fresh ?? load() else { return (nil, true) }
         let hidden = pending
         value.tasks.removeAll { hidden[$0.id] != nil }
+        value.tomorrow?.tasks.removeAll { hidden[$0.id] != nil }
         return (value, true)
         #endif
     }
@@ -235,6 +246,10 @@ enum DayClock {
         return calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12))
     }
 
+    static func dayAfter(_ day: String) -> String {
+        date(day).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }.map(dayString) ?? day
+    }
+
     /// "Di, 22. Dez."
     static func short(_ day: String) -> String {
         guard let d = date(day) else { return "" }
@@ -260,6 +275,22 @@ struct PlanItem: Identifiable, Hashable {
 }
 
 extension WidgetData {
+    /// The data for `date`: from midnight on the next day, so that the widget changes over without asking the server.
+    func on(_ date: Date) -> WidgetData {
+        guard let t = tomorrow, DayClock.dayString(date) == t.today else { return self }
+        var d = self
+        d.today = t.today
+        d.tasks = t.tasks
+        d.events = t.events
+        d.open = t.open
+        d.done = 0
+        d.focus_today = FocusToday(seconds: 0, rounds: 0)
+        d.habits = habits_next
+        d.habits_next = nil
+        d.tomorrow = nil
+        return d
+    }
+
     var allDay: [WidgetEvent] { (events ?? []).filter(\.all_day) }
 
     /// Minute of the day at `date`; 0 while the data is still from another day (offline over midnight).

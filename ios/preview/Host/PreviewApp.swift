@@ -123,6 +123,15 @@ enum Sample {
     static let calm = data([tops[0], rest[3], rest[4]].map { var t = $0; if t.id != "1" { t.top = false }; return t }, [])
     static let finished = data([], [evening], done: 11)
 
+    static let night: WidgetData = {
+        var d = data([], days)
+        d.tomorrow = WidgetDay(today: DayClock.dayAfter(d.today), tasks: [
+            task("1", "Posteingang prüfen und Wochenplan schreiben", 3, time: "09:00", end: "09:15", tone: "#5ac8fa"),
+            task("2", "Einkaufsliste schreiben", 4, time: "13:00", tone: "#ff9500"),
+        ], events: [WidgetEvent(id: "1", title: "Frühstück", start: "10:00", end: "12:00", all_day: false, color: "#33b679", dark_ink: true)], open: 2)
+        return d
+    }()
+
     /// A full working day, seen at 08:40
     static let office = data([
         task("1", "Wochenend-Mails beantworten", 2, time: "11:15", end: "12:45", tone: "#5ac8fa"),
@@ -222,6 +231,9 @@ struct Gallery: View {
         case "plan-tag": // the same day at noon and at night
             plan(Sample.office, 364, 382, 12, 10)
             plan(Sample.office, 364, 382, 21, 0)
+        case "plan-nacht", "plan-nacht-hell": // nothing left today: with and without something tomorrow
+            plan(Sample.night, 364, 382, 23, 20)
+            plan(Sample.with(Sample.data([], Sample.days), []), 364, 382, 23, 20)
         case "plan-klein":
             plan(Sample.busy, 321, 324)
             plan(Sample.calm, 321, 324)

@@ -5,19 +5,33 @@ import WidgetKit
 // The large widget „Tagesplan“: the same picture as the card in „Heute“ of the app, without habits (PlanLayout.swift does the sums).
 // Nothing in here can be tapped on its own: a tap anywhere opens „Heute“.
 
-extension WidgetData {
-    /// Appointments and tasks with a time today.
-    var planEntries: [PlanLayout.Entry] {
-        let evs = (events ?? []).enumerated().compactMap { i, e -> PlanLayout.Entry? in
-            guard !e.all_day, let s = DayClock.minute(e.start), let end = DayClock.minute(e.end), end > s else { return nil }
-            return PlanLayout.Entry(id: "e\(i)", start: s, end: end, isTask: false)
+/// Appointments and tasks with a time on one of the two days, and what they look like.
+private struct PlanDays {
+    var today: [PlanLayout.Entry] = []
+    var next: [PlanLayout.Entry] = []
+    var events: [String: WidgetEvent] = [:]
+    var tasks: [String: WidgetTask] = [:]
+
+    /// `room`: width for the title of a task.
+    init(_ d: WidgetData, room: CGFloat) {
+        today = add(d.tasks, d.events ?? [], "", 0, room)
+        if let t = d.tomorrow { next = add(t.tasks, t.events ?? [], "+", 1440, room) }
+    }
+
+    private mutating func add(_ ts: [WidgetTask], _ evs: [WidgetEvent], _ day: String, _ from: Int, _ room: CGFloat) -> [PlanLayout.Entry] {
+        var list: [PlanLayout.Entry] = []
+        for (i, e) in evs.enumerated() {
+            guard !e.all_day, let s = DayClock.minute(e.start), let end = DayClock.minute(e.end), end > s else { continue }
+            events["\(day)e\(i)"] = e
+            list.append(PlanLayout.Entry(id: "\(day)e\(i)", start: from + s, end: from + end, isTask: false))
         }
-        let ts = tasks.compactMap { t -> PlanLayout.Entry? in
-            guard t.g != nil, let s = DayClock.minute(t.time) else { return nil } // without `g` the time belongs to another day
+        for t in ts {
+            guard t.g != nil, let s = DayClock.minute(t.time) else { continue } // without `g` the time belongs to another day
             let end = DayClock.minute(t.end) ?? s
-            return PlanLayout.Entry(id: t.id, start: s, end: end < s ? 1440 : end, isTask: true)
+            tasks[day + t.id] = t
+            list.append(PlanLayout.Entry(id: day + t.id, start: from + s, end: from + (end < s ? 1440 : end), isTask: true, long: PlanTask.width(t) > room))
         }
-        return evs + ts
+        return list
     }
 }
 
@@ -32,26 +46,22 @@ struct PlanCard: View {
     private let row: CGFloat = 27  // one row of tasks without a time
 
     private struct Fit {
+        var days: PlanDays
         var plan: PlanLayout
-        var rows: [[WidgetTask]] = []
-        var more = 0
-        var free: [WidgetTask] = []
+        var rows: [[WidgetTask]]
+        var more: Int
     }
 
     var body: some View {
         GeometryReader { g in
             let fit = self.fit(g.size)
-            if fit.plan.isEmpty {
-                OpenList(tasks: fit.free, height: g.size.height)
-            } else {
-                VStack(spacing: 0) {
-                    grid(fit.plan, g.size.width)
-                        .frame(width: g.size.width, alignment: .topLeading)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                    if !fit.rows.isEmpty {
-                        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.top, 5).padding(.bottom, 6)
-                        FreeRows(rows: fit.rows, more: fit.more)
-                    }
+            VStack(spacing: 0) {
+                grid(fit.plan, fit.days, g.size.width)
+                    .frame(width: g.size.width, alignment: .topLeading)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                if !fit.rows.isEmpty {
+                    Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.top, 5).padding(.bottom, 6)
+                    FreeRows(rows: fit.rows, more: fit.more)
                 }
             }
         }
@@ -61,46 +71,32 @@ struct PlanCard: View {
         .card(look.card)
     }
 
+    /// false: offline for so long that the data is from another day.
+    private var current: Bool { DayClock.dayString(date) == data.today }
     private func left(_ width: CGFloat) -> CGFloat { (width - axis - gutter) * 0.45 }
     private func right(_ width: CGFloat) -> CGFloat { width - axis - gutter - left(width) }
 
     // MARK: what fits
 
-    /// The grid first; tasks without a time get two rows below, more where the grid leaves room.
+    /// Below the hours: tasks without a time or whose time is over, more of them when little else is planned.
     private func fit(_ size: CGSize) -> Fit {
-        let current = DayClock.dayString(date) == data.today // offline over midnight the data is from another day
-        let titles = Dictionary(data.tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let room = right(size.width) - 14
-        let entries = data.planEntries.map { e in
-            var e = e
-            if let t = titles[e.id] { e.long = PlanTask.width(t) > room }
-            return e
-        }
-        let now = current ? data.now(date) : (entries.map(\.start).min() ?? 0)
-        func below(_ rows: Int) -> CGFloat { rows > 0 ? 12 + row * CGFloat(rows) - 5 : 0 }
-        func make(_ rows: Int) -> PlanLayout {
-            let plan = PlanLayout.make(entries, now: now, height: size.height - below(rows))
-            return plan.hidden > 0 ? PlanLayout.make(entries, now: now, height: size.height - below(rows) - note) : plan
-        }
-        let late = Set(entries.filter { $0.until <= now }.map(\.id)) // their time is over, still open
+        let days = PlanDays(data, room: right(size.width) - 14)
+        let now = current ? data.now(date) : (days.today.map(\.start).min() ?? 0)
+        let late = Set(days.today.filter { $0.until <= now }.map(\.id)) // their time is over, still open
+        let ahead = days.today.count - late.count
         let free = data.tasks.filter { $0.g == nil || $0.time == nil || late.contains($0.id) }
-        let wanted = FreeRows.pack(free, limit: 99).rows.count
-        var rows = min(2, wanted)
-        let plan = make(rows)
-        if plan.isEmpty { return Fit(plan: plan, free: free) }
-        while plan.hidden == 0, rows < wanted, plan.height + below(rows + 1) <= size.height { rows += 1 }
-        let packed = FreeRows.pack(free, limit: rows)
-        return Fit(plan: plan, rows: packed.rows, more: packed.more, free: free)
+        let packed = FreeRows.pack(free, limit: ahead == 0 ? 4 : ahead < 4 ? 3 : 2)
+        let height = size.height - (packed.rows.isEmpty ? 0 : 7 + row * CGFloat(packed.rows.count))
+        var plan = PlanLayout.make(days.today, next: days.next, now: now, height: height)
+        if plan.hidden > 0 { plan = PlanLayout.make(days.today, now: now, height: height - note) }
+        return Fit(days: days, plan: plan, rows: packed.rows, more: packed.more)
     }
 
     // MARK: drawing
 
-    private func grid(_ plan: PlanLayout, _ width: CGFloat) -> some View {
+    private func grid(_ plan: PlanLayout, _ days: PlanDays, _ width: CGFloat) -> some View {
         let left = self.left(width), right = self.right(width)
         let running = plan.blocks.contains { $0.gone > 0 }
-        let current = DayClock.dayString(date) == data.today
-        let tasks = Dictionary(data.tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let events = Dictionary((data.events ?? []).enumerated().map { ("e\($0.offset)", $0.element) }, uniquingKeysWith: { a, _ in a })
         return ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(plan.lines, id: \.minute) { l in
@@ -109,12 +105,15 @@ struct PlanCard: View {
             ForEach(Array(plan.gaps.enumerated()), id: \.offset) { _, g in
                 gap(g.free).frame(width: width - axis, height: PlanLayout.strip).offset(x: axis, y: g.y)
             }
+            if let m = plan.midnight {
+                nextDay(m.free).frame(width: width, height: PlanLayout.strip).offset(y: m.y)
+            }
             if current { // below the cards, so that it never crosses a title
                 let x = running ? axis + left + 2 : axis
                 Rectangle().fill(Look.red).frame(width: width - x, height: 2).offset(x: x, y: plan.now - 1)
             }
             ForEach(plan.blocks, id: \.id) { b in
-                if let e = events[b.id] {
+                if let e = days.events[b.id] {
                     let w = max(4, left * b.width - (b.x + b.width < 0.99 ? 2 : 0))
                     PlanEvent(event: e, block: b, width: w)
                         .frame(width: w, height: b.height)
@@ -122,7 +121,7 @@ struct PlanCard: View {
                 }
             }
             ForEach(plan.cards, id: \.id) { c in
-                if let t = tasks[c.id] {
+                if let t = days.tasks[c.id] {
                     Capsule().fill(look.tone(t)).frame(width: 3, height: c.barHeight).offset(x: axis + left + 5, y: c.barY)
                     PlanTask(task: t, height: c.height).frame(width: right, height: c.height).offset(x: axis + left + gutter, y: c.y)
                 }
@@ -140,7 +139,7 @@ struct PlanCard: View {
 
     private func hour(_ minute: Int, _ width: CGFloat) -> some View {
         HStack(spacing: 0) {
-            Text(String(format: "%02d:%02d", minute / 60, minute % 60))
+            Text(String(format: "%02d:%02d", minute / 60 % 24, minute % 60))
                 .font(.system(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -152,12 +151,25 @@ struct PlanCard: View {
         .frame(width: width, height: 14)
     }
 
+    /// Date of the next day and how long nothing is planned there.
+    private func nextDay(_ free: Int) -> some View {
+        HStack(spacing: 8) {
+            Text(DayClock.short(DayClock.dayAfter(data.today))).font(.system(size: 11.5, weight: .bold)).lineLimit(1).fixedSize()
+            Rectangle().fill(Color.primary.opacity(0.4)).frame(height: 1)
+            if free > 0 { freeText(free) }
+        }
+    }
+
+    private func freeText(_ free: Int) -> some View {
+        let text = free < 60 ? "\(free) Min." : free % 60 == 0 ? "\(free / 60) Std." : String(format: "%d:%02d Std.", free / 60, free % 60)
+        return Text(text + " frei").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+
     private func gap(_ free: Int) -> some View {
         let line = Line().stroke(Color.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(height: 1)
-        let text = free < 60 ? "\(free) Min." : free % 60 == 0 ? "\(free / 60) Std." : String(format: "%d:%02d Std.", free / 60, free % 60)
         return HStack(spacing: 8) {
             line
-            Text(text + " frei").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            freeText(free)
             line
         }
     }
