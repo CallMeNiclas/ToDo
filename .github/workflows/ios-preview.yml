@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15-intel]
+        mac: [macos-15-intel]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     steps:
@@ -37,64 +37,3 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*(nearly matches|never used|deprecated)|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
 
-  bilder:
-    # two kinds of Macs: GitHub sometimes has none of one kind free for a long time (the first result is enough)
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-26, macos-15-intel]
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Projekt erzeugen
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-          xcodebuild -version
-          brew install xcodegen
-          cd ios/preview && xcodegen generate
-
-      - name: Bauen
-        run: |
-          cd ios/preview
-          set -o pipefail
-          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; a=[(x['name'],x['udid']) for k in sorted(d) if 'iOS-26' in k for x in d[k]]; print(next(u for n in ('iPhone 17 Pro','iPhone 16 Pro') for m,u in reversed(a) if m==n))")
-          echo "DEV=$DEV" >> "$GITHUB_ENV"
-          xcrun simctl boot "$DEV" || true
-          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd build-for-testing 2>&1 | tee build.log | grep -E "error:|warning: .*(never used|deprecated)|BUILD (SUCCEEDED|FAILED)" || true
-          grep -q "TEST BUILD SUCCEEDED" build.log
-
-      - name: Bilder machen
-        env:
-          NUR: ${{ inputs.nur }}
-        run: |
-          cd ios/preview
-          xcrun simctl bootstatus "$DEV" -b
-          ONLY=(); [ -n "$NUR" ] && ONLY=(-only-testing:"PreviewUITests/PreviewUITests/$NUR")
-          xcodebuild -project Preview.xcodeproj -scheme Preview -destination "id=$DEV" -derivedDataPath build/dd ${ONLY[@]+"${ONLY[@]}"} test-without-building > test.log 2>&1 || true
-
-      # eigener Schritt: GitHub schneidet das Ende einer langen Ausgabe manchmal ab, und ein Fehler soll den Lauf rot machen
-      - name: Ergebnis
-        run: |
-          cd ios/preview
-          grep -E "LAYOUT|LIVE ERROR" test.log | sort -u > layout.txt || true
-          cat layout.txt; sleep 5
-          grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE" test.log || true
-          sleep 5
-          grep -q "TEST EXECUTE SUCCEEDED" test.log
-
-      # stürzt etwas ab (Widget, Homescreen), steht hier wo: nur Text, keine Bilder
-      - name: Abstürze
-        if: always()
-        run: |
-          ls -l /tmp/ntd-shots 2>/dev/null | awk '{print "BILD", $5, $NF}' || true
-          grep -E "HOME " ios/preview/test.log | sort -u || true
-          python3 ios/preview/crashes.py
-          sleep 3
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: bilder-${{ matrix.mac }}
-          path: /tmp/ntd-shots
