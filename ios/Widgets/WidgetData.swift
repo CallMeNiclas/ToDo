@@ -250,6 +250,12 @@ enum DayClock {
         date(day).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }.map(dayString) ?? day
     }
 
+    /// "Dienstag"
+    static func weekday(_ day: String) -> String {
+        guard let d = date(day) else { return "" }
+        return ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"][calendar.component(.weekday, from: d) - 1]
+    }
+
     /// "Di, 22. Dez."
     static func short(_ day: String) -> String {
         guard let d = date(day) else { return "" }

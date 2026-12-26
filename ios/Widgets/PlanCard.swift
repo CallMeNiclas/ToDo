@@ -106,7 +106,7 @@ struct PlanCard: View {
                 gap(g.free).frame(width: width - axis, height: PlanLayout.strip).offset(x: axis, y: g.y)
             }
             if let m = plan.midnight {
-                nextDay(m.free).frame(width: width, height: PlanLayout.strip).offset(y: m.y)
+                nextDay(m.free).frame(width: width, height: PlanLayout.date).offset(y: m.y)
             }
             if current { // below the cards, so that it never crosses a title
                 let x = running ? axis + left + 2 : axis
@@ -153,8 +153,10 @@ struct PlanCard: View {
 
     /// Date of the next day and how long nothing is planned there.
     private func nextDay(_ free: Int) -> some View {
-        HStack(spacing: 8) {
-            Text(DayClock.short(DayClock.dayAfter(data.today))).font(.system(size: 11.5, weight: .bold)).lineLimit(1).fixedSize()
+        let day = DayClock.dayAfter(data.today)
+        return HStack(spacing: 8) {
+            Leaf(day: day, size: 26)
+            Text(DayClock.weekday(day)).font(.system(size: 12.5, weight: .bold)).lineLimit(1).fixedSize()
             Rectangle().fill(Color.primary.opacity(0.4)).frame(height: 1)
             if free > 0 { freeText(free) }
         }

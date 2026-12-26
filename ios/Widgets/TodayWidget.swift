@@ -230,11 +230,11 @@ struct PlanWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Art("dayplan", 20)
-                Text("Tagesplan").font(.system(size: 15.5, weight: .bold))
+            HStack(spacing: family == .systemLarge ? 9 : 7) {
+                Leaf(day: today, size: family == .systemLarge ? 32 : 24)
+                Text("Tagesplan").font(.system(size: family == .systemLarge ? 17 : 15.5, weight: .bold))
                 Spacer(minLength: 6)
-                Text(DayClock.short(today)).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(DayClock.weekday(today)).font(.system(size: 12.5)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)
             if let d = entry.data, !d.allDay.isEmpty { pills(d.allDay) }

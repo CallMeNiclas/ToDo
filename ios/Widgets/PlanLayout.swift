@@ -57,8 +57,9 @@ struct PlanLayout: Equatable {
 
     private var end: CGFloat = 0 // minute at the bottom
 
-    static let strip: CGFloat = 18      // height of long free time and of the date …
-    private static let below: CGFloat = 10 // … which needs some air before the next label
+    static let strip: CGFloat = 18      // height of long free time
+    static let date: CGFloat = 28       // … and of the next day's date
+    private static let below: CGFloat = 9 // air between the date and the next label
     private static let gap = 45         // minutes, from here on free time is long
     private static let back = 30        // of something running, only the last half hour is drawn
     private static let least: CGFloat = 0.5 // points per minute: an hour is at least 30 pt …
@@ -102,16 +103,22 @@ struct PlanLayout: Equatable {
         let stop = hidden > 0 ? ahead.map(\.start).filter { $0 > end - 20 }.min() ?? end : 1440
         let to = min(CGFloat(stop), plan.end + (height - plan.height) / scale)
         if to > plan.end { plan.run(to: to, scale) }
-        guard hidden == 0, plan.end >= 1440, height - plan.height > strip + below + 14 else { return plan }
+        guard hidden == 0, plan.end >= 1440, height - plan.height > date + below + 14 else { return plan }
 
         // tomorrow, below a strip with its date; the night until its first entry is left out
         let room = height - plan.height
         let coming = sorted(next)
-        func tomorrow(_ end: Int) -> PlanLayout { draw(cut(coming, end), 1440, scale, .full, over: true) }
-        var last = 2880
-        while last > 1440, !cut(coming, last).isEmpty, tomorrow(last).height > room { last -= 10 }
+        func tomorrow(_ show: Room) -> (PlanLayout, Int) {
+            var last = 2880
+            while true {
+                let list = cut(coming, last), day = draw(list, 1440, scale, show, over: true)
+                if list.isEmpty || day.height <= room { return (day, last) }
+                last -= 10
+            }
+        }
+        let full = tomorrow(.full), short = tomorrow(.time)
+        var (day, last) = short.1 > full.1 ? short : full // whole titles only if that hides nothing
         let shown = cut(coming, last)
-        var day = tomorrow(last)
         mark(&day, coming, last)
         let first = shown.count < coming.count ? coming.map(\.start).filter { $0 > last - 20 }.min() ?? last : 2880
         let until = min(CGFloat(first), day.end + (room - day.height) / scale)
@@ -223,7 +230,7 @@ struct PlanLayout: Equatable {
         if over {
             let free = list.isEmpty ? 0 : first - now
             plan.midnight = Gap(y: 0, free: free > gap ? free : 0)
-            y = strip + below
+            y = date + below
             if free > gap {
                 start = CGFloat(first)
                 end = start
