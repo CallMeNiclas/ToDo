@@ -897,7 +897,6 @@ body.no-scroll { overflow: hidden; }
 .pl { display: flex; align-items: flex-start; border-radius: 12px; color: inherit; text-decoration: none; }
 .pl > .task { flex: 1; min-width: 0; }
 .pl-t { width: 50px; flex: none; padding: 8px 0 0 6px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pl-t.late { color: var(--red); }
 .pl-t.dt { line-height: 1.2; }
 .pl-t.dt b { display: block; font-size: 16px; font-weight: 650; color: var(--fg); }
 .pl-ev { align-items: stretch; padding: 3px 6px 3px 0; }
@@ -905,11 +904,55 @@ body.no-scroll { overflow: hidden; }
 .pl-b { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 5px; padding: 8px 13px 9px; border-radius: 12px; background: var(--ev); color: var(--ink); }
 .pl-n { font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
 .pl-m { font-size: 12.5px; opacity: .85; margin-top: 1px; }
-.pl-m b { font-weight: 650; }
-.pl-ev.past { opacity: .45; }
-.pl-now { display: flex; align-items: center; gap: 8px; margin: 6px 6px 6px 4px; font-size: 11.5px; font-weight: 700; color: var(--red); }
-.pl-now span { background: var(--red); color: #fff; border-radius: 6px; padding: 1px 6px; font-variant-numeric: tabular-nums; }
-.pl-now::after { content: ''; flex: 1; height: 1.5px; border-radius: 2px; background: var(--red); }
+/* „Tagesplan“ in Heute: time grid, positions come from plan.js */
+.dg, .dg-p { --ax: 50px; --gap: 16px; --l: calc((100% - var(--ax) - var(--gap)) * .46); margin-right: 4px; }
+.dg { position: relative; margin-top: 22px; margin-bottom: 4px; }
+.dg-h { position: absolute; left: var(--ax); right: 0; border-top: 1px solid color-mix(in srgb, var(--muted) 17%, transparent); }
+.dg-h span { position: absolute; left: calc(6px - var(--ax)); top: -9.5px; font-size: 13px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dg-g { position: absolute; left: var(--ax); right: 0; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.dg-g::before, .dg-g::after { content: ''; flex: 1; border-top: 1.5px dashed color-mix(in srgb, var(--muted) 38%, transparent); }
+.dg-g:empty { gap: 0; }
+.dg-e { position: absolute; box-sizing: border-box; padding: 3px 9px; border-radius: 10px; overflow: hidden; background: var(--ev); color: var(--ink); box-shadow: 0 0 0 1.5px var(--card); font-size: 13.5px; line-height: 16.6px; hyphens: auto; text-decoration: none; }
+.dg-e[href]:hover { filter: brightness(1.07); }
+.dg-e b { position: relative; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-weight: 650; overflow-wrap: anywhere; }
+.dg-e small { position: relative; display: block; font-size: 12.5px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.dg-e u { position: absolute; left: 0; right: 0; top: 0; background: color-mix(in srgb, var(--opp) 30%, transparent); }
+.dg-e.tight { padding-top: 2px; padding-bottom: 0; }
+.dg-e.tiny { padding-top: 0; padding-bottom: 0; }
+.dg-e.cut { border-top-left-radius: 0; border-top-right-radius: 0; }
+.dg-e.past { opacity: .45; }
+.dg-r { position: absolute; left: calc(var(--ax) + var(--l) + 6px); width: 4px; border-radius: 2px; background: var(--orange); }
+.dg-n { position: absolute; left: 0; right: 0; height: 0; z-index: 3; pointer-events: none; }
+.dg-n::after { content: ''; position: absolute; left: var(--ax); right: 0; top: -1px; height: 2px; border-radius: 2px; background: var(--red); }
+.dg-n.live::after { left: calc(var(--ax) + var(--l) + 4px); }
+.dg-n span { position: absolute; left: 2px; top: -9px; padding: 0 6px; border-radius: 6px; background: var(--red); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
+.dg-e, .dg-t .tt { -webkit-hyphenate-limit-before: 4; -webkit-hyphenate-limit-after: 4; hyphenate-limit-chars: 9 4 4; }
+.dg-t { position: absolute; left: calc(var(--ax) + var(--l) + var(--gap)); right: 0; z-index: 4; border-radius: 12px; background: color-mix(in srgb, var(--fg) 7%, var(--card)); }
+.crd.plan .dg-w .dg-t > .task { height: 100%; box-sizing: border-box; gap: 9px; padding: 6px 8px 7px 9px; border-radius: inherit; }
+.dg-t .tt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; font-weight: 500; line-height: 19px; -webkit-hyphens: auto; hyphens: auto; }
+.dg-t .tmeta { margin-top: 0; font-size: 12.5px; line-height: 17px; font-variant-numeric: tabular-nums; }
+.dg-t .tmeta .m { white-space: nowrap; }
+.dg-t .tmeta .m:not(.tag):has(+ .m:not(.tag)) { margin-right: 8px; }
+.dg-t .tmeta .m:not(.tag):has(+ .m:not(.tag))::after { content: none; }
+.dg-t .task > .mv { left: auto; right: 4px; top: 4px; }
+.dg-t .task > .mv + .cb + .tbody .tt { padding-right: 13px; }
+.dg-t.small { background: var(--card); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--moon) 45%, transparent); }
+.dg-t.small.mis { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--orange) 55%, transparent); }
+.dg-t.small .art { flex: none; width: 20px; height: 20px; }
+.dg-t.small .tt { -webkit-line-clamp: 2; font-size: 14px; line-height: 18px; }
+.dg-t.up { left: 0; right: -4px; z-index: 5; background: none; }
+.dg-p { display: flex; align-items: flex-start; gap: var(--gap); margin-top: 10px; padding-left: var(--ax); }
+.dg-f { flex: none; width: calc((100% - var(--gap)) * .46); display: flex; align-items: center; gap: 3px; padding: 7px 6px 7px 9px; border: 0; border-radius: 10px; white-space: nowrap; background: color-mix(in srgb, var(--muted) 13%, transparent); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; text-align: left; }
+.dg-f svg.i { width: 14px; height: 14px; flex: none; transition: transform .2s; }
+.dg-f[aria-expanded="true"] svg.i { transform: rotate(180deg); }
+@media (max-width: 400px) { .dg-f .w { display: none; } }
+.dg-l { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.dg-l:first-child { margin-left: calc((100% - var(--gap)) * .46 + var(--gap)); }
+.dg-l .dg-t { position: static; }
+.dg-p:has(.up) { flex-direction: column; padding-left: 0; }
+.dg-p:has(.up) .dg-l { width: 100%; margin-left: 0; }
+.dg-p:has(.up) .dg-f { margin-left: var(--ax); }
+@media (prefers-reduced-motion: reduce) { .dg-f svg.i { transition: none; } }
 @media (pointer: coarse) {
   .pl-t { padding-top: 12px; font-size: 13.5px; }
   .pl-ev .pl-t { padding-top: 10px; }

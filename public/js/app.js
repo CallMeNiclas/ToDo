@@ -4,6 +4,7 @@ import { TOP_N, TOP_NAME, isAnytime, movedMark, MOVED_P1, MOVED_P2, HABIT_CATS a
 import * as RULES from './rules.js';
 import { art as drawArt, leaf } from './icons.js';
 import * as HABITS from './habits.js';
+import { planSplit, planLayout, TIGHT } from './plan.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
 // ================================================================ state & helpers
@@ -178,7 +179,8 @@ async function boot() {
   ensurePush();
   if (queue.length && net.online) sync();
   setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); ensurePush(); } else flushTicks(); });
+  everyMinute();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { planTick(); refresh(); ensurePush(); } else flushTicks(); });
   window.addEventListener('online', () => refresh());
 }
 
@@ -396,7 +398,7 @@ function route() {
     else S.route = { name: 'today' };
     history.replaceState(null, '', '#/' + S.route.name + (S.route.name === 'project' ? '/' + S.route.arg : ''));
   } else {
-    if (S.route.name !== r.name || S.route.arg !== r.arg) { flushTicks(); S.expanded = null; S.keep = null; S.tagFilter = null; balance.key = ''; }
+    if (S.route.name !== r.name || S.route.arg !== r.arg) { flushTicks(); S.expanded = null; S.keep = null; S.tagFilter = null; balance.key = ''; planOpen = false; }
     if (r.name === 'focus' && S.route.name && S.route.name !== 'focus') S.focusReturn = '#/' + S.route.name + (S.route.arg ? '/' + S.route.arg : '');
     S.route = r;
   }
@@ -506,7 +508,7 @@ const countText = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : '');
 function evColor(e) {
   const c = /^#[0-9a-f]{6}$/i.test(e.color) ? e.color : '#039be5';
   const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
-  return `--ev:${c};--ink:${.2126 * r + .7152 * g + .0722 * b > .2 ? '#1b1b1f' : '#fff'}`;
+  return `--ev:${c};--ink:${.2126 * r + .7152 * g + .0722 * b > .2 ? '#1b1b1f;--opp:#fff' : '#fff;--opp:#000'}`;
 }
 const evLink = (e) => (e.url ? `href="${esc(e.url)}" target="_blank" rel="noopener"` : '');
 
@@ -537,6 +539,7 @@ function viewToday() {
   const timed = day.filter((t) => t.due_date === S.today && t.due_time);
   const due = (t) => (t.deadline && t.deadline <= S.today ? 0 : 1); // due deadlines first
   const free = day.filter((t) => !timed.includes(t)).sort((a, b) => due(a) - due(b));
+  const also = [...tops, ...eve].filter((t) => t.due_date === S.today && t.due_time); // have their own card, but take time as well
   const draw = (data) => {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
@@ -551,12 +554,14 @@ function viewToday() {
     html += two([
       [missionCard(mis), 0],
       [habitTile(), 0],
-      [(plan.length || load) && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), load + planHtml(plan), { cls: ' plan' }), 1],
+      [(plan.length || load) && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), load + planBox(plan, also, !!data?.connected && !S.tagFilter), { cls: ' plan' }), 1],
       [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !side && n > 1 ? 1 : 0],
       [!day.length && !eve.length && !mis.n && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
       [!free.length && addRow({ when: 'today' }), 0],
       [eve.length && secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' })), !side && n === 1 ? 1 : 0]]);
+    const was = planSpots();
     page(html);
+    layoutPlan(was);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
   events(S.today, addDays(S.today, 1)).then(draw);
@@ -590,22 +595,100 @@ function loadBar(evs, tasks) {
     <div class="load-b" aria-hidden="true">${part('ev', l.ev)}${part('tk', l.task)}${part('fr', l.free)}</div>
     <div class="load-l">${leg('ev', 'Termine', l.ev)}${leg('tk', 'Aufgaben', l.task)}${l.bare ? `<span class="load-0">${l.bare} ohne Dauer</span>` : ''}</div></div>`;
 }
-/** `now` = '' for days to come: no now line, nothing is over or running. */
-function planHtml(items, now = nowHM()) {
-  const cut = items.findIndex((it) => it.start > now);
-  const at = cut < 0 ? items.length : cut; // the now line sits between what started and what is still to come
-  return items.map((it, i) => {
-    const line = at > 0 && at < items.length && i === at ? `<div class="pl-now"><span>${now}</span></div>` : '';
-    if (it.ev) {
-      const e = it.ev, past = it.end <= now, live = it.start <= now && it.end > now;
-      const range = it.start === '00:00' ? `bis ${it.end}` : `${it.start}–${it.end}`;
-      return `${line}<a class="pl pl-ev${past ? ' past' : ''}" ${evLink(e)}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="${evColor(e)}"><span class="pl-n">${esc(e.title)}</span><span class="pl-m">${range}${live ? ' · <b>läuft</b>' : ''}</span></span></a>`;
-    }
-    const t = it.task;
-    if (S.expanded === t.id && !isMobile()) return line + cardHtml(t);
-    return `${line}<div class="pl"><span class="pl-t${it.start < now ? ' late' : ''}">${it.start}</span>${rowHtml(t, { inToday: true, plan: true })}</div>`;
+/** The plan of a day to come (Geplant): a list by time. */
+function planHtml(items) {
+  return items.map((it) => {
+    if (it.ev) return `<a class="pl pl-ev" ${evLink(it.ev)}><span class="pl-t">${it.start === '00:00' ? '' : it.start}</span><span class="pl-b" style="${evColor(it.ev)}"><span class="pl-n">${esc(it.ev.title)}</span><span class="pl-m">${it.start === '00:00' ? `bis ${it.end}` : `${it.start}–${it.end}`}</span></span></a>`;
+    if (S.expanded === it.task.id && !isMobile()) return cardHtml(it.task);
+    return `<div class="pl"><span class="pl-t">${it.start}</span>${rowHtml(it.task, { inToday: true, plan: true })}</div>`;
   }).join('');
 }
+
+// ---------------------------------------------------------------- the plan of „Heute“ as a time grid: appointments on the left as long as they last, tasks on the right at their time (rules and positions: plan.js)
+let PLAN = null; // what is on screen: { items, sure, split }
+let planOpen = false; // appointments that are over are folded until the view is left
+const dayTime = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const planSpan = (n) => (n < 60 ? `${n} Min.` : `${n % 60 ? hm(n) : n / 60} Std.`);
+const planUp = (id) => S.expanded === id && !isMobile();
+/** `also`: missions and tasks of the evening with a time, shown small. `sure`: all appointments are known, so „frei“ is true. */
+function planBox(items, also, sure) {
+  if (!items.length) { PLAN = null; return ''; }
+  const list = [...items, ...also.map((t) => ({ task: t, start: t.due_time, small: true }))];
+  PLAN = { sure, items: list.map((it) => (it.ev ? { ...it, k: `e${it.ev.id || it.ev.title}${it.start}`, s: mins(it.start), e: mins(it.end) } : { ...it, k: `t${it.task.id}`, s: mins(it.start), d: it.task.duration_min || 0 })) };
+  return `<div class="dg-w">${planBody()}</div>`;
+}
+function planBody() {
+  const now = mins(nowHM()), { past, late, show } = PLAN.split = planSplit(PLAN.items, now, planOpen);
+  const card = (it) => {
+    const t = it.task, over = (it.d ? it.s + it.d <= now : it.s < now);
+    if (!it.small && planUp(t.id)) return `<div class="dg-t up" data-k="${it.k}">${cardHtml(t)}</div>`;
+    if (!it.small) return `<div class="dg-t" data-k="${it.k}">${rowHtml(t, { inToday: true, grid: over ? 'overdue' : 'time' })}</div>`;
+    return `<div class="dg-t small${isMission(t) ? ' mis' : ''}" data-k="${it.k}"><div class="task" data-open="${t.id}">${art(isMission(t) ? 'mission' : 'moon', S.today)}<div class="tbody"><div class="tt">${esc(t.title)}</div><div class="tmeta"><span class="m${over ? ' overdue' : ''}">${gridTime(t)}</span></div></div></div></div>`;
+  };
+  const n = planOpen ? planSplit(PLAN.items, now).past.length : past.length, rest = late.filter((it) => !it.small);
+  const fold = n ? `<button class="dg-f" data-act="plan-past" aria-expanded="${planOpen}">${planOpen ? 'Weniger' : `<span>${n} <span class="w">${n === 1 ? 'Termin' : 'Termine'} </span>vorbei</span>`}${ic('down')}</button>` : '';
+  return (fold || rest.length ? `<div class="dg-p">${fold}${rest.length ? `<div class="dg-l">${rest.map(card).join('')}</div>` : ''}</div>` : '')
+    + (show.length ? `<div class="dg"><div class="dg-b"></div>${show.filter((it) => it.task).map(card).join('')}</div>` : '');
+}
+const gridTime = (t) => (endTime(t) ? `${t.due_time}\u2060–\u2060${endTime(t)}` : t.due_time);
+/** Where everything in the grid is right now, so that it can move from there to its new place. */
+const planSpots = () => { const g = $('.dg'); return g && { h: g.offsetHeight, y: new Map($$('[data-k]', g).map((el) => [el.dataset.k, el.offsetTop])) }; };
+/** Puts everything in its place; runs after every render, every minute and when the width changes, because the cards decide how much room they need. */
+function layoutPlan(was) {
+  const g = $('.dg');
+  if (!g || !PLAN || !g.offsetWidth) return watchPlan(g);
+  const now = mins(nowHM()), { show, from, cut } = PLAN.split, els = new Map($$('.dg-t', g).map((el) => [el.dataset.k, el]));
+  for (const el of els.values()) el.style.height = '';
+  const L = planLayout({ evs: show.filter((it) => it.ev), tasks: show.filter((it) => it.task).map((it) => ({ ...it, h: planUp(it.task.id) && !it.small ? 44 : els.get(it.k).offsetHeight })), now, from, cut });
+  const px = (n) => `${Math.round(n * 10) / 10}px`;
+  const block = (b) => {
+    const { ev, start, end, k, e } = b.it, side = b.n > 1, more = b.lines > 1 && b.w > .45; // narrow ones only have room for the title
+    const time = side ? start : start === '00:00' ? `bis ${end}` : `${start}–${end}`, both = b.live && b.lines > 3;
+    return `<a class="dg-e${b.h < 25 ? ' tiny' : b.h < TIGHT ? ' tight' : ''}${b.past ? ' past' : ''}${b.cut ? ' cut' : ''}" ${evLink(ev)} data-k="${esc(k)}" title="${esc(`${start}–${end} ${ev.title}`)}" style="${evColor(ev)};top:${px(b.y)};height:${px(b.h)};left:calc(var(--ax) + var(--l) * ${b.x.toFixed(3)} + ${side && b.x ? 1 : 0}px);width:calc(var(--l) * ${b.w.toFixed(3)} - ${side ? 1 : 0}px);z-index:${b.level}">${b.live ? `<u style="height:${px(b.gone)}"></u>` : ''}<b style="-webkit-line-clamp:${Math.max(1, b.lines - more - both)}">${esc(ev.title)}</b>${more ? `${b.live ? `<small>noch ${planSpan(e - now)}</small>` : ''}${!b.live || both ? `<small>${time}</small>` : ''}` : ''}</a>`;
+  };
+  $('.dg-b', g).innerHTML = L.lines.map((l) => `<div class="dg-h" data-k="h${l.m}" style="top:${px(l.y)}">${l.label ? `<span>${dayTime(l.m)}</span>` : ''}</div>`).join('')
+    + L.gaps.map((x) => `<div class="dg-g" style="top:${px(x.y)};height:${x.h}px">${x.free && PLAN.sure ? `<span>${planSpan(x.free)} frei</span>` : ''}</div>`).join('')
+    + L.blocks.map(block).join('')
+    + L.cards.map((c) => `<i class="dg-r${c.it.small && isMission(c.it.task) ? ' mis' : ''}" style="top:${px(c.bar.y)};height:${px(c.bar.h)}"></i>`).join('')
+    + `<div class="dg-n${L.now.live ? ' live' : ''}" data-k="now" style="top:${px(L.now.y)}"><span>${dayTime(now)}</span></div>`;
+  let h = L.h;
+  for (const c of L.cards) {
+    const el = els.get(c.it.k), up = el.classList.contains('up');
+    el.style.top = px(c.y);
+    if (!up) el.style.height = px(c.h);
+    h = Math.max(h, c.y + (up ? el.offsetHeight : c.h) + 6);
+  }
+  g.style.height = px(h);
+  watchPlan(g);
+  if (!was || !g.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const how = { duration: 260, easing: 'ease' };
+  for (const el of $$('[data-k]', g)) {
+    const y = was.y.get(el.dataset.k), d = y - el.offsetTop;
+    if (y === undefined) el.animate([{ opacity: 0 }, {}], how); else if (Math.abs(d) > 1) el.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], how);
+  }
+  if (Math.abs(was.h - h) > 1) g.animate([{ height: px(was.h) }, { height: px(h) }], how);
+}
+let planRO = null, planSize = '';
+/** Another width or an open card that grows needs a new layout. */
+function watchPlan(g) {
+  planRO?.disconnect();
+  if (!g || !window.ResizeObserver) return;
+  const up = $('.dg-t.up', g), size = () => `${g.offsetWidth}/${up?.offsetHeight || 0}`;
+  planSize = size();
+  planRO = new ResizeObserver(() => { if (g.isConnected && size() !== planSize) layoutPlan(); });
+  planRO.observe(g);
+  if (up) planRO.observe(up);
+}
+/** Every full minute: the line moves on, what is over folds away. Leaves an open task and a box that was just ticked alone. */
+function planTick() {
+  const w = S.route.name === 'today' && $('.dg-w');
+  if (!w || !PLAN) return;
+  if (S.expanded || S.keep || ticking.size) return layoutPlan();
+  const was = planSpots();
+  w.innerHTML = planBody();
+  layoutPlan(was);
+}
+const everyMinute = () => setTimeout(() => { if (document.visibilityState === 'visible') planTick(); everyMinute(); }, 60050 - Date.now() % 60000);
 
 // ---------------------------------------------------------------- Daily Missions: at most two a day, only P1 or a deadline that day (rules.js; the server checks: src/tasks.js)
 const isMission = (t) => !!RULES.isMission?.(t, S.today);
@@ -784,7 +867,7 @@ function viewUpcoming() {
     const cards = [];
     for (const x of days) {
       const add = `<button class="dadd" data-add='${esc(JSON.stringify({ when: x.d }))}' aria-label="Neue Aufgabe am ${x.wd}">${ic('plus')}</button>`;
-      cards.push(`<div class="sec crd day" id="d-${x.d}">${head(`<span class="leaf"><b>${WD[isoWeekday(x.d)].toUpperCase()}</b>${+x.d.slice(8, 10)}</span>`, x.title, x.note, add)}${alldayHtml(x.all)}${planHtml(x.plan, '')}${rows(x.free, { inDay: true })}</div>`);
+      cards.push(`<div class="sec crd day" id="d-${x.d}">${head(`<span class="leaf"><b>${WD[isoWeekday(x.d)].toUpperCase()}</b>${+x.d.slice(8, 10)}</span>`, x.title, x.note, add)}${alldayHtml(x.all)}${planHtml(x.plan)}${rows(x.free, { inDay: true })}</div>`);
     }
     const groups = new Map();
     for (const t of sortTasks(list.filter((t) => t.due_date >= to))) {
@@ -922,20 +1005,21 @@ function rowHtml(t, opts = {}) {
   const m = (html, cls = '') => meta.push(`<span class="m${cls ? ' ' + cls : ''}">${html}</span>`);
   if (opts.week) return weekRow(t, opts);
   const p = project(t.project_id);
+  if (opts.grid) m(gridTime(t), opts.grid); // half a line wide: the rest is in the details
   if (S.focus && S.focus.task_id === t.id) m(`${ic('timer')}Fokus`, 'fmark');
   if (!opts.mission && !opts.done && isMission(t)) m(`${art('mission', S.today)}Daily Mission`, 'mis');
   if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); m(`${ic('target')}${d.t}`, `dl ${d.cls}`); }
   if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) m(`${relShort(t.due_date)}${t.due_time ? ' ' + timeText(t) : ''}`, t.due_date < S.today ? 'overdue' : '');
   else if (opts.inToday && t.due_date && t.due_date < S.today) m(relShort(t.due_date), 'overdue');
-  if ((opts.inToday || opts.inDay) && t.due_time && (!opts.plan || endTime(t))) m(timeText(t)); // in the plan the start is also on the left
+  if ((opts.inToday || opts.inDay) && t.due_time && !opts.grid && (!opts.plan || endTime(t))) m(timeText(t)); // in the plan the start is also on the left
   if (t.duration_min && (opts.done || !endTime(t))) m(fmtDuration(t.duration_min));
-  if (opts.showProject !== false && p && p.id !== 'inbox' && !opts.done) m(`<span title="${esc(projectPath(p.id))}">${esc(p.name)}</span>`);
+  if (opts.showProject !== false && !opts.grid && p && p.id !== 'inbox' && !opts.done) m(`<span title="${esc(projectPath(p.id))}">${esc(p.name)}</span>`);
   const cl = checklistOf(t.id);
   if (cl.length) m(`${ic('list')}${cl.filter((c) => c.completed_at).length}/${cl.length}`);
-  if (t.place_id) m(`${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}`);
+  if (t.place_id && !opts.grid) m(`${ic('pin')}${esc(S.places.find((x) => x.id === t.place_id)?.name || '')}`);
   const small = [t.recurrence && `<span title="${esc(recurrenceLabel(t.recurrence))}">${ic('repeat')}</span>`, t.notes && ic('note'), t.reminders?.length && ic('bell')].filter(Boolean);
   if (small.length) meta.push(`<span class="mi">${small.join('')}</span>`);
-  for (const l of t.labels) m(esc(l), 'tag');
+  if (!opts.grid) for (const l of t.labels) m(esc(l), 'tag');
   const star = opts.star && isToday(t) ? `<span class="star">${ic('today', 'width:14px;height:14px;vertical-align:-2px')}</span>` : '';
   const moon = !opts.inToday && isEvening(t) ? `<span class="moon">${ic('moon', 'width:12px;height:12px;vertical-align:-1px')}</span>` : '';
   const tk = ticking.has(t.id);
@@ -1068,7 +1152,7 @@ const KEPT = new Set(); // ids shown only because they are (or were just) open �
 const keepIn = (pred) => (t) => pred(t) || (t.id === S.keep && !!KEPT.add(t.id));
 /** Smoothly folds a row away (height to 0). */
 function leaveAnim(el) {
-  const box = el.closest('.pl') || el;
+  const box = el.closest('.pl, .dg-t') || el;
   box.style.height = box.offsetHeight + 'px';
   box.style.overflow = 'hidden';
   void box.offsetHeight;
@@ -1095,9 +1179,9 @@ function undoPatch(t, was) {
 /** The open task no longer belongs here: fold it away after closing and say where it went. */
 function leaveView(id) {
   const t = byId(id), was = S.keepSnap;
-  const el = $(`#page [data-open="${id}"]`);
-  if (el) leaveAnim(el);
-  setTimeout(() => { if (S.keep === id) { S.keep = null; render(); } }, el ? 280 : 0);
+  const els = $$(`#page [data-open="${id}"]`);
+  els.forEach(leaveAnim);
+  setTimeout(() => { if (S.keep === id) { S.keep = null; render(); } }, els.length ? 280 : 0);
   if (t && was) {
     const patch = undoPatch(t, was);
     toast(movedText(t, was), Object.keys(patch).length ? 'Rückgängig' : '', () => saveTask(id, patch).catch(() => {}));
@@ -3617,6 +3701,7 @@ function bindGlobal() {
       if (k === 'add-heading') return addHeading(id);
       if (k === 'new-project-in') return newProject(id);
       if (k === 'edit-filter') return editFilter(id);
+      if (k === 'plan-past') { planOpen = !planOpen; planTick(); return; }
       if (k === 'show-done') {
         const box = $('#proj-done');
         box.innerHTML = '<div class="empty">Lädt …</div>';
