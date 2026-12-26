@@ -1772,9 +1772,10 @@ const habit = (id) => S.habits.find((h) => h.id === id);
 const hst = (h) => habitState(h, S.today);
 const habArt = (h) => art(HAB_ICONS.includes(h.icon) ? h.icon : 'habits', S.today);
 const { hm, clockOf, minOf, bedPlan, nightOf } = HABITS;
-const NIGHT = /^m?(\d\d:\d\d)–(\d\d:\d\d)$/;
+// the rules are in js/habits.js; an older copy of that file may still be in the cache right after an update
+const nightNote = (h, day) => HABITS.nightOfNote?.(h.log[day]?.[2], h.log[day]?.[0]) || null;
 /** Asleep and awake of a day: ['22:58', '06:46'] or null. */
-const nightTimes = (h, day) => (h.log[day]?.[2] || '').match(NIGHT)?.slice(1) || null;
+const nightTimes = (h, day) => { const n = nightNote(h, day); return n?.start ? [n.start, n.end] : null; };
 /** Bedtime and getting up for the coming night, with tomorrow's first appointment if the server knows it. */
 const tonight = (h) => { const day = nightOf(S.today, nowHM()), b = S.health?.bed; return bedPlan(h, day, b?.day === day ? b.first : null); };
 /** A value as people read it: 7:41 for sleep, else 6.900. */
@@ -1932,13 +1933,13 @@ function habitLine(h, list) {
 function habitNights(h, plan) {
   const list = lastPeriods(h, S.today, 7), rel = (t) => { const m = minOf(t); return m > 900 ? m - 1440 : m; }, H = 104;
   const at = (p) => nightTimes(h, p.start)?.map(rel), seen = list.map(at).filter(Boolean);
-  const top = Math.min(plan.bed, ...seen.map((n) => n[0])) - 12, end = Math.max(...seen.map((n) => n[1])), y = (m) => ((m - top) / (end - top)) * H;
-  return `<div class="b7 nt" style="--h:${H}px;--c:${esc(h.color)}"><div class="goal" style="top:${y(plan.bed)}px"><span>${clockOf(plan.bed)}</span></div>${list.map((p) => { const n = at(p); return `<button data-hday="${h.id}|${p.start}" aria-label="${relShort(p.start)}: ${n ? `${hm(p.value)} Stunden, ${nightTimes(h, p.start).join(' bis ')} Uhr` : 'keine Daten'}">${n ? `<i class="${p.done ? '' : 'low'}" style="top:${y(n[0])}px;height:${y(n[1]) - y(n[0])}px"></i>` : ''}<span class="${p.current ? 'on' : ''}">${WD[isoWeekday(p.start)]}<em>${p.value ? hm(p.value) : ''}</em></span></button>`; }).join('')}</div>`;
+  const top = Math.min(plan.bed, ...seen.map((n) => n[0])) - 12, end = Math.max(plan.bed + 60, ...seen.map((n) => n[1])), y = (m) => ((m - top) / (end - top)) * H;
+  return `<div class="b7 nt" style="--h:${H}px;--c:${esc(h.color)}"><div class="goal" style="top:${y(plan.bed)}px"><span>${clockOf(plan.bed)}</span></div>${list.map((p) => { const n = at(p); return `<button data-hday="${h.id}|${p.start}" aria-label="${relShort(p.start)}: ${n ? `${hm(p.value)} Stunden, ${nightTimes(h, p.start).join(' bis ')} Uhr` : p.value ? `${hm(p.value)} Stunden` : 'keine Daten'}${nightNote(h, p.start)?.nap ? `, davon ${hm(nightNote(h, p.start).nap)} Nap` : ''}">${n ? `<i class="${p.done ? '' : 'low'}" style="top:${y(n[0])}px;height:${y(n[1]) - y(n[0])}px"></i>` : ''}<span class="${p.current ? 'on' : ''}">${WD[isoWeekday(p.start)]}<em>${p.value ? hm(p.value) : ''}</em></span></button>`; }).join('')}</div>`;
 }
 function sleepCard(h) {
-  const s = hst(h), night = nightTimes(h, S.today), past = lastPeriods(h, S.today, 7).filter((p) => p.value), plan = tonight(h);
+  const s = hst(h), night = nightTimes(h, S.today), nap = nightNote(h, S.today)?.nap, past = lastPeriods(h, S.today, 7).filter((p) => p.value), plan = tonight(h);
   const none = `<div class="hc-empty">${healthOn() ? (S.health.last?.sleep ? 'Aus den letzten Nächten ist nichts da. Trag die Uhr im Bett.' : 'Noch keine Nacht in Health gefunden. Trag die Uhr heute im Bett, morgen früh steht hier dein Schlaf.') : canHealth() ? '<button class="btn blue" data-health>Health verbinden</button>' : 'Verbinde Apple Health in der iPhone-App: Einstellungen → Apple Health.'}</div>`;
-  return `<div class="sec crd hc" style="--c:${esc(h.color)}"><div class="hc-h"><button class="hc-l" data-hedit="${h.id}" aria-label="${esc(h.name)} bearbeiten"><span class="hc-ic">${habArt(h)}</span><span class="hc-n"><span class="hc-t"><b>${esc(h.name)}</b>${s.streak > 1 ? `<span class="fire">${art('flame', S.today)}${streakText(h, s.streak)}</span>` : ''}</span><small>${night ? `${night.join(' – ')} Uhr` : 'letzte Nacht: noch keine Daten'}</small></span></button></div>
+  return `<div class="sec crd hc" style="--c:${esc(h.color)}"><div class="hc-h"><button class="hc-l" data-hedit="${h.id}" aria-label="${esc(h.name)} bearbeiten"><span class="hc-ic">${habArt(h)}</span><span class="hc-n"><span class="hc-t"><b>${esc(h.name)}</b>${s.streak > 1 ? `<span class="fire">${art('flame', S.today)}${streakText(h, s.streak)}</span>` : ''}</span><small>${night ? `${night.join(' – ')} Uhr${nap ? ` + ${hm(nap)} Nap` : ''}` : nap ? `nur Nap: ${hm(nap)}` : 'letzte Nacht: noch keine Daten'}</small></span></button></div>
   <div class="hc-big"><b>${s.dayValue ? hm(s.dayValue) : '–'}</b><span>von ${hm(s.goal)} Std.</span><span class="hc-src">${h.log[S.today]?.[2]?.startsWith('m') ? 'von Hand' : `${art('heart', S.today)}Health`}</span></div>
   <div class="hc-bar"><i style="width:${Math.min(100, (s.dayValue / s.goal) * 100)}%"></i></div>
   ${past.length ? habitNights(h, plan) : none}
@@ -1946,15 +1947,15 @@ function sleepCard(h) {
 }
 /** One night by hand, when the watch was off or wrong. */
 function openNight(h, day) {
-  const cur = nightTimes(h, day), byHand = h.log[day]?.[2]?.startsWith('m'), goal = goalOn(h, day), wake = isoWeekday(day) > 5 ? h.opts.wake_we : h.opts.wake;
+  const cur = nightTimes(h, day), nap = nightNote(h, day)?.nap || 0, byHand = h.log[day]?.[2]?.startsWith('m'), goal = goalOn(h, day), wake = isoWeekday(day) > 5 ? h.opts.wake_we : h.opts.wake;
   const [from, to] = cur || [clockOf(minOf(wake) - goal), wake];
-  const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${day === S.today ? 'Letzte Nacht' : `Nacht auf ${WDL[isoWeekday(day)]}`}</b><small>${cur ? `${hm(h.log[day][0])} Std. · Ziel ${hm(goal)} · ${byHand ? 'von Hand' : 'aus Health'}` : 'Keine Daten aus Health'}</small></div></div>
+  const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${day === S.today ? 'Letzte Nacht' : `Nacht auf ${WDL[isoWeekday(day)]}`}</b><small>${cur || nap ? `${hm(h.log[day][0])} Std.${nap ? ` mit ${hm(nap)} Nap` : ''} · Ziel ${hm(goal)} · ${byHand ? 'von Hand' : 'aus Health'}` : 'Keine Daten aus Health'}</small></div></div>
     <div class="sl-2 nt-in"><label><small>Eingeschlafen</small><input type="time" id="nt-a" value="${from}"></label><label><small>Aufgewacht</small><input type="time" id="nt-b" value="${to}"></label></div>
     <div class="hl-note" id="nt-n"></div>
     <div class="hl-foot">${byHand ? '<button class="btn danger" data-clear>Zurücksetzen</button>' : '<button class="btn" data-close>Abbrechen</button>'}<button class="btn blue" data-ok>Sichern</button></div>`, { wide: true });
   el.classList.add('hl');
   const a = $('#nt-a', el), b = $('#nt-b', el);
-  const draw = () => { const m = a.value && b.value ? (minOf(b.value) - minOf(a.value) + 1440) % 1440 : 0; $('#nt-n', el).textContent = a.value === from && b.value === to && cur ? 'War die Uhr aus oder falsch? Dann hier die Zeiten ändern.' : m ? `Zählt als ${hm(m)} Std.` : ''; };
+  const draw = () => { const m = a.value && b.value ? (minOf(b.value) - minOf(a.value) + 1440) % 1440 : 0; $('#nt-n', el).textContent = a.value === from && b.value === to && cur ? 'War die Uhr aus oder falsch? Dann hier die Zeiten ändern.' : m ? `Zählt als ${hm(m + nap)} Std.${nap ? ` (mit ${hm(nap)} Nap)` : ''}` : ''; };
   const send = async (body) => {
     try { putHabit(await api(`/habits/${h.id}/log`, { method: 'POST', body: { day, ...body } })); store.set('stats', null); closePop(); render(); toast('Gespeichert'); } catch (e) { toast(e instanceof OfflineError ? 'Das geht nur mit Internet' : e.message); }
   };

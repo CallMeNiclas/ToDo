@@ -32,6 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Schlaf-Rechnung testen
+        run: swiftc ios/NTD/SleepDays.swift ios/ci/sleep/main.swift -o "$RUNNER_TEMP/sleep" && "$RUNNER_TEMP/sleep"
+
       - name: Werkzeuge
         run: |
           xcodebuild -version

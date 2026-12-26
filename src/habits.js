@@ -2,8 +2,8 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday } from './time.js';
-import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf } from '../public/js/habits.js';
-import { bedMoved } from './health.js';
+import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
+import { bedMoved, byHand } from './health.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -228,7 +228,8 @@ async function logNight(env, h, day, { value, start, end }) {
   if (!TIME_RE.test(start) || !TIME_RE.test(end)) throw new InputError('Bitte beide Uhrzeiten angeben');
   const min = (minOf(end) - minOf(start) + 1440) % 1440;
   if (min < 30 || min > 960) throw new InputError('Die Nacht muss zwischen 30 Minuten und 16 Stunden lang sein');
-  await writeDay(env, h, day, min, 0, `m${start}–${end}`);
+  const r = await env.DB.prepare("SELECT value, span FROM health_days WHERE kind = 'sleep' AND day = ?").bind(day).first(), v = byHand({ start, end }, r);
+  await writeDay(env, h, day, v.value, 0, v.note);
   return getHabit(env, h.id);
 }
 
@@ -436,8 +437,8 @@ export function wrappedHabits(habits, ym, today) {
 export function habitView(h, today) {
   const st = habitState(h, today), week = h.period === 'week';
   if (h.kind === 'sleep') {
-    const g = h.goals.at(-1);
-    return { id: h.id, name: h.name, kind: h.kind, source: 'Apple Health', last_night: st.value ? hm(st.value) : undefined, asleep: h.log[today]?.[2]?.replace('m', ''), goal: hm(st.goal), done: st.done, streak: `${st.streak} Tage`, goal_minutes: g.goal, goal_weekend_minutes: g.we, wake: h.opts.wake, wake_weekend: h.opts.wake_we, bed_reminder_minutes: h.opts.remind };
+    const g = h.goals.at(-1), n = nightOfNote(h.log[today]?.[2], st.value);
+    return { id: h.id, name: h.name, kind: h.kind, source: 'Apple Health', last_night: st.value ? hm(st.value) : undefined, asleep: n?.start ? `${n.start}–${n.end}` : undefined, naps: n?.nap ? hm(n.nap) : undefined, goal: hm(st.goal), done: st.done, streak: `${st.streak} Tage`, goal_minutes: g.goal, goal_weekend_minutes: g.we, wake: h.opts.wake, wake_weekend: h.opts.wake_we, bed_reminder_minutes: h.opts.remind };
   }
   return {
     id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,

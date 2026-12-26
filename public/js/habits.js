@@ -1,6 +1,6 @@
 // Habit rules – one module for the web app (public/js/app.js) and the Worker (src/habits.js, src/stats.js).
 // h: { kind, period, goals: [{from, goal, we}], opts, start_day, run, run_end, log: { day: [value, done_at, note] } }
-// kind sleep: value = minutes asleep, note = "22:58–06:46", goal.we = own goal for Saturday and Sunday
+// kind sleep: value = minutes asleep with naps, note = "22:58–06:46" or with 25 minutes of naps "22:58–06:46+25" (m… = by hand), goal.we = own goal for Saturday and Sunday
 import { addDays, isoWeekday } from './parse.js';
 
 export const LOG_DAYS = 35; // days the web app gets with every sync (five weeks)
@@ -19,6 +19,13 @@ export function goalOn(h, day) {
 export const hm = (m) => `${Math.floor(Math.round(m) / 60)}:${String(Math.round(m) % 60).padStart(2, '0')}`;
 export const clockOf = (m) => { const x = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
 export const minOf = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+/** A sleep note in parts: { hand, start, end, nap }; start is null when only a nap was recorded (`value` = minutes in all). */
+export function nightOfNote(note, value) {
+  const m = /^(m?)(\d\d:\d\d)–(\d\d:\d\d)(?:\+(\d+))?$/.exec(note || '');
+  if (!m) return null;
+  const nap = +(m[4] || 0), only = nap > 0 && nap >= value;
+  return { hand: !!m[1], start: only ? null : m[2], end: only ? null : m[3], nap };
+}
 export const UP_BEFORE = 60; // minutes between getting up and the first appointment
 /** Getting up on `day` and going to bed for it, in minutes from that day's midnight (negative = evening before). first = "07:00", start of the first appointment. */
 export function bedPlan(h, day, first = null) {

@@ -1,28 +1,30 @@
 // Apple Health: the iPhone app reads sleep and steps and sends one value per day (ios/NTD/HealthSync.swift). Nothing is written to Health.
 // health_days keeps what Health says. It reaches the habits only like this:
-//   sleep → the habit of kind „sleep“, at once; a night corrected by hand stays as it is
+//   sleep → the habit of kind „sleep“, at once, night and naps together like the total in Health; a night corrected by hand stays, naps are added to it
+//           New sleep wakes the app by itself; at NAP_AT the server wakes it once more, in case the iPhone was locked after a nap.
 //   steps → number habits with opts.sync („23:30“): from that time on the day's entry is raised to Health's number, never lowered.
 //           Before that nothing of it is shown. An iPhone that is locked cannot read Health: the rest follows with the next unlock, for the right day.
 import { getSetting, setSetting, InputError } from './tasks.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
 import { listEvents } from './google.js';
 import { listHabits, writeHealth } from './habits.js';
-import { bedPlan, nightOf, goalOn, hm, minOf, clockOf, LOG_DAYS } from '../public/js/habits.js';
+import { bedPlan, nightOf, nightOfNote, goalOn, hm, minOf, clockOf, LOG_DAYS } from '../public/js/habits.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LATE_MIN = 30;
+const NAP_AT = '19:00';
 const sleepHabit = (list) => list.find((h) => h.kind === 'sleep');
 const parsed = async (env, key) => JSON.parse((await getSetting(env, key)) || 'null');
 
-/** POST /api/native/health { steps: [{day, value}], sleep: [{day, minutes, start, end}] } from the app. */
+/** POST /api/native/health { steps: [{day, value}], sleep: [{day, minutes, nap, start, end}] } from the app; minutes = night and naps. */
 export async function healthPush(env, body, at = new Date()) {
   const now = localNow(env.TIMEZONE, at), first = addDays(now.date, -LOG_DAYS);
   const list = (v) => { if (v === undefined) return []; if (!Array.isArray(v) || v.length > 60) throw new InputError('Health-Daten ungültig'); return v; };
   const inRange = (d) => DATE_RE.test(d) && d <= now.date && d > first;
   const rows = [
     ...list(body.steps).filter((x) => inRange(x?.day) && x.value >= 1 && x.value < 300000).map((x) => ['steps', x.day, Math.round(x.value), null]),
-    ...list(body.sleep).filter((x) => inRange(x?.day) && x.minutes >= 30 && x.minutes <= 1080 && TIME_RE.test(x.start) && TIME_RE.test(x.end)).map((x) => ['sleep', x.day, Math.round(x.minutes), `${x.start}–${x.end}`]),
+    ...list(body.sleep).filter((x) => inRange(x?.day) && x.minutes >= 30 && x.minutes <= 1080 && TIME_RE.test(x.start) && TIME_RE.test(x.end)).map((x) => ['sleep', x.day, Math.round(x.minutes), `${x.start}–${x.end}${x.nap >= 1 && x.nap <= x.minutes ? '+' + Math.round(x.nap) : ''}`]),
   ];
   if (rows.length) await env.DB.batch(rows.map((r) => env.DB.prepare('INSERT INTO health_days (kind, day, value, span) VALUES (?, ?, ?, ?) ON CONFLICT(kind, day) DO UPDATE SET value = excluded.value, span = excluded.span').bind(...r)));
   const old = await parsed(env, 'health');
@@ -37,9 +39,16 @@ export async function applySleep(env, habits) {
   const h = sleepHabit(habits || await listHabits(env));
   if (!h) return 0;
   const { results } = await env.DB.prepare("SELECT day, value, span FROM health_days WHERE kind = 'sleep' AND day > ?").bind(addDays(localNow(env.TIMEZONE).date, -LOG_DAYS)).all();
-  const list = results.filter((r) => { const o = h.log[r.day]; return !o?.[2]?.startsWith('m') && (o?.[0] !== r.value || o?.[2] !== r.span); }).map((r) => ({ day: r.day, value: r.value, note: r.span }));
+  const list = results.map((r) => ({ day: r.day, ...(nightOfNote(h.log[r.day]?.[2])?.hand ? byHand(nightOfNote(h.log[r.day][2]), r) : { value: r.value, note: r.span }) }))
+    .filter((r) => { const o = h.log[r.day]; return o?.[0] !== r.value || o?.[2] !== r.note; });
   await writeHealth(env, h, list);
   return list.length;
+}
+
+/** Value and note of a night entered by hand (start, end) with the naps Health knows of that day (row of health_days). */
+export function byHand({ start, end }, row) {
+  const nap = nightOfNote(row?.span, row?.value)?.nap || 0;
+  return { value: ((minOf(end) - minOf(start) + 1440) % 1440) + nap, note: `m${start}–${end}${nap ? '+' + nap : ''}` };
 }
 
 /** Raises entries to Health's steps once the day's sync time is over. */
@@ -57,10 +66,10 @@ async function applySteps(env, habits, now) {
   return n;
 }
 
-/** Cron: at the sync time take the latest number known and wake the app for a fresh one (`wake` = silent push). */
+/** Cron: at the sync time (and at NAP_AT with a sleep habit) take the latest number known and wake the app for a fresh one (`wake` = silent push). */
 export async function healthCron(env, wake, at = new Date()) {
   const now = localNow(env.TIMEZONE, at);
-  const { results } = await env.DB.prepare("SELECT json_extract(opts, '$.sync') AS t FROM habit_items WHERE archived = 0 AND json_extract(opts, '$.sync') IS NOT NULL").all();
+  const { results } = await env.DB.prepare(`SELECT CASE kind WHEN 'sleep' THEN '${NAP_AT}' ELSE json_extract(opts, '$.sync') END AS t FROM habit_items WHERE archived = 0 AND (kind = 'sleep' OR json_extract(opts, '$.sync') IS NOT NULL)`).all();
   const last = results.map((r) => r.t).filter((t) => t <= now.time).sort().at(-1);
   if (!last) return;
   const slot = `${now.date}T${last}`;

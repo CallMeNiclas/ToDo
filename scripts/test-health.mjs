@@ -115,6 +115,31 @@ const night = (day, minutes, start = '22:58', end = '06:46') => ({ day, minutes,
   assert.equal(H.habitView(h, '2026-12-30').last_night, '7:20');
   ok('Schlaf: Ziele Mo–Fr / Sa & So, Korrektur, neues Ziel ab der nächsten Nacht');
 }
+// naps: part of the day's total, also after a correction by hand; the server wakes the app once at 19:00
+{
+  const nap = (day, minutes, nap) => ({ ...night(day, minutes), nap });
+  await push({ sleep: [nap('2026-12-29', 480, 25), nap('2026-12-30', 465, 25), { day: '2026-12-28', minutes: 40, nap: 40, start: '14:00', end: '14:40' }] });
+  let h = await sleep();
+  assert.deepEqual([h.log['2026-12-29'][0], h.log['2026-12-29'][2]], [480, '22:58–06:46+25']);
+  assert.deepEqual([h.log['2026-12-30'][0], R.habitState(h, '2026-12-30').done], [465, true], 'der Nap macht das Ziel voll');
+  assert.deepEqual(R.nightOfNote('22:58–06:46+25', 480), { hand: false, start: '22:58', end: '06:46', nap: 25 });
+  assert.deepEqual(R.nightOfNote(h.log['2026-12-28'][2], 40), { hand: false, start: null, end: null, nap: 40 }, 'Uhr nachts aus: keine Nacht');
+  assert.deepEqual([R.nightOfNote('m23:00–06:40', 460), R.nightOfNote('health', 1), R.nightOfNote(null)], [{ hand: true, start: '23:00', end: '06:40', nap: 0 }, null, null]);
+  const v = H.habitView(h, '2026-12-30'); assert.deepEqual([v.last_night, v.asleep, v.naps], ['7:45', '22:58–06:46', '0:25']);
+  h = await H.logHabit(env, h.id, { day: '2026-12-30', start: '23:00', end: '06:40' });
+  assert.deepEqual([h.log['2026-12-30'][0], h.log['2026-12-30'][2]], [485, 'm23:00–06:40+25'], 'von Hand plus Nap');
+  await push({ sleep: [nap('2026-12-30', 490, 50)] });
+  assert.deepEqual((await sleep()).log['2026-12-30'].filter((_, i) => i !== 1), [510, 'm23:00–06:40+50'], 'späterer Nap kommt dazu, die Nacht bleibt');
+  assert.deepEqual(await push({ sleep: [nap('2026-12-30', 490, 50)] }), { ok: true, changed: false });
+  await push({ sleep: [night('2026-12-29', 455), night('2026-12-30', 440)] }); // an older app sends no naps
+  h = await H.logHabit(env, h.id, { day: '2026-12-30', value: 0 });
+  assert.deepEqual([h.log['2026-12-30'][0], h.log['2026-12-30'][2]], [440, '22:58–06:46']);
+  await push({ sleep: [{ ...night('2026-12-29', 455), nap: 900 }] }); assert.equal((await sleep()).log['2026-12-29'][2], '22:58–06:46', 'unmögliche Nap-Länge');
+  const before = wakes; await H.updateHabit(env, 'steps', { opts: { sync: '23:30' } });
+  for (const t of ['17:59', '18:00', '18:01', '22:29', '22:30', '22:31']) await cron(`2026-12-30T${t}:00Z`);
+  assert.equal(wakes - before, 2, 'einmal um 19:00, einmal um 23:30');
+  ok('Naps: Summe wie in Health, Korrektur, Abgleich um 19:00');
+}
 // bedtime: usual, early appointment, late evening, weekend, switched off
 {
   const h = await sleep();

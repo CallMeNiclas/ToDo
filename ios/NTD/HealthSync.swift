@@ -3,7 +3,7 @@ import UIKit
 import WidgetKit
 
 /// Apple Health → server: nights and steps, one value per day. Only reads, never writes to Health.
-/// What the server does with them is in src/health.js (sleep habit at once, steps at 23:30).
+/// What the server does with them is in src/health.js (sleep habit at once, steps at 23:30). At 19:00 it wakes the app once more for a nap.
 /// iOS wakes the app for new nights and about once an hour for steps. While the iPhone is locked Health cannot be
 /// read: then the next wake-up or opening the app sends the missing days.
 final class HealthSync {
@@ -56,10 +56,13 @@ final class HealthSync {
     @discardableResult
     func push(days: Int = 4) async throws -> Bool {
         guard on, Self.available, API.token != nil else { return false }
+        // once after the update: older days again, now with their naps
+        let days = UserDefaults.standard.bool(forKey: "healthNaps") ? days : 30
         // nothing readable (locked): keep quiet, the server keeps what it has
         let sleepDays = try await self.nights(days: days)
         let stepDays = try await self.walked(days: days)
         let answer = try await API.json("/native/health", method: "POST", body: ["sleep": sleepDays, "steps": stepDays])
+        UserDefaults.standard.set(true, forKey: "healthNaps")
         let changed = answer["changed"] as? Bool ?? false
         if changed { WidgetCenter.shared.reloadAllTimelines() }
         return changed
@@ -81,7 +84,7 @@ final class HealthSync {
         return out
     }
 
-    // MARK: sleep – a night belongs to the day of getting up
+    // MARK: sleep – night and naps of a day (SleepDays.swift), like the total in Health
 
     private func nights(days: Int) async throws -> [[String: Any]] {
         let cal = calendar, now = Date()
@@ -90,47 +93,14 @@ final class HealthSync {
             predicates: [.categorySample(type: sleep, predicate: HKQuery.predicateForSamples(withStart: from, end: now))],
             sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store)
         let asleep = Set(HKCategoryValueSleepAnalysis.allAsleepValues.map(\.rawValue))
-        // samples up to 18:00 count for that day, later ones for the next morning
-        let byDay = Dictionary(grouping: samples.filter { asleep.contains($0.value) }) { sample -> Date in
-            cal.startOfDay(for: sample.endDate.addingTimeInterval(6 * 3600))
+        let parts = samples.filter { asleep.contains($0.value) }.map {
+            SleepPart(span: DateInterval(start: $0.startDate, end: $0.endDate), source: $0.sourceRevision.source.bundleIdentifier,
+                      watch: ($0.sourceRevision.productType ?? "").hasPrefix("Watch"))
         }
-        return byDay.sorted { $0.key < $1.key }.compactMap { day, list -> [String: Any]? in
-            // the first night in the window may be cut off
-            guard day > from, let night = Self.night(Self.preferred(list).map { DateInterval(start: $0.startDate, end: $0.endDate) }) else { return nil }
-            return ["day": dayString(day), "minutes": night.minutes, "start": Fmt.time(night.start), "end": Fmt.time(night.end)]
+        // the first night in the window may be cut off
+        return SleepDays.from(parts, calendar: cal).filter { $0.day > from }.map {
+            ["day": dayString($0.day), "minutes": $0.minutes, "nap": $0.nap, "start": Fmt.time($0.start), "end": Fmt.time($0.end)]
         }
-    }
-
-    /// Several devices or apps may report the same night: the Apple Watch wins, otherwise the source with the most sleep.
-    private static func preferred(_ list: [HKCategorySample]) -> [HKCategorySample] {
-        let sources = Dictionary(grouping: list) { $0.sourceRevision.source.bundleIdentifier }.values
-        let watch = sources.filter { $0.contains { ($0.sourceRevision.productType ?? "").hasPrefix("Watch") } }
-        let seconds = { (l: [HKCategorySample]) -> TimeInterval in l.reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) } }
-        return (watch.isEmpty ? Array(sources) : watch).max { seconds($0) < seconds($1) } ?? []
-    }
-
-    /// The longest stretch with breaks of at most two hours (a nap in the afternoon is not part of the night).
-    static func night(_ parts: [DateInterval]) -> (minutes: Int, start: Date, end: Date)? {
-        var merged: [DateInterval] = []
-        for p in parts.sorted(by: { $0.start < $1.start }) {
-            if let last = merged.last, p.start <= last.end {
-                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, p.end))
-            } else {
-                merged.append(p)
-            }
-        }
-        var blocks: [[DateInterval]] = []
-        for p in merged {
-            if let end = blocks.last?.last?.end, p.start.timeIntervalSince(end) <= 2 * 3600 {
-                blocks[blocks.count - 1].append(p)
-            } else {
-                blocks.append([p])
-            }
-        }
-        let total = { (b: [DateInterval]) -> TimeInterval in b.reduce(0) { $0 + $1.duration } }
-        guard let best = blocks.max(by: { total($0) < total($1) }), let first = best.first, let last = best.last else { return nil }
-        let minutes = Int((total(best) / 60).rounded())
-        return minutes >= 30 ? (minutes, first.start, last.end) : nil
     }
 
     private func dayString(_ date: Date) -> String {
