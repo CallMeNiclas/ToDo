@@ -341,13 +341,19 @@ async function taskAndSettings(env, id) {
 }
 /** Runs the statements as one transaction; the first one gives the row back (RETURNING *). */
 const writeTask = async (env, stmts) => rowToTask((await env.DB.batch(stmts))[0].results[0]);
-export async function listOpenTasks(env) {
-  const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE completed_at IS NULL ORDER BY sort, created_at').all();
+/** `checked`: with the ticked points of their checklists, which stay visible until the task itself is done. */
+export async function listOpenTasks(env, { checked = false } = {}) {
+  const { results } = await env.DB.prepare(`SELECT * FROM tasks WHERE completed_at IS NULL ${checked ? 'OR parent_id IN (SELECT id FROM tasks WHERE completed_at IS NULL)' : ''} ORDER BY sort, created_at`).all();
   return results.map(rowToTask);
 }
-export async function listCompleted(env, limit = 100) {
-  const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE completed_at IS NOT NULL AND parent_id IS NULL ORDER BY completed_at DESC LIMIT ?').bind(limit).all();
+export async function listCompleted(env, limit = 100, projectId = null) {
+  const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE completed_at IS NOT NULL AND parent_id IS NULL AND (?1 IS NULL OR project_id = ?1) ORDER BY completed_at DESC LIMIT ?2').bind(projectId, limit).all();
   return results.map(rowToTask);
+}
+/** Finished tasks per project: { id: n } (the ring in the menu). */
+export async function doneByProject(env) {
+  const { results } = await env.DB.prepare('SELECT project_id, COUNT(*) AS n FROM tasks WHERE completed_at IS NOT NULL AND parent_id IS NULL GROUP BY project_id').all();
+  return Object.fromEntries(results.map((r) => [r.project_id, r.n]));
 }
 /** Tasks done since then: how many, and the minutes of those that have a duration. */
 export async function doneSince(env, isoUtc) {
@@ -414,9 +420,11 @@ function jumpReminders(t, from, to) {
 }
 
 /** Completes a task. Recurring tasks move to their next date instead. */
-export async function completeTask(env, id) {
+/** `due_date` = the date the app saw: if a repeating task has moved on since, this one was ticked already (sent twice after a lost connection). */
+export async function completeTask(env, id, { due_date } = {}) {
   const [t, settings] = await taskAndSettings(env, id);
   if (t.completed_at) return { task: t, recurred: false };
+  if (due_date && t.recurrence && t.due_date && t.due_date > due_date) return { task: t, recurred: true };
   const now = new Date().toISOString();
   await later(env, cancelEmergency(env, id));
   if (t.recurrence && t.due_date) {

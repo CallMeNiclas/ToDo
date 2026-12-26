@@ -1,8 +1,7 @@
 // Time zone helpers. All task dates/times are stored as local (owner's zone) values;
 // notification instants are stored as UTC ISO strings.
-import { addDays, isoWeekday } from '../public/js/parse.js';
-
-export { addDays, isoWeekday };
+export { addDays, isoWeekday } from '../public/js/parse.js';
+export { advance, nextOccurrence } from '../public/js/rules.js';
 
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -45,53 +44,4 @@ export function zonedToUtc(dateStr, timeStr, tz) {
 export function localNow(tz, date = new Date()) {
   const p = parts(date, tz);
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
-}
-
-function addMonths(dateStr, n, dayOfMonth) {
-  const [y, m] = dateStr.split('-').map(Number);
-  const target = new Date(Date.UTC(y, m - 1 + n, 1));
-  const ty = target.getUTCFullYear();
-  const tm = target.getUTCMonth();
-  const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
-  const day = Math.min(dayOfMonth, last);
-  return new Date(Date.UTC(ty, tm, day)).toISOString().slice(0, 10);
-}
-
-/**
- * Recurrence rule: {freq:'day'|'week'|'month'|'year', interval?:n, days?:[1..7], day?:1..31}
- * Returns the next due date strictly after `fromDate`.
- */
-export function advance(rule, fromDate) {
-  const interval = Math.max(1, rule.interval || 1);
-  switch (rule.freq) {
-    case 'day':
-      return addDays(fromDate, interval);
-    case 'week': {
-      const days = (rule.days || []).filter((x) => x >= 1 && x <= 7).sort();
-      if (!days.length) return addDays(fromDate, 7 * interval);
-      const wd = isoWeekday(fromDate);
-      const later = days.find((x) => x > wd);
-      if (later) return addDays(fromDate, later - wd);
-      // wrap to first day of the following (interval) week
-      return addDays(fromDate, 7 * (interval - 1) + (7 - wd) + days[0]);
-    }
-    case 'month': {
-      const dom = rule.day || +fromDate.slice(8, 10);
-      return addMonths(fromDate, interval, dom);
-    }
-    case 'year': {
-      const dom = +fromDate.slice(8, 10);
-      return addMonths(fromDate, 12 * interval, dom);
-    }
-    default:
-      return addDays(fromDate, 1);
-  }
-}
-
-/** Next occurrence after completing a recurring task: always in the future (> today). */
-export function nextOccurrence(rule, dueDate, today) {
-  let next = advance(rule, dueDate || today);
-  let guard = 0;
-  while (next <= today && guard++ < 1000) next = advance(rule, next);
-  return next;
 }

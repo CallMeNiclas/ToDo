@@ -70,6 +70,16 @@ const ok = (name) => { n++; console.log('✓', name); };
   ok('Projekt löschen räumt auf, doppelt gesendet zählt einmal');
 }
 {
+  const p = await T.createProject(env, { name: 'Liste' }), t = await T.createTask(env, { title: 'mit Punkten', project_id: p.id }), c = await T.createTask(env, { title: 'Punkt', parent_id: t.id });
+  await T.setChecked(env, c.id, true); const has = async (o) => (await T.listOpenTasks(env, o)).some((x) => x.id === c.id);
+  assert.deepEqual([await has(), await has({ checked: true })], [false, true], 'abgehakte Punkte bleiben in der App sichtbar');
+  await T.completeTask(env, t.id); assert.equal(await has({ checked: true }), false, 'bis die Aufgabe fertig ist');
+  assert.equal((await T.doneByProject(env))[p.id], 1); assert.deepEqual((await T.listCompleted(env, 10, p.id)).map((x) => x.id), [t.id]);
+  const r = await T.createTask(env, { title: 'täglich', due_date: '2026-12-28', recurrence: { freq: 'day', interval: 1 } }), once = await T.completeTask(env, r.id, { due_date: '2026-12-28' }), twice = await T.completeTask(env, r.id, { due_date: '2026-12-28' });
+  assert.equal(twice.task.due_date, once.task.due_date, 'doppelt gesendet hakt nur einmal ab'); assert.ok(twice.recurred);
+  ok('Checkliste, Erledigte je Projekt, doppelt abgehakt');
+}
+{
   let trips = 0;
   const DB = gather({ prepare: (q) => env.DB.prepare(q), batch: (l) => { trips++; return env.DB.batch(l); } });
   const [a, b, c] = await Promise.all([DB.prepare('SELECT 1 AS x').first(), DB.prepare('SELECT ? AS x').bind(2).all(), DB.batch([DB.prepare('SELECT 3 AS x'), DB.prepare('SELECT 4 AS x')])]);

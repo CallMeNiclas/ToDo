@@ -13,10 +13,16 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/logo-v5.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-v5.png">
-  <link rel="stylesheet" href="/css/app.css?v=50">
-  <link rel="modulepreload" href="/js/app.js?v=50">
-  <link rel="modulepreload" href="/js/parse.js">
-  <link rel="modulepreload" href="/js/icons.js">
+  <!-- app -->
+  <script type="importmap">{"imports":{"/js/app.js":"/js/app.js?v=da48e03502","/js/habits.js":"/js/habits.js?v=da48e03502","/js/icons.js":"/js/icons.js?v=da48e03502","/js/parse.js":"/js/parse.js?v=da48e03502","/js/plan.js":"/js/plan.js?v=da48e03502","/js/rules.js":"/js/rules.js?v=da48e03502"}}</script>
+  <link rel="stylesheet" href="/css/app.css?v=da48e03502">
+  <link rel="modulepreload" href="/js/app.js?v=da48e03502">
+  <link rel="modulepreload" href="/js/habits.js?v=da48e03502">
+  <link rel="modulepreload" href="/js/icons.js?v=da48e03502">
+  <link rel="modulepreload" href="/js/parse.js?v=da48e03502">
+  <link rel="modulepreload" href="/js/plan.js?v=da48e03502">
+  <link rel="modulepreload" href="/js/rules.js?v=da48e03502">
+  <!-- /app -->
 </head>
 <body>
   <div id="login" class="login" hidden>
@@ -36,7 +42,7 @@
     </main>
     <div class="omni" id="omni"></div>
   </div>
-  <div class="toasts" id="toasts"></div>
-  <script type="module" src="/js/app.js?v=50"></script>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script type="module" src="/js/app.js?v=da48e03502"></script>
 </body>
 </html>

@@ -4,7 +4,8 @@
   "description": "",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy && wrangler d1 migrations apply todo-db --remote",
+    "deploy": "node scripts/version.mjs && wrangler deploy && wrangler d1 migrations apply todo-db --remote",
+    "version:web": "node scripts/version.mjs",
     "db:migrate": "wrangler d1 migrations apply todo-db --remote",
     "db:migrate:local": "wrangler d1 migrations apply todo-db --local",
     "test:push": "node scripts/test-push.mjs",

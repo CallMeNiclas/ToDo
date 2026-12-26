@@ -37,26 +37,26 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, done, vapid, google, focus, live, habits, health, missions, breaks, calWrite] = await Promise.all([
-        T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
+      const [projects, headings, filters, tasks, places, settings, done, vapid, google, focus, live, habits, health, missions, breaks, calWrite, doneIn] = await Promise.all([
+        T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env, { checked: true }), T.listPlaces(env),
         T.getUserSettings(env), T.doneSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
         H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
         healthView(env).catch((e) => { console.error('health', e); return null; }),
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
         listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
-        canMoveEvents(env),
+        canMoveEvents(env), T.doneByProject(env),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday: done.n, doneMin: done.min, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
-        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done),
+        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done), doneIn,
       });
     }
 
     // tasks
     if (path === '/tasks' && method === 'GET') return json({ tasks: await T.listOpenTasks(env), today: localNow(env.TIMEZONE).date });
-    if (path === '/tasks/completed' && method === 'GET') return json({ tasks: await T.listCompleted(env, Math.min(300, +url.searchParams.get('limit') || 100)) });
+    if (path === '/tasks/completed' && method === 'GET') return json({ tasks: await T.listCompleted(env, Math.min(300, +url.searchParams.get('limit') || 100), url.searchParams.get('project')) });
     if ((r = m(/^\/tasks\/([\w-]+)\/history$/)) && method === 'GET') {
       const t = await T.getTask(env, r[1]);
       if (!t) throw new T.InputError('Aufgabe nicht gefunden');
@@ -68,14 +68,9 @@ export async function handleApi(request, env) {
       if (method === 'PATCH') return json(await task(T.updateTask(env, r[1], body)));
       if (method === 'DELETE') return json(await task(T.deleteTask(env, r[1])));
     }
-    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await task(T.completeTask(env, r[1]), { done: true }));
+    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await task(T.completeTask(env, r[1], body), { done: true }));
     if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await task(T.uncompleteTask(env, r[1], body)));
     if ((r = m(/^\/tasks\/([\w-]+)\/check$/)) && method === 'POST') return json(await T.setChecked(env, r[1], !!body.checked));
-    if (path === '/tasks/reorder' && method === 'POST') {
-      const ids = Array.isArray(body.ids) ? body.ids.slice(0, 500) : [];
-      await env.DB.batch(ids.map((id, i) => env.DB.prepare('UPDATE tasks SET sort = ? WHERE id = ?').bind(i + 1, id)));
-      return json({ ok: true });
-    }
 
     // habits
     if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });

@@ -1,43 +1,50 @@
-// Service worker: offline app shell, push notifications, notification clicks.
-const CACHE = 'ntd-shell-v95';
-const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/parse.js', '/js/rules.js', '/js/habits.js', '/js/plan.js', '/js/icons.js', '/manifest.webmanifest', '/icons/logo-v5.png', '/icons/icon-v5-192.png'];
+// Service worker: the app from the cache (instant start, also offline), push notifications, notification clicks.
+// V is written by scripts/version.mjs. A new version is fetched as a whole and only then takes over; app.js reloads at a quiet moment.
+const V = 'da48e03502';
+const CACHE = 'ntd-' + V;
+const FILES = ['/css/app.css', '/js/app.js', '/js/parse.js', '/js/rules.js', '/js/habits.js', '/js/plan.js', '/js/icons.js'].map((u) => `${u}?v=${V}`);
+const ICONS = ['/manifest.webmanifest', '/icons/logo-v5.png', '/icons/icon-v5-192.png'];
 
 self.addEventListener('install', (e) => {
-  // cache: 'reload' bypasses the HTTP cache so a new version really gets the new files
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).catch(() => {}).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const get = async (u) => { // cache: 'reload' = past the HTTP cache
+      const res = await fetch(new Request(u, { cache: 'reload' }));
+      if (!res.ok || res.redirected) throw new Error(`${u}: ${res.status}`);
+      return [u, res];
+    };
+    const page = await get('/');
+    // while a deploy is spreading, a server may still answer with the old page: fail then, the next check tries again
+    if (!(await page[1].clone().text()).includes(`?v=${V}`)) throw new Error('old page');
+    const all = [page, ...await Promise.all([...FILES, ...ICONS].map(get))], cache = await caches.open(CACHE);
+    await Promise.all(all.map(([u, res]) => cache.put(u, res)));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
-    if (self.registration.navigationPreload) await self.registration.navigationPreload.enable().catch(() => {});
+    await self.registration.navigationPreload?.disable().catch(() => {}); // earlier versions had it on
     await self.clients.claim();
   })());
 });
 
-// Stale-while-revalidate: the app shell comes straight from the cache (instant start, also offline),
-// a fresh copy is fetched in the background and used from the next start on.
 self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  const url = new URL(req.url);
+  const req = event.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (/^\/(api|auth|mcp|authorize|oauth|hooks|\.well-known)(\/|$)/.test(url.pathname)) return;
-  const isPage = req.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html');
-  if (req.mode === 'navigate' && !isPage) return;
-  const cacheable = isPage || SHELL.includes(url.pathname) || url.pathname.startsWith('/icons/');
-  if (!cacheable) return;
-  const key = isPage ? '/' : url.pathname;
+  const page = req.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
+  if (!page && (req.mode === 'navigate' || !/^\/(css|js|icons)\/|^\/manifest\.webmanifest$/.test(url.pathname))) return;
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    let cached = await cache.match(key, { ignoreSearch: true });
-    // a response that went through a redirect must not answer a navigation
-    if (cached?.redirected) cached = new Response(await cached.blob(), { status: cached.status, headers: cached.headers });
-    const fresh = (async () => {
-      const res = (isPage && (await event.preloadResponse)) || (await fetch(req));
-      if (res.ok && !res.redirected) await cache.put(key, res.clone());
+    const cache = await caches.open(CACHE), hit = await cache.match(page ? '/' : req);
+    if (hit) return hit;
+    try {
+      const res = await fetch(req);
+      if (res.ok && !res.redirected && url.pathname.startsWith('/icons/')) event.waitUntil(cache.put(req, res.clone()));
       return res;
-    })();
-    if (cached) { event.waitUntil(fresh.catch(() => {})); return cached; }
-    return fresh;
+    } catch (err) { // offline with a page from another version: better its successor than nothing
+      const near = await cache.match(req, { ignoreSearch: true });
+      if (near) return near;
+      throw err;
+    }
   })());
 });
 
