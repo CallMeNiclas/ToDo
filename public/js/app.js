@@ -8,7 +8,7 @@ import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, coun
 
 // ================================================================ state & helpers
 const S = {
-  tasks: [], projects: [], headings: [], filters: [], places: [], habits: [], settings: {}, today: '', doneToday: 0,
+  tasks: [], projects: [], headings: [], filters: [], places: [], habits: [], settings: {}, today: '', doneToday: 0, doneMin: 0,
   google: false, vapid: '', email: '', route: { name: 'today' }, expanded: null, tagFilter: null, cal: new Map(),
 };
 const $ = (s, el = document) => el.querySelector(s);
@@ -132,7 +132,7 @@ function showLogin() { $('#app').hidden = true; $('#login').hidden = false; }
 function applyBootstrap(b) {
   Object.assign(S, {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
-    settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
+    settings: b.settings, today: b.today, doneToday: b.doneToday, doneMin: b.doneMin || 0, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
     liveTasks: b.liveTasks || [], habits: b.habits || [], health: b.health || null, missionsDone: b.missionsDone || [],
   });
@@ -545,16 +545,17 @@ function viewToday() {
     if (data && !data.connected) html += `<div class="cal-note">Google Kalender ist nicht verbunden · <a href="/auth/login?reconnect=1&next=/%23/today">verbinden</a></div>`;
     html += alldayHtml(evs.filter((e) => wholeDay(e, S.today)));
     html += tagBar(all);
+    const load = data && !S.tagFilter ? loadBar(plan.filter((it) => it.ev), [...tops, ...day, ...eve]) : '';
     // two columns: tasks on the left, the plan on the right; without a plan the task cards share the space
-    const n = 1 + !!free.length;
+    const n = 1 + !!free.length, side = plan.length || load;
     html += two([
-      [habitTile(), 0],
       [missionCard(mis), 0],
-      [plan.length && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' }), 1],
-      [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !plan.length && n > 1 ? 1 : 0],
+      [habitTile(), 0],
+      [(plan.length || load) && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), load + planHtml(plan), { cls: ' plan' }), 1],
+      [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !side && n > 1 ? 1 : 0],
       [!day.length && !eve.length && !mis.n && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
       [!free.length && addRow({ when: 'today' }), 0],
-      [eve.length && secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' })), !plan.length && n === 1 ? 1 : 0]]);
+      [eve.length && secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' })), !side && n === 1 ? 1 : 0]]);
     page(html);
   };
   draw(cachedEvents(S.today, addDays(S.today, 1)));
@@ -578,6 +579,16 @@ function planItems(evs, tasks, date = S.today) {
   });
   return [...evs.map((e) => ({ ev: e, ...span(e) })), ...tasks.map((t) => ({ task: t, start: t.due_time }))]
     .sort((a, b) => a.start.localeCompare(b.start) || (b.ev ? 1 : 0) - (a.ev ? 1 : 0));
+}
+/** How full today is: appointments, tasks (with those already done) and what is left of the time a day has. Turns red when it is too much. */
+function loadBar(evs, tasks) {
+  const l = RULES.dayLoad?.({ events: evs.map((it) => [mins(it.start), mins(it.end)]), tasks, done: S.doneMin, cap: (+S.settings.day_hours || 9) * 60 });
+  if (!l?.sum) return '';
+  const free = Math.min(l.free, 1440 - mins(nowHM())); // late in the evening there is less left than the day's time says
+  const part = (cls, n) => (n ? `<i class="${cls}" style="flex-grow:${n}"></i>` : ''), leg = (cls, name, n) => (n ? `<span><i class="${cls}"></i>${name} ${hm(n)}</span>` : '');
+  return `<div class="load${l.over ? ' over' : ''}"><div class="load-h"><span><b>${hm(l.sum)}</b> von ${l.cap / 60} Std. verplant</span><b class="load-f">${l.over ? `${hm(l.over)} zu viel` : free ? `${hm(free)} frei` : 'voll'}</b></div>
+    <div class="load-b" aria-hidden="true">${part('ev', l.ev)}${part('tk', l.task)}${part('fr', l.free)}</div>
+    <div class="load-l">${leg('ev', 'Termine', l.ev)}${leg('tk', 'Aufgaben', l.task)}${l.bare ? `<span class="load-0">${l.bare} ohne Dauer</span>` : ''}</div></div>`;
 }
 /** `now` = '' for days to come: no now line, nothing is over or running. */
 function planHtml(items, now = nowHM()) {
@@ -610,10 +621,11 @@ function missionDone(t) {
   if (t?.mission && !S.missionsDone.some((m) => m.id === t.id && m.day === t.mission)) S.missionsDone = [...S.missionsDone, { id: t.id, title: t.title, day: t.mission, done: true }];
 }
 const doneRow = (m) => `<div class="task mdone"><span class="cb p1 checked"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></span><div class="tbody"><div class="tt">${esc(m.title)}</div></div></div>`;
-/** Block on top of „Heute“ with a button while there is room. */
+/** Block on top of „Heute“: grey without a mission, orange while one is open (the bar shows how far), green when all are done. With a button while there is room. */
 function missionCard({ open, done, n }) {
   const add = n < TOP_N ? `<button class="mis-add" data-mpick="${S.today}">${ic('plus')}${n ? 'Zweite Daily Mission wählen' : 'Daily Mission wählen'}</button>` : '';
-  return secCard('mission', TOP_NAME, done.length ? `${done.length} von ${n} geschafft` : n ? 'für heute' : '', rows(open, { inToday: true, mission: true }) + done.map(doneRow).join('') + add, { cls: ' tops' });
+  const won = n > 0 && !open.length, bar = n ? `<div class="mis-bar" role="progressbar" aria-label="Geschaffte Daily Missions" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${done.length}"><i style="width:${(done.length / n) * 100}%"></i></div>` : '';
+  return secCard('mission', TOP_NAME, n ? `${won ? `<b class="mis-won">${ic('check')}Mission accomplished</b>` : ''}<b>${done.length}/${n}</b>` : '', bar + rows(open, { inToday: true, mission: true }) + done.map(doneRow).join('') + add, { cls: ` tops${won ? ' won' : n ? '' : ' none'}` });
 }
 /** Days with their missions, plus what `more(day)` adds. Folds to its heading (remembered per device). `inline(task)`: opens in place on a computer. */
 function weekCard(id, { title, note, days, head = '', none = 'frei', more = () => [], inline = () => false }) {
@@ -1193,13 +1205,15 @@ async function complete(id) {
   if (!before) return;
   const snapshot = S.tasks.map((t) => ({ ...t }));
   $$(`[data-open="${id}"], [data-card="${id}"]`).forEach((r) => r.classList.add('done-anim'));
-  const recurring = before.recurrence && before.due_date, due = before.due_date, missions = S.missionsDone;
+  const recurring = before.recurrence && before.due_date, due = before.due_date, missions = S.missionsDone, missionDay = before.mission === S.today;
   missionDone(before);
   if (S.expanded === id) S.expanded = null;
   if (S.keep === id) S.keep = null;
   if (recurring) Object.assign(byId(id), { due_date: nextOcc(before.recurrence, due), mission: null });
   else S.tasks = S.tasks.filter((t) => t.id !== id && t.parent_id !== id);
   S.doneToday++;
+  const min = before.duration_min || 0, won = missionDay && !missionsOn(S.today).open.length;
+  S.doneMin += min;
   store.set('done.' + before.project_id, store.get('done.' + before.project_id, 0) + 1);
   setTimeout(render, 200);
   if (!net.online || before._pending) {
@@ -1209,8 +1223,8 @@ async function complete(id) {
     return;
   }
   let pending = null;
-  toast(recurring ? `Erledigt · nächstes Mal ${relShort(byId(id).due_date)}` : 'Erledigt', 'Rückgängig', async () => {
-    S.tasks = snapshot; S.missionsDone = missions; S.doneToday = Math.max(0, S.doneToday - 1); render();
+  toast((won ? '🚀 Mission accomplished' : 'Erledigt') + (recurring ? ` · nächstes Mal ${relShort(byId(id).due_date)}` : ''), 'Rückgängig', async () => {
+    S.tasks = snapshot; S.missionsDone = missions; S.doneToday = Math.max(0, S.doneToday - 1); S.doneMin = Math.max(0, S.doneMin - min); render();
     await pending?.catch(() => {});
     await api(`/tasks/${id}/uncomplete`, { method: 'POST', body: recurring ? { due_date: due } : undefined }).then((t) => { if (recurring) upsert(t); }).catch((e) => toast(e.message));
   });
@@ -2061,6 +2075,13 @@ function habitNights(h, plan) {
   const top = Math.min(plan.bed, ...seen.map((n) => n[0])) - 12, end = Math.max(plan.bed + 60, ...seen.map((n) => n[1])), y = (m) => ((m - top) / (end - top)) * H;
   return `<div class="b7 nt" style="--h:${H}px;--c:${esc(h.color)}"><div class="goal" style="top:${y(plan.bed)}px"><span>${clockOf(plan.bed)}</span></div>${list.map((p) => { const n = at(p); return `<button data-hday="${h.id}|${p.start}" aria-label="${relShort(p.start)}: ${n ? `${hm(p.value)} Stunden, ${nightTimes(h, p.start).join(' bis ')} Uhr` : p.value ? `${hm(p.value)} Stunden` : 'keine Daten'}${nightNote(h, p.start)?.nap ? `, davon ${hm(nightNote(h, p.start).nap)} Nap` : ''}">${n ? `<i class="${p.done ? '' : 'low'}" style="top:${y(n[0])}px;height:${y(n[1]) - y(n[0])}px"></i>` : ''}<span class="${p.current ? 'on' : ''}">${WD[isoWeekday(p.start)]}<em>${p.value ? hm(p.value) : ''}</em></span></button>`; }).join('')}</div>`;
 }
+/** Longest streak and the share of the last 30 days (weekly habits: four weeks) at the end of a habit card. */
+function habFacts(h, s) {
+  const best = Math.max(h.best || 0, s.streak), q = HABITS.quota?.(h, S.today);
+  if (!best && !q) return '';
+  const c = 2 * Math.PI * 8;
+  return `<div class="hc-f"><span>${art('trophy', S.today)}<span><b>${best ? streakText(h, best) : '–'}</b><small>${best > 1 && s.streak === best ? 'Rekord, läuft gerade' : 'Längste Serie'}</small></span></span><span><svg class="hc-q" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/>${q?.pct ? `<circle class="on" cx="10" cy="10" r="8" stroke-dasharray="${(q.pct / 100) * c} ${c}" transform="rotate(-90 10 10)"/>` : ''}</svg><span><b>${q ? `${q.pct} %` : '–'}</b><small>${q?.since ? `seit ${dMon(q.since)}` : h.period === 'week' ? 'letzte 4 Wochen' : 'letzte 30 Tage'}</small></span></span></div>`;
+}
 function sleepCard(h) {
   const s = hst(h), night = nightTimes(h, S.today), nap = nightNote(h, S.today)?.nap, past = lastPeriods(h, S.today, 7).filter((p) => p.value), plan = tonight(h);
   const none = `<div class="hc-empty">${healthOn() ? (S.health.last?.sleep ? 'Aus den letzten Nächten ist nichts da. Trag die Uhr im Bett.' : 'Noch keine Nacht in Health gefunden. Trag die Uhr heute im Bett, morgen früh steht hier dein Schlaf.') : canHealth() ? '<button class="btn blue" data-health>Health verbinden</button>' : 'Verbinde Apple Health in der iPhone-App: Einstellungen → Apple Health.'}</div>`;
@@ -2068,7 +2089,7 @@ function sleepCard(h) {
   <div class="hc-big"><b>${s.dayValue ? hm(s.dayValue) : '–'}</b><span>von ${hm(s.goal)} Std.</span><span class="hc-src">${h.log[S.today]?.[2]?.startsWith('m') ? 'von Hand' : `${art('heart', S.today)}Health`}</span></div>
   <div class="hc-bar"><i style="width:${Math.min(100, (s.dayValue / s.goal) * 100)}%"></i></div>
   ${past.length ? habitNights(h, plan) : none}
-  <div class="hc-note"><span>${past.length ? `${countText(past.length, 'Nacht', 'Nächte')} · Ø ${hm(past.reduce((a, p) => a + p.value, 0) / past.length)}` : ''}</span><span>${ic('bell')}heute ins Bett: ${clockOf(plan.bed)}${plan.first ? ` · Termin ${plan.first}` : ''}</span></div></div>`;
+  <div class="hc-note"><span>${past.length ? `${countText(past.length, 'Nacht', 'Nächte')} · Ø ${hm(past.reduce((a, p) => a + p.value, 0) / past.length)}` : ''}</span><span>${ic('bell')}heute ins Bett: ${clockOf(plan.bed)}${plan.first ? ` · Termin ${plan.first}` : ''}</span></div>${habFacts(h, s)}</div>`;
 }
 /** One night by hand, when the watch was off or wrong. */
 function openNight(h, day) {
@@ -2202,7 +2223,7 @@ function habitCard(h) {
   // steps: what Health does with them (src/health.js)
   const sync = !h.opts?.sync || !healthOn() ? '' : h.log[S.today]?.[2] === 'health' ? `aus Health, ${h.opts.sync}` : h.log[S.today]?.[2] !== 'm' && nowHM() < h.opts.sync ? `Abgleich ${h.opts.sync}` : '';
   if (avg || next || sync) body += `<div class="hc-note"><span>${avg}</span>${next || (sync && `<span class="hc-hs">${art('heart', S.today)}${sync}</span>`)}</div>`;
-  return `<div class="sec crd hc" style="--c:${esc(h.color)}"><div class="hc-h"><button class="hc-l" data-hedit="${h.id}" aria-label="${esc(h.name)} bearbeiten"><span class="hc-ic">${habArt(h)}</span><span class="hc-n"><span class="hc-t"><b>${esc(h.name)}</b>${s.streak > 1 ? `<span class="fire">${art('flame', S.today)}${streakText(h, s.streak)}</span>` : ''}</span><small>${sub}</small></span></button>${right}</div>${body}</div>`;
+  return `<div class="sec crd hc" style="--c:${esc(h.color)}"><div class="hc-h"><button class="hc-l" data-hedit="${h.id}" aria-label="${esc(h.name)} bearbeiten"><span class="hc-ic">${habArt(h)}</span><span class="hc-n"><span class="hc-t"><b>${esc(h.name)}</b>${s.streak > 1 ? `<span class="fire">${art('flame', S.today)}${streakText(h, s.streak)}</span>` : ''}</span><small>${sub}</small></span></button>${right}</div>${body}${habFacts(h, s)}</div>`;
 }
 let sugAt = 0;
 async function loadSuggestion() {
@@ -3193,6 +3214,10 @@ async function viewSettings() {
       <p>Beim Start springt iOS kurz in die Kurzbefehle-App, danach läuft der Uhr-Timer als Live-Aktivität. Pausieren oder Beenden in NTD’s stoppt diesen Timer nicht – das geht direkt in der Live-Aktivität.</p>
       <p>Mit der NTD’s-App geht das automatisch und ohne Kurzbefehl.</p></details>`}
   </div>`, 7, 'focus'],
+[`<div class="sec crd set"><div class="sec-h">${art('hourglass', S.today)}Tagesauslastung</div>
+    <div class="row"><label>Zeit pro Tag</label><select class="field" data-setting="day_hours" style="width:auto">${[...new Set([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, +s.day_hours || 9])].sort((a, b) => a - b).map((h) => `<option value="${h}" ${(+s.day_hours || 9) === h ? 'selected' : ''}>${h} Std.</option>`).join('')}</select></div>
+    <p>Für Termine und Aufgaben zusammen. Der Balken im Tagesplan wird rot, wenn ein Tag mehr hat.</p>
+  </div>`, 2, 'load'],
 [`<div class="sec crd set"><div class="sec-h">${art('dayplan', S.today)}Google Kalender</div>
     <div class="row"><label>${S.google ? '<span class="status ok">verbunden</span>' : '<span class="status bad">nicht verbunden</span>'}</label><a class="btn sm" href="/auth/login?reconnect=1&next=/%23/settings">${S.google ? 'Neu verbinden' : 'Verbinden'}</a></div>
   </div>`, 2, 'google'],

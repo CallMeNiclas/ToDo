@@ -162,4 +162,17 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.deepEqual(['Müll rausbringen', 'Ohne Uhrzeit'].map((x) => w.find((y) => y.title === x)).map((x) => [x.time, x.end, x.dur]), [['17:00', '17:15', '15 Min.'], [null, null, '30 Min.']]);
   ok('Uhrzeit mit Dauer: von–bis');
 }
+{ // how full a day is
+  const { dayLoad } = await import('../public/js/rules.js');
+  const l = dayLoad({ events: [[600, 660], [540, 630], [840, 900]], tasks: [{ duration_min: 45 }, { duration_min: null }, {}], done: 15, cap: 540 });
+  assert.deepEqual(l, { ev: 180, task: 60, sum: 240, cap: 540, free: 300, over: 0, bare: 2 }); // 9:00–11:00 counts once
+  assert.deepEqual([dayLoad({ events: [[0, 1440]], tasks: [], cap: 540 }).over, dayLoad({ cap: 540 }).sum], [900, 0]);
+  const start = '2000-01-01T00:00:00.000Z', before = await T.doneMinutes(env, start);
+  const t = await T.createTask(env, { title: 'Dauer eins', duration_min: 40 }), r = await T.createTask(env, { title: 'Dauer zwei', due_date: '2026-12-24', duration_min: 20, recurrence: { freq: 'day', interval: 1 } });
+  await T.completeTask(env, t.id); await T.completeTask(env, r.id);
+  assert.equal(await T.doneMinutes(env, start) - before, 60); assert.equal(await T.doneMinutes(env, '2999-01-01T00:00:00.000Z'), 0);
+  await T.updateUserSettings(env, { day_hours: 7 }); assert.equal((await T.getUserSettings(env)).day_hours, 7);
+  await assert.rejects(T.updateUserSettings(env, { day_hours: 0 }), /Ungültig/);
+  ok('Tagesauslastung');
+}
 console.log(`\n${n} Gruppen ok`);

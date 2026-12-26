@@ -2,7 +2,7 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday } from './time.js';
-import { LOG_DAYS, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
+import { LOG_DAYS, quota, habitState, goalOn, met, round, periodOf, weekStart, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
 import { bedMoved, byHand } from './health.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 
@@ -15,7 +15,7 @@ function rowToHabit(r) {
   return {
     id: r.id, name: r.name, icon: r.icon, category: r.category, color: r.color, kind: r.kind, period: r.period,
     goals: JSON.parse(r.goals), unit: r.unit, times: JSON.parse(r.times), days: JSON.parse(r.days), focus_min: r.focus_min,
-    in_today: !!r.in_today, sort: r.sort, start_day: r.start_day, run: r.run, run_end: r.run_end, opts: JSON.parse(r.opts || '{}'), log: {},
+    in_today: !!r.in_today, sort: r.sort, start_day: r.start_day, run: r.run, run_end: r.run_end, best: r.best ?? null, opts: JSON.parse(r.opts || '{}'), log: {},
   };
 }
 const fill = (habits, rows) => {
@@ -30,7 +30,9 @@ export async function listHabits(env, today = localNow(env.TIMEZONE).date) {
     env.DB.prepare('SELECT * FROM habit_items WHERE archived = 0 ORDER BY sort, created_at'),
     env.DB.prepare('SELECT habit_id, day, value, done_at, note FROM habit_days WHERE day > ?').bind(addDays(today, -LOG_DAYS)),
   ]);
-  return fill(items.results.map(rowToHabit), days.results);
+  const list = fill(items.results.map(rowToHabit), days.results);
+  for (const [i, h] of list.entries()) if (items.results[i].best === null) h.best = await refreshRun(env, h.id); // only once, for habits from before the column
+  return list;
 }
 /** One habit; full = with every entry ever made. */
 async function getHabit(env, id, { full = false } = {}) {
@@ -40,11 +42,12 @@ async function getHabit(env, id, { full = false } = {}) {
   const { results } = await env.DB.prepare('SELECT * FROM habit_days WHERE habit_id = ? AND day > ?').bind(id, since).all();
   return fill([rowToHabit(r)], results)[0];
 }
-/** Refreshes the stored streak from all entries. */
+/** Refreshes the stored streak and the longest one from all entries. */
 async function refreshRun(env, id) {
   const h = await getHabit(env, id, { full: true });
-  const { run, end } = runs(h, doneStarts(h));
-  await env.DB.prepare('UPDATE habit_items SET run = ?, run_end = ? WHERE id = ?').bind(run, end, id).run();
+  const { run, end, best } = runs(h, doneStarts(h));
+  await env.DB.prepare('UPDATE habit_items SET run = ?, run_end = ?, best = ? WHERE id = ?').bind(run, end, best, id).run();
+  return best;
 }
 
 function clean(env, input, old) {
@@ -435,14 +438,15 @@ export function wrappedHabits(habits, ym, today) {
 
 /** Short view for Claude (MCP). */
 export function habitView(h, today) {
-  const st = habitState(h, today), week = h.period === 'week';
+  const st = habitState(h, today), week = h.period === 'week', q = quota(h, today), best = Math.max(h.best || 0, st.streak);
+  const facts = { longest_streak: best ? `${best} ${week ? 'Wochen' : 'Tage'}` : undefined, quota: q ? `${q.pct} % (${q.done} von ${q.n} ${week ? 'Wochen' : 'Tagen'})` : undefined };
   if (h.kind === 'sleep') {
     const g = h.goals.at(-1), n = nightOfNote(h.log[today]?.[2], st.value);
-    return { id: h.id, name: h.name, kind: h.kind, source: 'Apple Health', last_night: st.value ? hm(st.value) : undefined, asleep: n?.start ? `${n.start}–${n.end}` : undefined, naps: n?.nap ? hm(n.nap) : undefined, goal: hm(st.goal), done: st.done, streak: `${st.streak} Tage`, goal_minutes: g.goal, goal_weekend_minutes: g.we, wake: h.opts.wake, wake_weekend: h.opts.wake_we, bed_reminder_minutes: h.opts.remind };
+    return { id: h.id, name: h.name, kind: h.kind, source: 'Apple Health', last_night: st.value ? hm(st.value) : undefined, asleep: n?.start ? `${n.start}–${n.end}` : undefined, naps: n?.nap ? hm(n.nap) : undefined, goal: hm(st.goal), done: st.done, streak: `${st.streak} Tage`, ...facts, goal_minutes: g.goal, goal_weekend_minutes: g.we, wake: h.opts.wake, wake_weekend: h.opts.wake_we, bed_reminder_minutes: h.opts.remind };
   }
   return {
     id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,
-    value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`,
+    value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`, ...facts,
     reminders: h.times.length ? h.times : undefined, days: h.days.length ? h.days : undefined, focus_min: h.focus_min || undefined,
     show_in_today: h.in_today ? undefined : false, show_in_widget: h.opts.widget === false ? false : undefined,
   };

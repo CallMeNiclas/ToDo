@@ -198,4 +198,19 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.equal((await getWrapped(env, '2026-11')).habits, null);
   ok('Statistik und Wrapped');
 }
+// longest streak and the quota of the last 30 days
+{
+  at('2026-12-30T08:00:00Z');
+  let h = await get('steps'); assert.equal(h.best, 4);
+  db.prepare("UPDATE habit_items SET best = NULL WHERE id = 'steps'").run(); // a habit from before the column
+  h = await get('steps'); assert.equal(h.best, 4); assert.equal(db.prepare("SELECT best FROM habit_items WHERE id = 'steps'").get().best, 4);
+  const q = R.quota(h, '2026-12-30'); assert.deepEqual([q.done, q.n, q.pct, q.since], [5, 10, 50, h.start_day]);
+  const day = (d, i) => new Date(Date.parse(d) + i * 864e5).toISOString().slice(0, 10), long = { ...h, start_day: '2026-10-01', log: Object.fromEntries([...Array(35)].map((_, i) => [day('2026-11-26', i), [i % 2 ? 9000 : 100, null]])) };
+  const l = R.quota(long, '2026-12-30'); assert.deepEqual([l.n, l.since], [29, null]); assert.ok(l.pct >= 48 && l.pct <= 52); // today is still open
+  const wk = { ...long, kind: 'check', period: 'week', goals: [{ from: '2026-10-01', goal: 1 }], log: { '2026-12-03': [1], '2026-12-10': [1], '2026-12-22': [1], '2026-12-29': [1] } };
+  assert.deepEqual([R.quota(wk, '2026-12-30').done, R.quota(wk, '2026-12-30').n], [3, 4]);
+  assert.equal(R.quota({ ...h, start_day: '2026-12-30', log: {} }, '2026-12-30'), null);
+  const v = H.habitView(h, '2026-12-30'); assert.deepEqual([v.longest_streak, v.quota], ['4 Tage', '50 % (5 von 10 Tagen)']);
+  ok('Rekord und Quote');
+}
 console.log(`\n${n} Gruppen ok`);

@@ -90,6 +90,12 @@ export function runs(h, starts) {
   }
   return { run, end: last, best };
 }
+/** Share of the days done in the last 30 days, for weekly habits of the weeks in the last four; `since` = the habit is younger than that. null = nothing to count yet. */
+export function quota(h, today) {
+  const week = h.period === 'week', from = week ? addDays(weekStart(today), -28) : addDays(today, -29);
+  const list = countedPeriods(h, from, today, today).slice(week ? -4 : -30), done = list.filter((p) => p.done).length;
+  return list.length ? { done, n: list.length, pct: Math.round((done / list.length) * 100), since: h.start_day > from ? h.start_day : null } : null;
+}
 /** Start days of all done periods in the log (ascending). */
 export function doneStarts(h) {
   return [...new Set(Object.keys(h.log).map((d) => periodOf(h, d)))].sort().filter((s) => periodState(h, s).done);

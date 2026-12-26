@@ -31,17 +31,18 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
         T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
         H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
         healthView(env).catch((e) => { console.error('health', e); return null; }),
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
+        T.doneMinutes(env, startOfToday),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
-        doneToday, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
+        doneToday, doneMin, vapidPublicKey: vapid.publicKey, googleConnected: !!google, focus, now: Date.now(),
         liveTasks: live.map((p) => p.task_id), habits, health, missionsDone: missions.filter((m) => m.done),
       });
     }

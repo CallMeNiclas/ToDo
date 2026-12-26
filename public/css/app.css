@@ -26,6 +26,7 @@
   --shadow-lg: 0 18px 60px rgba(0,0,0,.22);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --side-w: 270px;
+  --ok: color-mix(in srgb, var(--green) 78%, var(--fg)); --bad: color-mix(in srgb, var(--red) 82%, var(--fg)); /* green and red as text */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -822,12 +823,39 @@ body.no-scroll { overflow: hidden; }
 .crd .sec-h .nic { width: 26px; height: 26px; border-radius: 8px; }
 .crd .sec-h .nic svg.i { width: 16px !important; height: 16px !important; }
 .crd.plain { padding: 8px; }
-.crd.tops { background: color-mix(in srgb, var(--orange) 8%, var(--card)); }
+.crd.tops { --mc: var(--orange); background: color-mix(in srgb, var(--mc) 8%, var(--card)); }
+.crd.tops.won { --mc: var(--green); background: color-mix(in srgb, var(--mc) 12%, var(--card)); }
+.crd.tops.none { --mc: var(--muted); background: var(--card); }
+.crd.tops .sec-h .meta { display: flex; align-items: center; gap: 9px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.crd.tops .sec-h { white-space: nowrap; }
+.crd.tops .sec-h .meta b { font-weight: 650; }
+.crd.tops .mis-won { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
+.crd.tops .sec-h .meta .mis-won svg.i { width: 15px; height: 15px; margin: 0; stroke-width: 3; }
+.crd.tops.won .cb.checked { background: var(--green); border-color: var(--green); }
+@media (max-width: 400px) { .crd.tops.won .meta > b:last-child, .crd.tops .mis-won svg { display: none; } } /* no room next to „Mission accomplished“ */
+.mis-bar { height: 6px; margin: 1px 6px 5px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 24%, transparent); overflow: hidden; }
+.mis-bar i { display: block; height: 100%; border-radius: 3px; background: var(--mc); }
+/* how full the day is, on top of „Tagesplan“ */
+.load { margin: 0 6px 10px; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.load-h { display: flex; justify-content: space-between; gap: 10px; }
+.load-h > span b { color: var(--fg); font-size: 15px; font-weight: 650; }
+.load-f { color: var(--ok); font-size: 15px; font-weight: 650; }
+.load-b { display: flex; gap: 3px; height: 8px; margin: 6px 0 7px; }
+.load-b i { flex: 0 1 0; min-width: 4px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 24%, transparent); }
+.load .ev { background: var(--blue); }
+.load .tk { background: var(--orange); }
+.load.over .ev { background: color-mix(in srgb, var(--red) 55%, var(--card)); }
+.load.over .tk { background: var(--red); }
+.load.over .load-f { color: var(--bad); }
+.load-l { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; }
+.load-l span { display: inline-flex; align-items: center; gap: 6px; }
+.load-l i { width: 8px; height: 8px; border-radius: 50%; }
+.load-0 { margin-left: auto; }
 .crd .task { border-radius: 12px; }
 /* Daily Missions: block in „Heute“, week cards in Overview and Geplant, question and picker */
-.mis-add { display: flex; align-items: center; gap: 9px; width: calc(100% - 12px); margin: 4px 6px 6px; padding: 9px 12px; border: 1.5px dashed color-mix(in srgb, var(--orange) 55%, transparent); border-radius: 12px; background: none; color: var(--fg2); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
-.mis-add:hover { background: color-mix(in srgb, var(--orange) 9%, transparent); color: var(--fg); }
-.mis-add svg.i { width: 16px; height: 16px; color: var(--orange); }
+.mis-add { display: flex; align-items: center; gap: 9px; width: calc(100% - 12px); margin: 4px 6px 6px; padding: 9px 12px; border: 1.5px dashed color-mix(in srgb, var(--mc, var(--orange)) 55%, transparent); border-radius: 12px; background: none; color: var(--fg2); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.mis-add:hover { background: color-mix(in srgb, var(--mc, var(--orange)) 9%, transparent); color: var(--fg); }
+.mis-add svg.i { width: 16px; height: 16px; color: var(--mc, var(--orange)); }
 .task.mdone { cursor: default; }
 .task.mdone .tt { color: var(--muted); text-decoration: line-through; }
 .task .tmeta .mis { color: var(--orange); font-weight: 600; }
@@ -1025,6 +1053,14 @@ button.hc-tick::after { content: ''; position: absolute; inset: -5px; }
 .hc-src .art { width: 16px; height: 16px; }
 .hc-note .hc-hs { display: inline-flex; align-items: center; gap: 5px; }
 .hc-note .art { width: 15px; height: 15px; }
+.hc-f { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+.hc-f > span { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hc-f > span > span { min-width: 0; }
+.hc-f b { display: block; font-size: 15px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.hc-f small { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-f .art { width: 25px; height: 25px; flex: none; }
+.hc-q { width: 25px; height: 25px; flex: none; fill: none; stroke: color-mix(in srgb, var(--muted) 24%, transparent); stroke-width: 3.2; }
+.hc-q .on { stroke: var(--c); stroke-linecap: round; }
 .hc-empty { margin: 16px 0 6px; font-size: 14.5px; line-height: 1.4; color: var(--muted); }
 .sl-2 { display: flex; gap: 8px; }
 .sl-2 label { flex: 1; min-width: 0; padding: 9px 14px 10px; border-radius: 13px; background: color-mix(in srgb, var(--muted) 13%, transparent); }

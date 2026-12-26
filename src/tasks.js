@@ -41,6 +41,7 @@ export const USER_SETTINGS = {
   auto_break: 1,               // 1 = breaks start by themselves when a focus round ends
   focus_shortcut: '',          // iOS shortcut run when a focus round starts (Clock timer = Live Activity), '' = off
   push_channel: 'auto',        // auto: NTD app first, Pushover only as fallback · both: app + Pushover · pushover: ignore the app
+  day_hours: 9,                // time a day has for appointments and tasks (bar in „Tagesplan“)
   detail_order: '',            // order of the fields when editing a task (comma list, '' = default)
 };
 const intIn = (lo, hi) => (v) => /^\d+$/.test(v) && +v >= lo && +v <= hi;
@@ -52,6 +53,7 @@ const SETTING_RULES = {
   short_min: intIn(1, 60),
   long_min: intIn(1, 90),
   long_every: intIn(1, 12),
+  day_hours: intIn(1, 24),
   auto_break: (v) => v === '0' || v === '1',
   focus_shortcut: (v) => v.length <= 60,
   push_channel: (v) => ['auto', 'both', 'pushover'].includes(v),
@@ -327,6 +329,11 @@ export async function listOpenTasks(env) {
 export async function listCompleted(env, limit = 100) {
   const { results } = await env.DB.prepare('SELECT * FROM tasks WHERE completed_at IS NOT NULL AND parent_id IS NULL ORDER BY completed_at DESC LIMIT ?').bind(limit).all();
   return results.map(rowToTask);
+}
+/** Minutes of the tasks done since then, as far as they have a duration. */
+export async function doneMinutes(env, isoUtc) {
+  const r = await env.DB.prepare('SELECT SUM(t.duration_min) AS n FROM completions c JOIN tasks t ON t.id = c.task_id WHERE c.completed_at >= ?').bind(isoUtc).first();
+  return r?.n || 0;
 }
 export async function completionsSince(env, isoUtc) {
   const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM completions WHERE completed_at >= ?').bind(isoUtc).first();

@@ -49,3 +49,14 @@ export function habitCategory(category, habits) {
   const known = [...cats].find(([k]) => k.toLowerCase() === String(category).trim().toLowerCase());
   return known || [String(category).trim(), HABIT_MORE.find((c) => ![...cats.values()].includes(c)) || HABIT_MORE[0]];
 }
+
+/**
+ * How full a day is, in minutes. `events` = [start, end] in minutes of the day (what overlaps counts once), `tasks` = open tasks,
+ * `done` = minutes of the tasks already done, `cap` = time a day has. bare = open tasks without a duration, they are not in the sum.
+ */
+export function dayLoad({ events = [], tasks = [], done = 0, cap }) {
+  let ev = 0, end = 0;
+  for (const [a, b] of [...events].sort((x, y) => x[0] - y[0])) { ev += Math.max(0, b - Math.max(a, end)); end = Math.max(end, b); }
+  const task = done + tasks.reduce((n, t) => n + (t.duration_min || 0), 0), sum = ev + task;
+  return { ev, task, sum, cap, free: Math.max(0, cap - sum), over: Math.max(0, sum - cap), bare: tasks.filter((t) => !t.duration_min).length };
+}
