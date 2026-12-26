@@ -20,12 +20,17 @@ concurrency:
 
 jobs:
   app: # does the app itself still build? (the pictures only need the widgets)
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: App bauen
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           brew install xcodegen
           cd ios && xcodegen generate
           xcodebuild -project NTD.xcodeproj -scheme NTD -configuration Debug -destination 'generic/platform=iOS Simulator' \
