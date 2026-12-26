@@ -15,11 +15,13 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var top: Bool? = nil       // one of today's Daily Missions
     var dl: String? = nil      // deadline in a list row: "Deadline heute", "überfällig", "morgen", "5 Tage"
     var dl_long: String? = nil // … where there is room: "noch 5 Tage"
+    var dl_short: String? = nil // … next to a time: "heute", "5 Tage"
     var dl_urgent: Bool? = nil
     var moved: Int? = nil      // postponed again and again: 1 = 5 times or more, 2 = 10 times or more
     var dur: String? = nil     // "30 Min."
     var end: String? = nil     // "17:15", only with a time and a duration
     var list: String? = nil    // list name, nil for the inbox
+    var tone: String? = nil    // colour of its area, repeating tasks in a second tone; nil = in no area
     var g: [Int]? = nil        // place in the hour grid (DayGrid.swift): top, bottom, column, columns; nil = no time today
 
     /// "17:00–17:15", without a duration "17:00".
@@ -137,10 +139,10 @@ enum WidgetStore {
         func at(_ m: Int) -> String { String(format: "%02d:%02d", (base + m) / 60, (base + m) % 60) }
         func g(_ from: Int, _ to: Int) -> [Int] { [base + from, base + to, 0, 1] }
         return WidgetData(today: DayClock.dayString(Date()), tasks: [
-            WidgetTask(id: "1", title: "Angebot für den Umbau prüfen", time: nil, priority: 1, evening: false, overdue: false, deadline: true, top: true, dl: "Deadline heute", dl_long: "Deadline heute", dl_urgent: true, dur: "1 Std.", list: "Arbeit"),
-            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: at(90), priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: at(135), list: "Arbeit", g: g(90, 135)),
-            WidgetTask(id: "3", title: "Zahnarzt anrufen", time: at(165), priority: 4, evening: false, overdue: false, deadline: false, g: g(165, 210)),
-            WidgetTask(id: "4", title: "Einkaufsliste schreiben", time: at(300), priority: 4, evening: false, overdue: false, deadline: false, g: g(300, 345)),
+            WidgetTask(id: "1", title: "Angebot für den Umbau prüfen", time: nil, priority: 1, evening: false, overdue: false, deadline: true, top: true, dl: "Deadline heute", dl_long: "Deadline heute", dl_short: "heute", dl_urgent: true, dur: "1 Std.", list: "Arbeit", tone: "#3478f6"),
+            WidgetTask(id: "2", title: "Präsentation vorbereiten", time: at(90), priority: 2, evening: false, overdue: false, deadline: false, top: true, dur: "45 Min.", end: at(135), list: "Arbeit", tone: "#5ac8fa", g: g(90, 135)),
+            WidgetTask(id: "3", title: "Zahnarzt anrufen", time: at(165), priority: 4, evening: false, overdue: false, deadline: false, tone: "#ff9500", g: g(165, 210)),
+            WidgetTask(id: "4", title: "Einkaufsliste schreiben", time: at(300), priority: 4, evening: false, overdue: false, deadline: false, tone: "#ffd60a", g: g(300, 345)),
             WidgetTask(id: "5", title: "Milch kaufen", time: nil, priority: 4, evening: true, overdue: false, deadline: false),
             WidgetTask(id: "6", title: "Wäsche aufhängen", time: nil, priority: 4, evening: false, overdue: false, deadline: false),
         ], events: [

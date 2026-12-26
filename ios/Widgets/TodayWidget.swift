@@ -223,6 +223,7 @@ struct TodayWidget: Widget {
 
 struct PlanWidgetView: View {
     let entry: TodayEntry
+    var family: WidgetFamily = .systemMedium
     var look = Look()
 
     private var today: String { entry.data?.today ?? DayClock.dayString(entry.date) }
@@ -237,9 +238,13 @@ struct PlanWidgetView: View {
             }
             .padding(.horizontal, 2)
             if let d = entry.data, !d.allDay.isEmpty { pills(d.allDay) }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .card(look.card)
+            if family == .systemLarge, let d = entry.data, entry.signedIn, !d.plan(at: d.now(entry.date), limit: 1).isEmpty {
+                PlanCard(data: d, date: entry.date)
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .card(look.card)
+            }
         }
         .padding(12)
         .widgetURL(AppLink.today)
@@ -288,13 +293,19 @@ struct PlanWidgetView: View {
 }
 
 struct PlanWidget: Widget {
+    private struct Root: View {
+        @Environment(\.widgetFamily) private var family
+        let entry: TodayEntry
+        var body: some View { PlanWidgetView(entry: entry, family: family) }
+    }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Widgets.plan, provider: TodayProvider()) { entry in
-            PlanWidgetView(entry: entry).containerBackground(for: .widget) { PageBackground() }
+            Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Tagesplan")
-        .description("Termine in deinen Kalenderfarben und Aufgaben mit Uhrzeit.")
-        .supportedFamilies([.systemMedium])
+        .description("Termine in deinen Kalenderfarben, Aufgaben in der Farbe ihres Bereichs.")
+        .supportedFamilies([.systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
 }

@@ -30,6 +30,10 @@ struct Look: DynamicProperty {
     func fill(_ e: WidgetEvent) -> Color { flat ? .white.opacity(0.24) : Color(css: e.color) }
     func ink(_ e: WidgetEvent) -> Color { !flat && e.dark_ink ? Color(hex: 0x1b1b1f) : .white }
 
+    /// A task in the colour of its area, grey without one.
+    func tone(_ t: WidgetTask) -> Color { t.tone.map { Color(css: $0) } ?? Color(hex: 0x8e8e93) }
+    func tint(_ t: WidgetTask) -> Color { flat || t.tone == nil ? block : tone(t).opacity(0.26) }
+
     static let green = Color(hex: 0x30d158)
     static let red = Color(hex: 0xff4b42)
     static let blue = Color(hex: 0x3f82f5)
@@ -336,6 +340,7 @@ struct TickButton: View {
 /// Time on the left, event or task on the right.
 struct PlanRow: View {
     let item: PlanItem
+    var look = Look()
 
     var body: some View {
         HStack(spacing: 7) {
@@ -348,7 +353,9 @@ struct PlanRow: View {
                 .frame(width: 38, alignment: .leading)
             switch item.kind {
             case .event(let e): EventBlock(event: e, showTime: false)
-            case .task(let t): TaskLine(task: t).frame(minHeight: 22)
+            case .task(let t):
+                Capsule().fill(look.tone(t)).frame(width: 3, height: 17)
+                TaskLine(task: t).frame(minHeight: 22)
             }
         }
     }

@@ -152,7 +152,7 @@ struct DayCard: View {
                     }
                 }
             } else {
-                list(fit.cut.free, g.size.height)
+                OpenList(tasks: fit.cut.free, height: g.size.height, head: freeRows > 0)
             }
         }
         .padding(.horizontal, 10)
@@ -181,15 +181,19 @@ struct DayCard: View {
         if freeRows > 0 { return later > 0 ? "+\(later) später" : nil }
         return later + more > 0 ? "+\(later + more) weitere" : nil
     }
+}
 
-    /// Nothing with a time is left: the open tasks one below the other.
-    private func list(_ tasks: [WidgetTask], _ height: CGFloat) -> some View {
-        let head: CGFloat = freeRows > 0 ? 26 : 0
-        let shown = Array(tasks.prefix(max(1, Int((height - head + 5) / 27))))
-        return VStack(alignment: .leading, spacing: 0) {
-            if head > 0 {
-                CardTitle(icon: "clip", title: "Offen", note: "\(tasks.count)").frame(height: head, alignment: .top)
-            }
+/// Nothing with a time is left: the open tasks one below the other.
+struct OpenList: View {
+    let tasks: [WidgetTask]
+    let height: CGFloat
+    var head = true
+
+    var body: some View {
+        let top: CGFloat = head ? 26 : 0
+        let shown = Array(tasks.prefix(max(1, Int((height - top + 5) / 27))))
+        VStack(alignment: .leading, spacing: 0) {
+            if head { CardTitle(icon: "clip", title: "Offen", note: "\(tasks.count)").frame(height: top, alignment: .top) }
             FreeRows(rows: shown.map { [$0] }, more: tasks.count - shown.count)
             Spacer(minLength: 0)
         }
@@ -259,7 +263,7 @@ struct HourGrid: View {
     }
 }
 
-/// Event in its calendar colour or task in grey with its priority on the left.
+/// Event in its calendar colour or task in the colour of its area.
 struct DayBlock: View {
     let block: GridBlock
     let height: CGFloat
@@ -296,8 +300,7 @@ struct TaskChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            MovedMark(task: task, size: 13)
-            if task.top == true { Art("mission", 13) }
+            TaskMarks(task: task)
             VStack(alignment: .leading, spacing: 0) {
                 Text(task.title).font(.system(size: small ? 11 : 12, weight: .semibold)).foregroundStyle(Color.primary).lineLimit(1)
                 if let sub { Text(sub).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
@@ -315,8 +318,9 @@ struct TaskChip: View {
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) { Rectangle().fill(prioColor(task.priority)).frame(width: 3) }
-        .background(look.block)
+        .overlay(alignment: .leading) { Rectangle().fill(look.tone(task)).frame(width: 3) }
+        .background(look.tint(task))
+        .background(look.flat ? Color.clear : look.card) // the lines behind must not shine through
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

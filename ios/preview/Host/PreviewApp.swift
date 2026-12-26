@@ -63,8 +63,8 @@ enum Sample {
         DayClock.calendar.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date()
     }
 
-    static func task(_ id: String, _ title: String, _ p: Int, time: String? = nil, top: Bool = false, dl: (String, String, Bool)? = nil, dur: String? = nil, end: String? = nil, list: String? = nil, overdue: Bool = false) -> WidgetTask {
-        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_urgent: dl?.2, dur: dur, end: end, list: list, g: time.map { slot($0, end) })
+    static func task(_ id: String, _ title: String, _ p: Int, time: String? = nil, top: Bool = false, dl: (String, String, Bool)? = nil, dur: String? = nil, end: String? = nil, list: String? = nil, overdue: Bool = false, tone: String? = nil) -> WidgetTask {
+        WidgetTask(id: id, title: title, time: time, priority: p, evening: false, overdue: overdue, deadline: dl?.2 ?? false, top: top, dl: dl?.0, dl_long: dl?.1, dl_short: dl?.0.replacingOccurrences(of: "Deadline ", with: ""), dl_urgent: dl?.2, dur: dur, end: end, list: list, tone: tone, g: time.map { slot($0, end) })
     }
 
     /// Place in the hour grid without neighbours (the server does this in placeGrid).
@@ -85,13 +85,13 @@ enum Sample {
     }
 
     static let tops = [
-        task("1", "Unterlagen für die Steuer zusammensuchen", 3, top: true, dl: ("5 Tage", "noch 5 Tage", false), dur: "1 Std.", list: "Privat"),
-        side(task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, dur: "15 Min.", end: "22:45", list: "Privat"), 0, 2),
-        task("3", long, 2, top: true, dur: "30 Min.", list: "Umbau"),
+        task("1", "Unterlagen für die Steuer zusammensuchen", 3, top: true, dl: ("5 Tage", "noch 5 Tage", false), dur: "1 Std.", list: "Privat", tone: "#ff9500"),
+        side(task("2", "Tagesabschluss schreiben", 1, time: "22:30", top: true, dur: "15 Min.", end: "22:45", list: "Privat", tone: "#ffd60a"), 0, 2),
+        task("3", long, 2, top: true, dur: "30 Min.", list: "Umbau", tone: "#3478f6"),
     ]
     static let rest = [
-        side(task("4", "Kopfhörer sauber machen", 4, time: "19:30", dur: "45 Min.", end: "20:15"), 1, 2),
-        task("5", "Posteingang leeren und Antworten schreiben", 4, time: "20:15"),
+        side(task("4", "Kopfhörer sauber machen", 4, time: "19:30", dur: "45 Min.", end: "20:15", tone: "#ff9500"), 1, 2),
+        task("5", "Posteingang leeren und Antworten schreiben", 4, time: "20:15", tone: "#5ac8fa"),
         side(task("6", "Schritte eintragen", 4, time: "22:30"), 1, 2),
         task("7", "Wäsche aufhängen", 4),
         task("8", "Einkaufsliste schreiben", 4),
@@ -122,6 +122,25 @@ enum Sample {
     ] + days + [days[0]])
     static let calm = data([tops[0], rest[3], rest[4]].map { var t = $0; if t.id != "1" { t.top = false }; return t }, [])
     static let finished = data([], [evening], done: 11)
+
+    /// A full working day, seen at 08:40
+    static let office = data([
+        task("1", "Wochenend-Mails beantworten", 2, time: "11:15", end: "12:45", tone: "#5ac8fa"),
+        task("2", "Spediteure prüfen", 2, time: "12:00", dl: ("Deadline heute", "Deadline heute", true), end: "12:30", tone: "#3478f6"),
+        task("3", "Posteingang prüfen und ausstehende Antworten nachfassen", 3, time: "13:00", end: "13:15", tone: "#5ac8fa"),
+        task("4", "Karten neu bestellen", 4, time: "15:30", end: "16:30", tone: "#3478f6"),
+        task("5", "Müll rausbringen", 4, time: "17:00", end: "17:15", tone: "#ffd60a"),
+        task("6", "Einkaufen", 1, time: "18:00", tone: "#ff9500"),
+        task("7", "Tagebuch", 4, time: "22:00", tone: "#ffd60a"),
+        task("8", "Mappe sortieren", 2, tone: "#5ac8fa"),
+        task("9", "Etiketten bestellen", 4, tone: "#3478f6"),
+        task("10", "Früh aufstehen", 4, time: "06:30"),
+    ], [
+        WidgetEvent(id: "1", title: "Büro", start: "09:00", end: "17:00", all_day: false, color: "#039be5", dark_ink: true),
+        WidgetEvent(id: "2", title: "Wochenbesprechung", start: "10:00", end: "11:00", all_day: false, color: "#3f51b5", dark_ink: false),
+        WidgetEvent(id: "3", title: "Teams-Termin Umbau", start: "11:00", end: "12:00", all_day: false, color: "#3f51b5", dark_ink: false),
+        WidgetEvent(id: "4", title: "Jour fixe", start: "12:00", end: "12:30", all_day: false, color: "#0b8043", dark_ink: false),
+    ] + days)
 
     static func habit(_ id: String, _ name: String, _ icon: String, _ color: String, _ p: Double, _ sub: String, kind: String = "check", focus: Int? = nil, done: Bool? = nil) -> WidgetHabit {
         WidgetHabit(id: id, name: name, icon: icon, color: color, kind: kind, focus_min: focus, p: p, done: done ?? (p >= 1), sub: sub, flip: nil)
@@ -197,6 +216,15 @@ struct Gallery: View {
             today(.systemMedium, Sample.normal, 364, 170)
             today(.systemLarge, Sample.normal, 364, 382)
             plan(Sample.normal, 364, 170)
+        case "plan-gross", "plan-gross-hell", "plan-gross-glas": // Pro Max sizes
+            plan(Sample.office, 364, 382, 8, 40)
+            plan(Sample.normal, 364, 382)
+        case "plan-tag": // the same day at noon and at night
+            plan(Sample.office, 364, 382, 12, 10)
+            plan(Sample.office, 364, 382, 21, 0)
+        case "plan-klein":
+            plan(Sample.busy, 321, 324)
+            plan(Sample.calm, 321, 324)
         case "habits", "habits-hell", "habits-glas":
             HStack(spacing: 10) {
                 habits(.systemSmall, Sample.habits(WidgetStore.sampleHabits))
@@ -261,7 +289,7 @@ struct Gallery: View {
         }
     }
 
-    private func entry(_ d: WidgetData) -> TodayEntry { TodayEntry(date: Sample.at(18, 40), data: d, signedIn: true) }
+    private func entry(_ d: WidgetData, _ h: Int = 18, _ m: Int = 40) -> TodayEntry { TodayEntry(date: Sample.at(h, m), data: d, signedIn: true) }
 
     private func focusEntry(_ s: FocusAttributes.ContentState?) -> FocusEntry {
         FocusEntry(date: Date(), state: s, every: 4, focusMin: 25, today: FocusToday(seconds: 3000, rounds: 2), suggestion: Sample.tops[0])
@@ -289,8 +317,13 @@ struct Gallery: View {
             .accessibilityIdentifier("widget")
     }
 
-    private func plan(_ d: WidgetData, _ w: CGFloat = 348, _ h: CGFloat = 164) -> some View {
-        PlanWidgetView(entry: entry(d)).frame(width: w, height: h).background { back }.clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    private func plan(_ d: WidgetData, _ w: CGFloat = 348, _ h: CGFloat = 164, _ hour: Int = 18, _ minute: Int = 40) -> some View {
+        PlanWidgetView(entry: entry(d, hour, minute), family: h > 200 ? .systemLarge : .systemMedium)
+            .frame(width: w, height: h)
+            .background { back }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("widget")
     }
 
     @ViewBuilder private var back: some View {

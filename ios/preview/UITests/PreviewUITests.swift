@@ -21,14 +21,14 @@ final class PreviewUITests: XCTestCase {
     }
 
     func test1Pages() {
-        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "raster", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
+        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "raster", "plan-gross", "plan-tag", "plan-klein", "plan-gross-hell", "plan-gross-glas", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
             launch(["-page", page]).terminateAfter { shot("seite-" + page) }
         }
     }
 
     /// Positions of all texts and buttons as numbers: nothing may leave its widget or lie on top of another text.
     func test0HabitLayout() { layout(["habits", "habits-voll", "habits-gross", "habits-sperre"]) }
-    func test0DayLayout() { layout(["heute", "ruhig", "mini", "raster"]) }
+    func test0DayLayout() { layout(["heute", "ruhig", "mini", "raster", "plan", "plan-gross", "plan-tag", "plan-klein"]) }
 
     private func layout(_ pages: [String]) {
         for page in pages {
