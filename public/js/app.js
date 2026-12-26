@@ -129,13 +129,14 @@ async function request(path, { method = 'GET', body } = {}) {
     setOnline(false);
     throw new OfflineError();
   }
+  const data = await res.json().catch(() => undefined);
+  if (res.ok && data === undefined) { setOnline(false); throw new OfflineError(); } // broken off in the middle of the answer
   setOnline(true);
   if (res.status === 401) {
     if (NATIVE) bridge({ type: 'reauth' }); // the app signs the web view in again with its device token
     else showLogin();
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(res.status === 401 ? 'Nicht angemeldet' : data.error || 'Fehler ' + res.status), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(res.status === 401 ? 'Nicht angemeldet' : data?.error || 'Fehler ' + res.status), { status: res.status });
   if (NATIVE && method !== 'GET') bridge({ type: 'changed' }); // widgets refresh
   return data;
 }

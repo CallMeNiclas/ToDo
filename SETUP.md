@@ -35,17 +35,15 @@ Einmalig ca. 30 Minuten. Danach läuft alles automatisch: Jede Änderung am Code
 5. **Deploy** klicken. Cloudflare legt Datenbank und Speicher automatisch an.
 6. Danach steht oben die Adresse der App, z. B. `https://todo.DEINNAME.workers.dev` → **notieren**, die brauchst du gleich.
 
-## 3. Google Cloud (Login, Kalender, Gmail)
+## 3. Google Cloud (Login, Kalender)
 
 1. <https://console.cloud.google.com/projectcreate> → Projektname `To-Do` → Erstellen.
-2. APIs aktivieren (jeweils Link öffnen → „Aktivieren“):
-   - <https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>
-   - <https://console.cloud.google.com/apis/library/gmail.googleapis.com>
+2. API aktivieren (Link öffnen → „Aktivieren“): <https://console.cloud.google.com/apis/library/calendar-json.googleapis.com>
 3. **OAuth-Zustimmungsbildschirm** (Google Auth Platform): <https://console.cloud.google.com/auth/overview>
    - „Jetzt starten“ → App-Name `To-Do`, Support-E-Mail = deine Gmail.
    - Zielgruppe: **Extern**.
    - Kontakt: deine Gmail → Fertigstellen.
-4. **Datenzugriff** → „Bereiche hinzufügen“: `.../auth/calendar.readonly` und `.../auth/gmail.send` → Speichern.
+4. **Datenzugriff** → „Bereiche hinzufügen“: `.../auth/calendar.readonly` und `.../auth/calendar.events` (Termine verschieben) → Speichern.
 5. **Zielgruppe** → **„App veröffentlichen“** (In Produktion).
    > Wichtig: Im Testmodus läuft die Google-Verbindung alle 7 Tage ab. Eine Prüfung durch Google ist **nicht** nötig. Beim Login siehst du einmalig „Google hat diese App nicht überprüft“ → **Erweitert** → **Weiter zu To-Do**. Das ist normal, weil es deine eigene App ist.
 6. **Clients** → „Client erstellen“:
