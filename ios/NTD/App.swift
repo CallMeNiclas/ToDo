@@ -31,7 +31,9 @@ struct RootView: View {
                 WebView(model: web)
                     .ignoresSafeArea()
                     .onAppear { web.start() }
-                if web.firstLoad {
+                if web.failed {
+                    OfflineView { web.start(force: true) }
+                } else if web.firstLoad {
                     SplashView()
                         .transition(.opacity)
                 }
@@ -41,20 +43,19 @@ struct RootView: View {
         .onOpenURL { url in web.handle(url) }
         .onChange(of: session.token) { _, token in
             if token != nil {
-                web.start(force: true)
                 AppDelegate.requestNotifications()
+                Registration.shared.sync(now: true)
             }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                web.becameActive()
                 Registration.shared.sync()
                 if session.token != nil {
                     // bring Live Activities in line with the server (missed pushes, ended sessions)
                     Task { if let r = try? await API.json("/focus") { await FocusSync.apply(r) } }
                     Task { await AppBadge.refresh() }
-                    Task { if (try? await HealthSync.shared.push()) == true { web.refresh() } }
+                    Task { if await HealthSync.shared.pushIfDue() { web.refresh() } }
                 }
             case .background:
                 WidgetCenter.shared.reloadAllTimelines()
@@ -77,6 +78,22 @@ struct SplashView: View {
                 .resizable()
                 .frame(width: 96, height: 96)
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
+        }
+    }
+}
+
+/// Nothing on the device yet and no connection (first start).
+struct OfflineView: View {
+    let retry: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image(systemName: "wifi.slash").font(.system(size: 40, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Keine Verbindung").font(.title3.weight(.semibold))
+                Button("Erneut versuchen", action: retry).buttonStyle(.borderedProminent).controlSize(.large)
+            }
         }
     }
 }

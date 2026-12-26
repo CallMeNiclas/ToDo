@@ -18,17 +18,48 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// Small taps to feel, asked for by the web app: haptic() in public/js/app.js.
+@MainActor
+private enum Haptic {
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let selection = UISelectionFeedbackGenerator()
+    private static let result = UINotificationFeedbackGenerator()
+
+    static func play(_ kind: String) {
+        switch kind {
+        case "light": light.impactOccurred()
+        case "medium": medium.impactOccurred()
+        case "select":
+            selection.selectionChanged()
+            selection.prepare() // the next step of a drag follows at once
+        case "success": result.notificationOccurred(.success)
+        case "warning": result.notificationOccurred(.warning)
+        default: break
+        }
+    }
+}
+
 @MainActor
 final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     static let shared = WebModel()
 
     let webView: WKWebView
     @Published private(set) var firstLoad = true
+    @Published private(set) var failed = false // neither the network nor a saved copy
     private var started = false
     private var loaded = false
     private var pendingHash: String?
-    private var triedOffline = false
+    private var pendingAdd = false
+    private var signingIn = false
+    private var lastReauth = Date.distantPast
     private var widgetReload: Task<Void, Never>?
+
+    /// When the web view got its session cookie. The cookie lasts 60 days (src/auth.js).
+    private var signedInAt: Date? {
+        get { UserDefaults.standard.object(forKey: "webSignIn") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "webSignIn") }
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -57,25 +88,34 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     // MARK: loading
 
-    /// Loads the app. The first request carries the device token, the server answers with the
-    /// normal session cookie – from then on the web app works exactly like in Safari.
+    /// Loads the app: right from its saved copy (service worker) while the cookie is good, else with a sign-in first.
     func start(force: Bool = false) {
         guard force || !started else { return }
         started = true
-        triedOffline = false
-        var req = URLRequest(url: NTD.url("/auth/native/web"))
-        if let token = API.token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        webView.load(req)
+        failed = false
+        if !force, let at = signedInAt, Date().timeIntervalSince(at) < 30 * 86_400 {
+            loadApp()
+        } else {
+            signIn()
+        }
         Task {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             firstLoad = false
         }
     }
 
-    func becameActive() {
-        guard loaded else { return }
-        // pick up new versions of the web app right away (no more deleting the app from the home screen)
-        webView.evaluateJavaScript("navigator.serviceWorker && navigator.serviceWorker.getRegistration().then(function(r){ r && r.update(); })")
+    private func loadApp() {
+        signingIn = false
+        webView.load(URLRequest(url: NTD.url("/")))
+    }
+
+    /// The request carries the device token, the server answers with the normal session cookie and
+    /// leads to the app – from then on it works exactly like in Safari.
+    private func signIn() {
+        signingIn = true
+        var req = URLRequest(url: NTD.url("/auth/native/web"))
+        if let token = API.token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        webView.load(req)
     }
 
     func handle(_ url: URL) {
@@ -90,7 +130,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             navigate(hash: "#/today")
         case "add":
             navigate(hash: "#/today")
-            run("window.ntdNative && window.ntdNative.focusOmni && window.ntdNative.focusOmni()")
+            if loaded { focusInput() } else { pendingAdd = true }
         case "open":
             let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value ?? "/"
             open(path: path)
@@ -111,6 +151,10 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     private func navigate(hash: String) {
         guard loaded else { pendingHash = hash; return }
         run("location.hash = " + Self.jsString(hash))
+    }
+
+    private func focusInput() {
+        run("window.ntdNative && window.ntdNative.focusOmni && window.ntdNative.focusOmni()")
     }
 
     private func run(_ js: String) {
@@ -135,9 +179,11 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         run("window.ntdNative && window.ntdNative.health && window.ntdNative.health(\(answer))")
     }
 
+    /// The server no longer knows the cookie. Several requests may notice at the same time.
     private func reauth() {
-        started = false
-        start()
+        guard Date().timeIntervalSince(lastReauth) > 10 else { return }
+        lastReauth = Date()
+        signIn()
     }
 
     private func signOut() {
@@ -148,6 +194,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             await store.removeData(ofTypes: [WKWebsiteDataTypeCookies], for: records)
             started = false
             loaded = false
+            signedInAt = nil
             Session.shared.signOut()
         }
     }
@@ -166,6 +213,8 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                     await AppBadge.refresh()
                 }
             }
+        case "haptic":
+            Haptic.play(msg["kind"] as? String ?? "")
         case "reauth":
             reauth()
         case "notificationSettings":
@@ -214,23 +263,36 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
         firstLoad = false
+        failed = false
+        if signingIn {
+            signingIn = false
+            signedInAt = Date()
+        }
         if let hash = pendingHash {
             pendingHash = nil
             navigate(hash: hash)
         }
+        if pendingAdd {
+            pendingAdd = false
+            focusInput()
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        // offline at start: open the cached app (service worker) without the sign-in round trip
-        if !triedOffline {
-            triedOffline = true
-            webView.load(URLRequest(url: NTD.url("/")))
+        // stopped on purpose (another page was loaded, or the app took over): no failure
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        // no network for the sign-in: the saved copy still opens
+        if signingIn {
+            loadApp()
         } else {
             firstLoad = false
+            failed = true
         }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loaded = false
         webView.reload()
     }
 

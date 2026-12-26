@@ -16,6 +16,7 @@ final class HealthSync {
     private let sleep = HKCategoryType(.sleepAnalysis)
     private let steps = HKQuantityType(.stepCount)
     private var observing = false
+    private var sentAt = Date.distantPast
     private var on: Bool {
         get { UserDefaults.standard.bool(forKey: "health") }
         set { UserDefaults.standard.set(newValue, forKey: "health") }
@@ -56,16 +57,20 @@ final class HealthSync {
     @discardableResult
     func push(days: Int = 4) async throws -> Bool {
         guard on, Self.available, API.token != nil else { return false }
-        // once after the update: older days again, now with their naps
-        let days = UserDefaults.standard.bool(forKey: "healthNaps") ? days : 30
         // nothing readable (locked): keep quiet, the server keeps what it has
         let sleepDays = try await self.nights(days: days)
         let stepDays = try await self.walked(days: days)
         let answer = try await API.json("/native/health", method: "POST", body: ["sleep": sleepDays, "steps": stepDays])
-        UserDefaults.standard.set(true, forKey: "healthNaps")
+        sentAt = Date()
         let changed = answer["changed"] as? Bool ?? false
         if changed { WidgetCenter.shared.reloadAllTimelines() }
         return changed
+    }
+
+    /// When the app is opened: not again if the values went out a moment ago.
+    func pushIfDue() async -> Bool {
+        guard Date().timeIntervalSince(sentAt) > 120 else { return false }
+        return (try? await push()) ?? false
     }
 
     // MARK: steps – the day's total as Health shows it (iPhone and watch without counting twice)

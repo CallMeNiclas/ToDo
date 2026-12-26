@@ -19,6 +19,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  app: # does the app itself still build? (the pictures only need the widgets)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: App bauen
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+          xcodebuild -project NTD.xcodeproj -scheme NTD -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*(nearly matches|never used|deprecated)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
   bilder:
     # two kinds of Macs: GitHub sometimes has none of one kind free for a long time (the first result is enough)
     strategy:

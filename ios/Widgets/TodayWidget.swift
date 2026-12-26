@@ -56,23 +56,16 @@ struct TodayWidgetView: View {
             default: large.padding(12)
             }
         }
-        .widgetURL(URL(string: "ntd://today"))
+        .widgetURL(AppLink.today)
     }
 
     /// Shown instead of the tasks when there is nothing to list.
-    private var message: (String, String?)? {
-        if !entry.signedIn { return ("In der App anmelden", nil) }
-        guard let data = entry.data else { return ("Keine Verbindung", nil) }
-        guard data.tasks.isEmpty else { return nil }
-        return ("Alles erledigt 🎉", data.done > 0 ? "\(data.done) heute abgehakt" : nil)
-    }
-
-    private func messageView(_ m: (String, String?)) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(m.0).font(.system(size: 14, weight: .semibold))
-            if let sub = m.1 { Text(sub).font(.system(size: 12)).foregroundStyle(.secondary) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private var message: Notice? {
+        if !entry.signedIn { return Notice(title: "In der App anmelden") }
+        guard let data = entry.data else { return Notice(title: "Keine Verbindung") }
+        // without open tasks the events of the day still count
+        guard data.tasks.isEmpty, data.timed(at: data.now(entry.date)).isEmpty else { return nil }
+        return Notice(title: "Alles erledigt 🎉", sub: data.done > 0 ? "\(data.done) heute abgehakt" : nil)
     }
 
     // MARK: small – the next entry
@@ -101,8 +94,8 @@ struct TodayWidgetView: View {
                     .padding(8)
                     .card(look.card)
                 }
-            } else if let m = message {
-                messageView(m)
+            } else {
+                message
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -117,12 +110,6 @@ struct TodayWidgetView: View {
     // MARK: medium and large – habits on top, below the day as an hour grid (DayGrid.swift)
 
     private var strip: [WidgetHabit] { entry.signedIn ? entry.data?.strip(on: entry.date) ?? [] : [] }
-
-    /// Shown instead of the grid. Without open tasks the events of the day still count.
-    private var dayMessage: (String, String?)? {
-        if entry.signedIn, let d = entry.data, d.tasks.isEmpty, !d.timed(at: d.now(entry.date)).isEmpty { return nil }
-        return message
-    }
 
     private var title: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -168,8 +155,8 @@ struct TodayWidgetView: View {
     }
 
     @ViewBuilder private func day(hour: CGFloat, freeRows: Int) -> some View {
-        if let m = dayMessage {
-            messageView(m).padding(12).card(look.card)
+        if let message {
+            message.padding(12).card(look.card)
             Spacer(minLength: 0)
         } else if let d = entry.data {
             DayCard(data: d, date: entry.date, hour: hour, freeRows: freeRows)
@@ -179,23 +166,27 @@ struct TodayWidgetView: View {
     // MARK: lock screen (one colour, tinted by iOS)
 
     private var inlineText: String {
-        let n = entry.data?.open ?? 0
+        guard let n = entry.data?.open else { return entry.signedIn ? "Keine Verbindung" : "In der App anmelden" }
         return n == 0 ? "Heute alles erledigt" : "\(n) Aufgabe\(n == 1 ? "" : "n") heute"
     }
 
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
-            DayRing(done: entry.data?.done ?? 0, open: entry.data?.open ?? 0, size: 56, width: 5, font: 20, label: "offen", mono: true)
+            if let d = entry.data {
+                DayRing(done: d.done, open: d.open, size: 56, width: 5, font: 20, label: "offen", mono: true)
+            } else {
+                NoData(signedIn: entry.signedIn)
+            }
         }
     }
 
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
-            if let m = message {
+            if let message {
                 Text("Heute").font(.system(size: 14, weight: .semibold))
-                Text(m.0).font(.system(size: 13))
-                if let sub = m.1 { Text(sub).font(.system(size: 13)).opacity(0.75) }
+                Text(message.title).font(.system(size: 13))
+                if let sub = message.sub { Text(sub).font(.system(size: 13)).opacity(0.75) }
             } else if let d = entry.data {
                 let items = d.upcoming(at: d.now(entry.date), limit: 3)
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
@@ -218,7 +209,7 @@ struct TodayWidget: Widget {
     }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "NTDToday", provider: TodayProvider()) { entry in
+        StaticConfiguration(kind: Widgets.today, provider: TodayProvider()) { entry in
             Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Heute")
@@ -251,7 +242,7 @@ struct PlanWidgetView: View {
                 .card(look.card)
         }
         .padding(12)
-        .widgetURL(URL(string: "ntd://today"))
+        .widgetURL(AppLink.today)
     }
 
     @ViewBuilder private var content: some View {
@@ -285,11 +276,11 @@ struct PlanWidgetView: View {
             ForEach(Array(evs.prefix(2).enumerated()), id: \.offset) { _, e in
                 Text(e.title)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(look.flat ? .white : e.dark_ink ? Color(hex: 0x1b1b1f) : .white)
+                    .foregroundStyle(look.ink(e))
                     .lineLimit(1)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .card(look.flat ? .white.opacity(0.24) : Color(css: e.color), radius: 6)
+                    .card(look.fill(e), radius: 6)
             }
             if evs.count > 2 { Text("+\(evs.count - 2)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).fixedSize() }
         }
@@ -298,7 +289,7 @@ struct PlanWidgetView: View {
 
 struct PlanWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "NTDPlan", provider: TodayProvider()) { entry in
+        StaticConfiguration(kind: Widgets.plan, provider: TodayProvider()) { entry in
             PlanWidgetView(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Tagesplan")

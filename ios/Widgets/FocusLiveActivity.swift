@@ -265,7 +265,7 @@ struct FocusLiveActivity: Widget {
             FocusLockScreenView(state: context.state)
                 .activityBackgroundTint(Color(hex: 0x1c1c1e))
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(URL(string: "ntd://focus"))
+                .widgetURL(AppLink.focus)
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
@@ -286,7 +286,7 @@ struct FocusLiveActivity: Widget {
             } minimal: {
                 FocusMinimal(state: state)
             }
-            .widgetURL(URL(string: "ntd://focus"))
+            .widgetURL(AppLink.focus)
             .keylineTint(FW.glow(!state.isWork))
         }
     }

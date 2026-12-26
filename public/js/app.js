@@ -235,7 +235,7 @@ async function freshBootstrap() {
 /** What the settings page shows. Unchanged after a sync: no redraw, it would close whatever is folded out there. */
 const settingsSig = () => JSON.stringify([S.settings, S.places, S.google, S.calWrite, S.email, S.health?.at, S.health?.last]);
 async function refresh() {
-  if (swReg && Date.now() - swChecked > 15 * 60000) { swChecked = Date.now(); swReg.update().catch(() => {}); }
+  if (swReg && Date.now() - swChecked > 5 * 60000) { swChecked = Date.now(); swReg.update().catch(() => {}); }
   reloadIfQuiet();
   if (refreshing) return;
   refreshing = true;

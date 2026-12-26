@@ -75,20 +75,10 @@ struct HabitTickIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        defer { // the other sizes and „Heute“ too; after an error back to the real state
-            WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
-            WidgetCenter.shared.reloadTimelines(ofKind: "NTDToday")
-        }
+        defer { Widgets.reload(Widgets.habits, Widgets.today) } // the other sizes and „Heute“ too; after an error back to the real state
         try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": on ? 1 : 0])
         return .result()
     }
-}
-
-private enum HabitLink {
-    static let list = URL(string: "ntd://open?path=%2F%23%2Fhabits")!
-    static let focus = URL(string: "ntd://focus")!
-    /// Opens the field for the number.
-    static func entry(_ id: String) -> URL { URL(string: "ntd://open?path=%2F%23%2Fhabits%2F%2B\(id)") ?? list }
 }
 
 // MARK: timeline
@@ -126,29 +116,16 @@ struct HabitRing: View {
     let face: HabitFace
     var size: CGFloat = 40
     var onPage = false // directly on the background, not on a card
-    var look = Look()
 
     var body: some View {
-        let width = size * 0.1, color = Color(css: habit.color)
+        let color = Color(css: habit.color)
         ZStack {
-            Circle().inset(by: width / 2).stroke(look.track, lineWidth: width)
-            Circle().inset(by: width / 2)
-                .trim(from: 0, to: face.p)
-                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+            Ring(share: face.p, color: color, width: size * 0.1)
             Art(habit.icon, size * 0.52)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
-            if face.done {
-                Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.21, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .frame(width: size * 0.42, height: size * 0.42)
-                    .background(look.flat ? Color.white.opacity(0.3) : color, in: Circle())
-                    .overlay(Circle().inset(by: -1).stroke(look.flat ? Color.clear : onPage ? look.page : look.card, lineWidth: 2))
-                    .offset(x: size * 0.07, y: size * 0.07)
-            }
+            if face.done { TickBadge(color: color, size: size * 0.42, onPage: onPage).offset(x: size * 0.07, y: size * 0.07) }
         }
     }
 }
@@ -169,19 +146,10 @@ struct HabitTap<Content: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Startet den Fokus")
         } else if links {
-            Link(destination: running ? HabitLink.focus : habit.kind == "number" ? HabitLink.entry(habit.id) : HabitLink.list) { content(habit.face) }
+            Link(destination: running ? AppLink.focus : habit.kind == "number" ? AppLink.entry(habit.id) : AppLink.habits) { content(habit.face) }
         } else {
             content(habit.face)
         }
-    }
-}
-
-/// iOS draws both states in advance, so the tick shows at once and the server follows.
-private struct FaceToggle<Content: View>: ToggleStyle {
-    @ViewBuilder let content: (Bool) -> Content
-
-    func makeBody(configuration: Configuration) -> some View {
-        content(configuration.isOn).contentShape(Rectangle())
     }
 }
 
@@ -364,7 +332,7 @@ struct HabitWidgetView: View {
     var body: some View {
         Group {
             switch family {
-            case .accessoryInline: Text(todo.isEmpty ? "Keine Habits" : done == todo.count ? "Habits geschafft" : "\(done) von \(todo.count) Habits")
+            case .accessoryInline: Text(entry.data == nil ? (entry.signedIn ? "Keine Verbindung" : "In der App anmelden") : todo.isEmpty ? "Keine Habits" : done == todo.count ? "Habits geschafft" : "\(done) von \(todo.count) Habits")
             case .accessoryCircular: circular
             case .accessoryRectangular: rectangular
             case .systemSmall: small.padding(12)
@@ -372,7 +340,7 @@ struct HabitWidgetView: View {
             default: large.padding(12)
             }
         }
-        .widgetURL(HabitLink.list)
+        .widgetURL(AppLink.habits)
     }
 
     // MARK: Home Screen
@@ -382,7 +350,7 @@ struct HabitWidgetView: View {
             Art("habits", 20)
             Text("Habits").font(.system(size: 15.5, weight: .bold)).lineLimit(1)
             Spacer(minLength: 4)
-            Text(note).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+            Text(note).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).invalidatableContent()
         }
         .padding(.horizontal, 2)
     }
@@ -390,13 +358,9 @@ struct HabitWidgetView: View {
     private var longNote: String { todo.isEmpty ? "" : done == todo.count ? "alle geschafft" : "\(done) von \(todo.count)" }
 
     private var message: some View {
-        let m: (String, String?) = !entry.signedIn ? ("In der App anmelden", nil)
-            : entry.data?.habits == nil ? ("Keine Verbindung", nil) : ("Heute keine Habits", "Tippe hier für alle.")
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(m.0).font(.system(size: 14, weight: .semibold))
-            if let sub = m.1 { Text(sub).font(.system(size: 12)).foregroundStyle(.secondary) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        let notice = !entry.signedIn ? Notice(title: "In der App anmelden")
+            : entry.data?.habits == nil ? Notice(title: "Keine Verbindung") : Notice(title: "Heute keine Habits", sub: "Tippe hier für alle.")
+        return notice.frame(maxHeight: .infinity)
     }
 
     private var small: some View {
@@ -472,14 +436,14 @@ struct HabitWidgetView: View {
         let next = todo.first { !$0.done }
         return ZStack {
             AccessoryWidgetBackground()
-            Circle().inset(by: 2.5).stroke(Color.primary.opacity(0.25), lineWidth: 5)
-            Circle().inset(by: 2.5)
-                .trim(from: 0, to: next?.p ?? (todo.isEmpty ? 0 : 1))
-                .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Image(systemName: next.map { Self.symbol($0.icon) } ?? "checkmark").font(.system(size: 20, weight: .semibold))
+            if entry.data == nil {
+                NoData(signedIn: entry.signedIn)
+            } else {
+                Ring(share: next?.p ?? (todo.isEmpty ? 0 : 1), color: Color.primary, width: 5, track: Color.primary.opacity(0.25))
+                Image(systemName: next.map { Self.symbol($0.icon) } ?? "checkmark").font(.system(size: 20, weight: .semibold))
+                    .accessibilityLabel(next.map { "\($0.name), \($0.sub)" } ?? "Alle Habits geschafft")
+            }
         }
-        .accessibilityLabel(next.map { "\($0.name), \($0.sub)" } ?? "Alle Habits geschafft")
     }
 
     private var rectangular: some View {
@@ -487,7 +451,7 @@ struct HabitWidgetView: View {
         return VStack(alignment: .leading, spacing: 1) {
             Text(todo.isEmpty ? "Habits" : "Habits · \(done) von \(todo.count)").font(.system(size: 13.5, weight: .semibold))
             if todo.isEmpty {
-                Text(entry.signedIn ? "Heute nichts offen" : "In der App anmelden").font(.system(size: 13))
+                Text(!entry.signedIn ? "In der App anmelden" : entry.data == nil ? "Keine Verbindung" : "Heute nichts offen").font(.system(size: 13))
             } else if open.isEmpty {
                 Text("Alle geschafft 🎉").font(.system(size: 13))
             } else {
@@ -516,7 +480,7 @@ struct HabitWidget: Widget {
     }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "NTDHabits", provider: HabitProvider()) { entry in
+        StaticConfiguration(kind: Widgets.habits, provider: HabitProvider()) { entry in
             Root(entry: entry).containerBackground(for: .widget) { PageBackground() }
         }
         .configurationDisplayName("Habits")

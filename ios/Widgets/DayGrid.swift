@@ -77,7 +77,6 @@ extension WidgetData {
 struct HabitStrip: View {
     let habits: [WidgetHabit]
     var onPage = false // directly on the background, not on a card
-    var look = Look()
 
     var body: some View {
         let open = Array(habits.filter { !$0.done }.prefix(6))
@@ -125,15 +124,7 @@ struct HabitStrip: View {
 
     private func icon(_ h: WidgetHabit) -> some View {
         Art(h.icon, 24)
-            .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 7.5, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .frame(width: 15, height: 15)
-                    .background(look.flat ? Color.white.opacity(0.3) : Color(css: h.color), in: Circle())
-                    .overlay(Circle().inset(by: -1).stroke(look.flat ? Color.clear : onPage ? look.page : look.card, lineWidth: 2))
-                    .offset(x: 6, y: 4)
-            }
+            .overlay(alignment: .bottomTrailing) { TickBadge(color: Color(css: h.color), size: 15, onPage: onPage).offset(x: 6, y: 4) }
             .accessibilityLabel("\(h.name) geschafft")
     }
 }
@@ -278,17 +269,16 @@ struct DayBlock: View {
     var body: some View {
         switch block.kind {
         case .event(let e):
-            let ink: Color = look.flat ? .white : e.dark_ink ? Color(hex: 0x1b1b1f) : .white
             VStack(alignment: .leading, spacing: 0) {
                 if height >= 12 { Text(e.title).font(.system(size: height < 15 ? 11 : 12, weight: .semibold)).lineLimit(1) }
                 if height >= 32, let s = e.start, let end = e.end {
                     Text("\(s)–\(end)").font(.system(size: 10.5)).monospacedDigit().opacity(0.85).lineLimit(1)
                 }
             }
-            .foregroundStyle(ink)
+            .foregroundStyle(look.ink(e))
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .card(look.flat ? .white.opacity(0.24) : Color(css: e.color), radius: 6)
+            .card(look.fill(e), radius: 6)
             .opacity(past ? 0.4 : 1)
         case .task(let t):
             TaskChip(task: t, sub: height >= 32 ? t.span : nil, small: height < 15, tag: block.cols == 1)

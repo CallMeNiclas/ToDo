@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Registration.shared.update(apnsToken: deviceToken.hexString)
+        Registration.shared.update("apns_token", deviceToken.hexString)
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -62,102 +62,112 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
-        let taskId = info["task_id"] as? String
-        let path = info["path"] as? String ?? "/"
+        let content = response.notification.request.content
+        let info = content.userInfo
+        let taskId = info["task_id"] as? String ?? ""
+        let habitId = info["habit_id"] as? String ?? ""
         let action = response.actionIdentifier
-        let habitId = info["habit_id"] as? String
         let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
         Task {
-            switch action {
-            case "DONE":
-                if let taskId { try? await API.request("/tasks/\(taskId)/complete", method: "POST") }
-                WidgetCenter.shared.reloadAllTimelines()
-            case "LATER", "TOMORROW":
-                if let taskId { try? await API.request("/native/snooze", method: "POST", body: ["task_id": taskId, "until": action == "LATER" ? "hour" : "tomorrow"]) }
-                WidgetCenter.shared.reloadAllTimelines()
-            case "HABIT_DONE":
-                if let habitId { await self.habit(habitId, "/log", ["value": 1]) }
-            case "HABIT_VALUE":
-                // „6.900 Schritte“ is fine too: only the number counts, the server reads 6.900, 6900 and 82,4
-                let number = typed.filter { "0123456789.,".contains($0) }
-                if let habitId {
-                    if number.isEmpty { await self.habitFailed(habitId) } else { await self.habit(habitId, "/log", ["value": number]) }
+            defer { completionHandler() }
+            do {
+                switch action {
+                case "DONE":
+                    try await API.request("/tasks/\(taskId)/complete", method: "POST")
+                case "LATER", "TOMORROW":
+                    try await API.request("/native/snooze", method: "POST", body: ["task_id": taskId, "until": action == "LATER" ? "hour" : "tomorrow"])
+                case "HABIT_DONE":
+                    try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": 1])
+                case "HABIT_VALUE":
+                    // „6.900 Schritte“ is fine too: only the number counts, the server reads 6.900, 6900 and 82,4
+                    let number = typed.filter { "0123456789.,".contains($0) }
+                    if number.isEmpty { throw APIError(status: 0, message: "Bitte eine Zahl eintragen.") }
+                    try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": number])
+                case "HABIT_LATER":
+                    try await API.request("/habits/\(habitId)/snooze", method: "POST", body: [:])
+                case "HABIT_START":
+                    try await API.request("/focus", method: "POST", body: ["action": "start", "habit_id": habitId])
+                case UNNotificationDefaultActionIdentifier:
+                    let path = info["path"] as? String ?? "/"
+                    await MainActor.run { WebModel.shared.open(path: path) }
+                    return
+                default:
+                    return
                 }
-            case "HABIT_LATER":
-                if let habitId { await self.habit(habitId, "/snooze", [:]) }
-            case "HABIT_START":
-                if let habitId {
-                    do { try await API.request("/focus", method: "POST", body: ["action": "start", "habit_id": habitId]) } catch { await self.habitFailed(habitId) }
-                }
-            case UNNotificationDefaultActionIdentifier:
-                await MainActor.run { WebModel.shared.open(path: path) }
-            default:
-                break
+                WidgetCenter.shared.reloadAllTimelines()
+            } catch {
+                await self.failed(content, error)
             }
-            completionHandler()
         }
     }
 
-    private func habit(_ id: String, _ what: String, _ body: [String: Any]) async {
-        do { try await API.request("/habits/\(id)\(what)", method: "POST", body: body) } catch { await habitFailed(id) }
-        WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
-        WidgetCenter.shared.reloadTimelines(ofKind: "NTDToday")
-    }
-
-    /// Nothing may get lost silently: say so and lead to the entry in the app.
-    private func habitFailed(_ id: String) async {
+    /// Nothing may get lost silently: the reminder comes back with its buttons and says why.
+    private func failed(_ old: UNNotificationContent, _ error: Error) async {
         let content = UNMutableNotificationContent()
-        content.title = "Habit nicht gespeichert"
-        content.body = "Tippe hier, um es in der App einzutragen."
+        content.title = "Nicht gespeichert"
+        content.subtitle = old.title
+        content.body = error is APIError ? error.localizedDescription : "Keine Verbindung. Bitte nochmal versuchen."
         content.sound = .default
-        content.userInfo = ["path": "/#/habits/\(id)", "habit_id": id]
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "habit-failed-\(id)", content: content, trigger: nil))
+        content.userInfo = old.userInfo
+        content.categoryIdentifier = old.categoryIdentifier
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "failed-" + UUID().uuidString, content: content, trigger: nil))
     }
 }
 
-/// Tells the server how to reach this device (APNs token, Live Activity start token).
+/// Tells the server how to reach this device (APNs token, Live Activity start tokens).
 final class Registration {
     static let shared = Registration()
     private let queue = DispatchQueue(label: "ntd.registration")
-    private var apnsToken: String?
-    private var startToken: String?
-    private var taskToken: String?
+    private var tokens: [String: String] = [:]
+    private var waiting: DispatchWorkItem?
+    private var sentAt = Date.distantPast
 
-    func update(apnsToken token: String) {
-        queue.sync { apnsToken = token }
-        sync()
-    }
-
-    func update(startToken token: String) {
-        queue.sync { startToken = token }
-        sync()
-    }
-
-    func update(taskToken token: String) {
-        queue.sync { taskToken = token }
-        sync()
-    }
-
-    func sync() {
-        guard API.token != nil else { return }
-        var body: [String: Any] = [
-            "name": UIDevice.current.name,
-            "model": UIDevice.current.model,
-            "app_version": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")",
-            "live_activities": ActivityAuthorizationInfo().areActivitiesEnabled,
-        ]
-        queue.sync {
-            if let apnsToken { body["apns_token"] = apnsToken }
-            if let startToken { body["la_start_token"] = startToken }
-            if let taskToken { body["la_task_token"] = taskToken }
+    /// `key` as in register() in src/native.js: apns_token, la_start_token, la_task_token.
+    func update(_ key: String, _ token: String) {
+        queue.async {
+            guard self.tokens[key] != token else { return }
+            self.tokens[key] = token
+            self.schedule()
         }
+    }
+
+    /// At every start and when the app is opened, at most once an hour; `now`: right after signing in.
+    func sync(now: Bool = false) {
+        queue.async {
+            if now || Date().timeIntervalSince(self.sentAt) > 3600 { self.schedule() }
+        }
+    }
+
+    /// At launch the tokens arrive one after another: one message for all of them.
+    private func schedule() {
+        waiting?.cancel()
+        let item = DispatchWorkItem { self.send() }
+        waiting = item
+        queue.asyncAfter(deadline: .now() + 0.7, execute: item)
+    }
+
+    private func send() {
+        guard API.token != nil else { return }
+        let info = Bundle.main.infoDictionary ?? [:]
+        var body: [String: Any] = tokens
+        body["name"] = UIDevice.current.name
+        body["model"] = UIDevice.current.model
+        body["app_version"] = "\(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))"
+        body["live_activities"] = ActivityAuthorizationInfo().areActivitiesEnabled
         #if DEBUG
         body["apns_env"] = "sandbox"
         #else
         body["apns_env"] = "production"
         #endif
-        Task { try? await API.request("/native/register", method: "POST", body: body) }
+        sentAt = Date()
+        let message = body
+        Task {
+            do {
+                try await API.request("/native/register", method: "POST", body: message)
+            } catch {
+                self.queue.async { self.sentAt = .distantPast } // the next time the app is opened
+            }
+        }
     }
 }
 
@@ -173,63 +183,35 @@ final class LiveActivityManager {
         if running { lock.unlock(); return }
         running = true
         lock.unlock()
-        Task {
-            for await data in Activity<FocusAttributes>.pushToStartTokenUpdates {
-                Registration.shared.update(startToken: data.hexString)
-            }
-        }
-        Task {
-            for await activity in Activity<FocusAttributes>.activityUpdates {
-                self.observe(activity)
-            }
-        }
-        for activity in Activity<FocusAttributes>.activities { observe(activity) }
-        // task pinned to the lock screen
-        Task {
-            for await data in Activity<TaskAttributes>.pushToStartTokenUpdates {
-                Registration.shared.update(taskToken: data.hexString)
-            }
-        }
-        Task {
-            for await activity in Activity<TaskAttributes>.activityUpdates {
-                self.observeTask(activity)
-            }
-        }
-        for activity in Activity<TaskAttributes>.activities { observeTask(activity) }
+        watch(Activity<FocusAttributes>.self, token: "la_start_token") { $0.sessionId }
+        watch(Activity<TaskAttributes>.self, token: "la_task_token") { "task:" + $0.pinId } // pinned to the lock screen
     }
 
-    private func observeTask(_ activity: Activity<TaskAttributes>) {
+    /// Those started from now on (also by push) and those already there. `session`: the server's name for one.
+    private func watch<A: ActivityAttributes>(_ type: Activity<A>.Type, token key: String, session: @escaping (A) -> String) {
+        Task {
+            for await data in type.pushToStartTokenUpdates { Registration.shared.update(key, data.hexString) }
+        }
+        Task {
+            for await activity in type.activityUpdates { self.observe(activity, session(activity.attributes)) }
+        }
+        for activity in type.activities { observe(activity, session(activity.attributes)) }
+    }
+
+    private func observe<A: ActivityAttributes>(_ activity: Activity<A>, _ session: String) {
         lock.lock()
         let isNew = observed.insert(activity.id).inserted
         lock.unlock()
         guard isNew else { return }
-        let sid = "task:" + activity.attributes.pinId
         Task {
             for await token in activity.pushTokenUpdates {
-                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "push_token": token.hexString])
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": session, "push_token": token.hexString])
             }
         }
         Task {
             for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "ended": true])
-            }
-        }
-    }
-
-    private func observe(_ activity: Activity<FocusAttributes>) {
-        lock.lock()
-        let isNew = observed.insert(activity.id).inserted
-        lock.unlock()
-        guard isNew else { return }
-        let sid = activity.attributes.sessionId
-        Task {
-            for await token in activity.pushTokenUpdates {
-                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "push_token": token.hexString])
-            }
-        }
-        Task {
-            for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-                try? await API.request("/native/activity", method: "POST", body: ["session_id": sid, "ended": true])
+                try? await API.request("/native/activity", method: "POST", body: ["session_id": session, "ended": true])
+                return // the second of the two says nothing new
             }
         }
     }

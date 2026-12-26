@@ -48,6 +48,7 @@ struct LiveTaskDoneIntent: LiveActivityIntent {
             s.left = left
             await activity.end(ActivityContent(state: s, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(3)))
         }
+        Widgets.reload(Widgets.today, Widgets.plan, Widgets.focus)
         return .result()
     }
 

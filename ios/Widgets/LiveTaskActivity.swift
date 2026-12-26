@@ -141,7 +141,7 @@ struct LiveTaskActivity: Widget {
             LiveTaskLockScreenView(taskId: context.attributes.taskId, state: context.state)
                 .activityBackgroundTint(Color(hex: 0x1c1c1e))
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(URL(string: "ntd://task/\(context.attributes.taskId)"))
+                .widgetURL(AppLink.task(context.attributes.taskId))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Art("lockpin", 30).padding(.leading, 4) }
@@ -158,7 +158,7 @@ struct LiveTaskActivity: Widget {
             } minimal: {
                 Art("lockpin", 21)
             }
-            .widgetURL(URL(string: "ntd://task/\(context.attributes.taskId)"))
+            .widgetURL(AppLink.task(context.attributes.taskId))
             .keylineTint(violet)
         }
     }

@@ -26,6 +26,10 @@ struct Look: DynamicProperty {
     var block: Color { flat ? .white.opacity(0.16) : dark ? Color(hex: 0x45454a) : Color(hex: 0xe9e9ee) } // task on a card
     var track: Color { .primary.opacity(0.14) }
 
+    /// An event in its calendar colour and the text on it.
+    func fill(_ e: WidgetEvent) -> Color { flat ? .white.opacity(0.24) : Color(css: e.color) }
+    func ink(_ e: WidgetEvent) -> Color { !flat && e.dark_ink ? Color(hex: 0x1b1b1f) : .white }
+
     static let green = Color(hex: 0x30d158)
     static let red = Color(hex: 0xff4b42)
     static let blue = Color(hex: 0x3f82f5)
@@ -68,6 +72,74 @@ struct Art: View {
         } else {
             image.scaledToFit()
         }
+    }
+}
+
+/// Progress from the top, clockwise.
+struct Ring: View {
+    let share: Double // 0…1
+    var color: Color
+    var width: CGFloat
+    var track = Color.primary.opacity(0.14)
+
+    var body: some View {
+        ZStack {
+            Circle().inset(by: width / 2).stroke(track, lineWidth: width)
+            Circle().inset(by: width / 2)
+                .trim(from: 0, to: share)
+                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+    }
+}
+
+/// Small tick at the corner of a habit that is done.
+struct TickBadge: View {
+    let color: Color
+    var size: CGFloat
+    var onPage = false // directly on the background, not on a card
+    var look = Look()
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: size / 2, weight: .heavy))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(look.flat ? Color.white.opacity(0.3) : color, in: Circle())
+            .overlay(Circle().inset(by: -1).stroke(look.flat ? Color.clear : onPage ? look.page : look.card, lineWidth: 2))
+    }
+}
+
+/// One line and what goes with it, where there is nothing to list.
+struct Notice: View {
+    let title: String
+    var sub: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            if let sub { Text(sub).font(.system(size: 12)).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Lock screen circle without data: no connection yet or not signed in.
+struct NoData: View {
+    let signedIn: Bool
+    var body: some View {
+        Image(systemName: signedIn ? "wifi.slash" : "person.crop.circle.badge.questionmark")
+            .font(.system(size: 20, weight: .semibold))
+            .accessibilityLabel(signedIn ? "Keine Verbindung" : "In der App anmelden")
+    }
+}
+
+/// iOS draws both states in advance, so the tick shows at once and the server follows.
+struct FaceToggle<Content: View>: ToggleStyle {
+    @ViewBuilder let content: (Bool) -> Content
+
+    func makeBody(configuration: Configuration) -> some View {
+        content(configuration.isOn).contentShape(Rectangle())
     }
 }
 
@@ -130,13 +202,11 @@ struct DayRing: View {
     var body: some View {
         let total = done + open
         ZStack {
-            Circle().inset(by: width / 2).stroke(Color.primary.opacity(mono ? 0.25 : 0.14), lineWidth: width)
-            Circle().inset(by: width / 2)
-                .trim(from: 0, to: total > 0 ? Double(done) / Double(total) : 0)
-                .stroke(mono ? Color.primary : Look.green, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+            Ring(share: total > 0 ? Double(done) / Double(total) : 0, color: mono ? Color.primary : Look.green, width: width,
+                 track: Color.primary.opacity(mono ? 0.25 : 0.14))
             VStack(spacing: -1) {
                 Text("\(open)").font(.system(size: font, weight: .bold)).monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
+                    .invalidatableContent() // pulses until the server has answered a tap
                 if let label { Text(label).font(.system(size: font * 0.52, weight: .medium)).foregroundStyle(mono ? Color.primary : Color.secondary) }
             }
             .padding(.horizontal, width + 1)
@@ -190,18 +260,17 @@ struct EventBlock: View {
     var look = Look()
 
     var body: some View {
-        let ink: Color = look.flat ? .white : event.dark_ink ? Color(hex: 0x1b1b1f) : .white
         VStack(alignment: .leading, spacing: 0) {
             Text(event.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(lines)
             if showTime, let s = event.start, let e = event.end {
                 Text("\(s)–\(e)").font(.system(size: 11)).monospacedDigit().opacity(0.85).lineLimit(1)
             }
         }
-        .foregroundStyle(ink)
+        .foregroundStyle(look.ink(event))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
         .padding(.vertical, 4.5)
-        .card(look.flat ? .white.opacity(0.24) : Color(css: event.color), radius: 9)
+        .card(look.fill(event), radius: 9)
     }
 }
 
@@ -228,7 +297,7 @@ struct TaskLine: View {
         HStack(spacing: 6) {
             MovedMark(task: task)
             TickButton(task: task, size: size)
-            Link(destination: URL(string: "ntd://task/\(task.id)")!) {
+            Link(destination: AppLink.task(task.id)) {
                 HStack(spacing: 6) {
                     Text(task.title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
                     Spacer(minLength: 0)
@@ -258,13 +327,9 @@ struct TickButton: View {
     var size: CGFloat = 17
 
     var body: some View {
-        Button(intent: CompleteTaskIntent(taskId: task.id)) {
-            PrioBox(priority: task.priority, size: size)
-                .padding(2)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(task.title) erledigen")
+        Toggle(isOn: false, intent: CompleteTaskIntent(taskId: task.id)) { Text(task.title) }
+            .toggleStyle(FaceToggle { on in PrioBox(priority: task.priority, size: size, done: on).padding(2) })
+            .accessibilityLabel("\(task.title) erledigen")
     }
 }
 

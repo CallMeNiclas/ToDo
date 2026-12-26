@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import WidgetKit
 
 /// Shared by the app and the widget extension: server address, sign-in token, API calls.
 enum NTD {
@@ -16,6 +17,15 @@ enum NTD {
 
     static func url(_ path: String) -> URL {
         URL(string: path, relativeTo: base)!.absoluteURL
+    }
+}
+
+/// Names of the widgets, for reloading only those that show the change.
+enum Widgets {
+    static let today = "NTDToday", plan = "NTDPlan", habits = "NTDHabits", focus = "NTDFocus"
+
+    static func reload(_ kinds: String...) {
+        for kind in kinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
     }
 }
 

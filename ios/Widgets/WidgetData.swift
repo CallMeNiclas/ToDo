@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import WidgetKit
 
 // MARK: data (GET /api/native/widget, see widgetData() in src/native.js)
 
@@ -84,10 +85,36 @@ enum WidgetStore {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: "widget") }
     }
 
-    /// Ticked in the widget, not yet confirmed by a fresh fetch.
-    static var pendingDone: Set<String> {
-        get { Set(defaults.stringArray(forKey: "pendingDone") ?? []) }
-        set { defaults.set(Array(newValue), forKey: "pendingDone") }
+    /// Ticked in a widget, the server has not answered yet: id → time of the tap. Not shown meanwhile.
+    private static var pending: [String: Double] {
+        get { (defaults.dictionary(forKey: "pending") as? [String: Double] ?? [:]).filter { $0.value > Date().timeIntervalSince1970 - 60 } }
+        set { defaults.set(newValue, forKey: "pending") }
+    }
+
+    static func ticked(_ id: String) { pending[id] = Date().timeIntervalSince1970 }
+
+    /// The server has answered. Done: gone from the saved copy too, in case the next fetch fails.
+    static func settled(_ id: String, done: Bool) {
+        pending[id] = nil
+        guard done, var saved = load(), let i = saved.tasks.firstIndex(where: { $0.id == id }) else { return }
+        saved.tasks.remove(at: i)
+        saved.open = max(0, saved.open - 1)
+        saved.done += 1
+        save(saved)
+    }
+
+    /// All widgets reload at the same time and share one answer of the server.
+    private actor Loader {
+        static let shared = Loader()
+        private var running: Task<WidgetData, Error>?
+
+        func load() async throws -> WidgetData {
+            if let running { return try await running.value }
+            let task = Task { try JSONDecoder().decode(WidgetData.self, from: try await API.request("/native/widget")) }
+            running = task
+            defer { running = nil }
+            return try await task.value
+        }
     }
 
     static func fetch() async -> (WidgetData?, Bool) {
@@ -95,18 +122,12 @@ enum WidgetStore {
         return (sample, true)
         #else
         guard API.token != nil else { return (nil, false) }
-        do {
-            let raw = try await API.request("/native/widget")
-            var value = try JSONDecoder().decode(WidgetData.self, from: raw)
-            pendingDone = pendingDone.intersection(value.tasks.map(\.id))
-            save(value)
-            value.tasks.removeAll { pendingDone.contains($0.id) }
-            return (value, true)
-        } catch {
-            guard var cached = load() else { return (nil, true) }
-            cached.tasks.removeAll { pendingDone.contains($0.id) }
-            return (cached, true)
-        }
+        let fresh = try? await Loader.shared.load()
+        if let fresh { save(fresh) }
+        guard var value = fresh ?? load() else { return (nil, true) }
+        let hidden = pending
+        value.tasks.removeAll { hidden[$0.id] != nil }
+        return (value, true)
         #endif
     }
 
@@ -156,15 +177,27 @@ struct CompleteTaskIntent: AppIntent {
     init(taskId: String) { self.taskId = taskId }
 
     func perform() async throws -> some IntentResult {
-        WidgetStore.pendingDone.insert(taskId)
+        WidgetStore.ticked(taskId)
+        defer { Widgets.reload(Widgets.today, Widgets.plan, Widgets.focus) } // the others too; after an error back to the real state
         do {
             try await API.request("/tasks/\(taskId)/complete", method: "POST")
+            WidgetStore.settled(taskId, done: true)
         } catch {
-            WidgetStore.pendingDone.remove(taskId)
+            WidgetStore.settled(taskId, done: false)
             throw error
         }
         return .result()
     }
+}
+
+/// Where a tap leads (WebModel.handle in ios/NTD/WebView.swift).
+enum AppLink {
+    static let today = URL(string: "ntd://today")!
+    static let focus = URL(string: "ntd://focus")!
+    static let habits = URL(string: "ntd://open?path=%2F%23%2Fhabits")!
+    static func task(_ id: String) -> URL { URL(string: "ntd://task/\(id)") ?? today }
+    /// Opens the field for the number of a habit.
+    static func entry(_ id: String) -> URL { URL(string: "ntd://open?path=%2F%23%2Fhabits%2F%2B\(id)") ?? habits }
 }
 
 // MARK: time of day

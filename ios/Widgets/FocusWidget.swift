@@ -61,22 +61,27 @@ struct FocusProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (FocusEntry) -> Void) {
-        completion(placeholder(in: context))
+        guard !context.isPreview, let saved = WidgetStore.load() else { return completion(placeholder(in: context)) }
+        completion(entry(saved, Date()))
+    }
+
+    private func entry(_ data: WidgetData?, _ now: Date) -> FocusEntry {
+        var state = data?.focusState
+        if let s = state, s.running, s.endDate <= now { state = s.finished }
+        return FocusEntry(
+            date: now, state: state, every: max(1, data?.every ?? 4), focusMin: data?.focus_min ?? 25,
+            today: data?.focus_today ?? FocusToday(seconds: 0, rounds: 0),
+            suggestion: data?.tasks.first(where: { $0.top == true }) ?? data?.tasks.first)
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FocusEntry>) -> Void) {
         Task {
             let (data, _) = await WidgetStore.fetch()
             let now = Date()
-            var state = data?.focusState
-            if let s = state, s.running, s.endDate <= now { state = s.finished }
-            let first = FocusEntry(
-                date: now, state: state, every: max(1, data?.every ?? 4), focusMin: data?.focus_min ?? 25,
-                today: data?.focus_today ?? FocusToday(seconds: 0, rounds: 0),
-                suggestion: data?.tasks.first(where: { $0.top == true }) ?? data?.tasks.first)
+            let first = entry(data, now)
             var entries = [first]
             var reload = now.addingTimeInterval(30 * 60)
-            if let s = state, s.running {
+            if let s = first.state, s.running {
                 // The countdown text runs by itself; the ring moves in steps (about 60 per phase).
                 let end = s.endDate
                 let step = max(30, end.timeIntervalSince(now) / 60)
@@ -270,7 +275,7 @@ struct FocusWidgetView: View {
             default: small
             }
         }
-        .widgetURL(URL(string: "ntd://focus"))
+        .widgetURL(AppLink.focus)
     }
 
     private var isBreak: Bool { entry.state.map { !$0.isWork } ?? false }
@@ -295,7 +300,7 @@ struct FocusWidgetView: View {
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(FW.dim).lineLimit(1)
+        Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(FW.dim).lineLimit(1).invalidatableContent()
     }
 
     private func time(_ s: FocusAttributes.ContentState, size: CGFloat, width: CGFloat) -> some View {
@@ -307,6 +312,7 @@ struct FocusWidgetView: View {
             .minimumScaleFactor(0.6)
             .foregroundStyle(s.status == "paused" ? Color.white.opacity(0.6) : Color.white)
             .frame(width: width)
+            .invalidatableContent() // pulses until the server has answered a tap
     }
 
     private func done(_ s: FocusAttributes.ContentState, size: CGFloat) -> some View {
@@ -492,8 +498,8 @@ struct FocusWidgetView: View {
             HStack(spacing: 8) {
                 PillButton(intent: FocusActionIntent(action: "start", taskId: entry.suggestion?.id),
                            icon: "play.fill", title: "\(entry.focusMin) Min.")
-                if entry.suggestion != nil, let url = URL(string: "ntd://focus") {
-                    Link(destination: url) {
+                if entry.suggestion != nil {
+                    Link(destination: AppLink.focus) {
                         Art("clip", 18).frame(width: 34, height: 34).background(Color(hex: 0x3a3a3c).opacity(look.flat ? 0.2 : 1), in: Circle())
                     }
                 }
@@ -574,7 +580,7 @@ struct FocusWidget: Widget {
     }
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "NTDFocus", provider: FocusProvider()) { entry in
+        StaticConfiguration(kind: Widgets.focus, provider: FocusProvider()) { entry in
             Root(entry: entry)
                 .containerBackground(for: .widget) {
                     FocusWidgetBackground(isBreak: entry.state.map { !$0.isWork } ?? false)

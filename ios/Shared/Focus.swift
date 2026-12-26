@@ -1,7 +1,6 @@
 import ActivityKit
 import AppIntents
 import Foundation
-import WidgetKit
 
 /// Live Activity for the focus timer. The server starts, updates and ends it via push
 /// (field names must match src/native.js → laContent()).
@@ -64,8 +63,7 @@ enum FocusSync {
             if let title = response["task_title"] as? String { next.task = title }
             await activity.update(ActivityContent(state: next, staleDate: nil))
         }
-        WidgetCenter.shared.reloadTimelines(ofKind: "NTDFocus")
-        WidgetCenter.shared.reloadTimelines(ofKind: "NTDHabits")
+        Widgets.reload(Widgets.focus, Widgets.habits)
     }
 }
 
@@ -91,7 +89,8 @@ struct FocusActionIntent: LiveActivityIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        if taskId == nil && habitId == nil { await Self.optimistic(action) } // with a task or habit a new round starts: wait for the server
+        // with a task or habit a new round starts: wait for the server
+        let before = await (taskId == nil && habitId == nil ? Self.optimistic(action) : [])
         var body: [String: Any] = ["action": action]
         if let taskId, !taskId.isEmpty { body["task_id"] = taskId }
         if let habitId { body["habit_id"] = habitId }
@@ -99,20 +98,27 @@ struct FocusActionIntent: LiveActivityIntent {
             let response = try await API.json("/focus", method: "POST", body: body)
             await FocusSync.apply(response)
         } catch {
-            // no network / server error: undo the optimistic change with the real state
-            if let r = try? await API.json("/focus") { await FocusSync.apply(r) }
+            // the server refused: show its real state. No network: back to what was there before the tap
+            if let r = try? await API.json("/focus") {
+                await FocusSync.apply(r)
+            } else {
+                for (activity, content) in before { await activity.update(content) }
+            }
             throw error
         }
         return .result()
     }
 
     /// Shows the result of the tap right away; the server answer (and its push) confirm it a moment later.
-    static func optimistic(_ action: String) async {
+    /// Returns what was there before.
+    static func optimistic(_ action: String) async -> [(Activity<FocusAttributes>, ActivityContent<FocusAttributes.ContentState>)] {
         let now = Date().timeIntervalSince1970
+        var before: [(Activity<FocusAttributes>, ActivityContent<FocusAttributes.ContentState>)] = []
         for activity in Activity<FocusAttributes>.activities {
-            var s = activity.content.state
+            let old = activity.content
+            var s = old.state
             switch action {
-            case "pause":
+            case "pause", "stop": // stop: the clock stands still at once, the server's answer removes it
                 guard s.status == "running" else { continue }
                 s.remaining = max(0, Int((s.endsAt - now).rounded(.up)))
                 s.status = "paused"
@@ -121,14 +127,13 @@ struct FocusActionIntent: LiveActivityIntent {
                 guard s.status != "running" else { continue }
                 s.endsAt = now + Double(s.remaining)
                 s.status = "running"
-            case "stop":
-                await activity.end(nil, dismissalPolicy: .immediate)
-                continue
             default:
                 continue // skip: the next phase depends on the settings – wait for the server
             }
             let stale = s.status == "running" ? Date(timeIntervalSince1970: s.endsAt + 120) : nil
+            before.append((activity, old))
             await activity.update(ActivityContent(state: s, staleDate: stale))
         }
+        return before
     }
 }
