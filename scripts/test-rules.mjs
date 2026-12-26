@@ -1,11 +1,11 @@
-// Rules around tasks: Top 2, Jederzeit, and what Claude may do (connector tools). In-memory database, no server needed.
+// Rules around tasks: Daily Missions, Jederzeit, and what Claude may do (connector tools). In-memory database, no server needed.
 import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { testEnv } from './lib/db.mjs';
 import { callTool } from '../src/mcp.js';
 import * as T from '../src/tasks.js';
 import { widgetData } from '../src/native.js';
-import { topTasks, isAnytime, movedMark, endTime, timeSpan } from '../public/js/rules.js';
+import { topTasks, missionDay, missionOk, isAnytime, movedMark, endTime, timeSpan } from '../public/js/rules.js';
 
 const at = (iso) => mock.timers.setTime(Date.parse(iso));
 mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T08:00:00Z') });
@@ -16,15 +16,64 @@ let n = 0;
 const ok = (name) => { n++; console.log('✓', name); };
 
 {
-  const d = '2026-12-24', t = (id, x) => ({ id, priority: 4, labels: [], ...x }), ids = (l) => topTasks(l, d).map((x) => x.id).join();
-  const p1 = t('p1', { priority: 1, due_date: d, due_time: '15:00' }), early = t('early', { priority: 1, due_date: d, due_time: '09:00' }), late = t('late', { priority: 1, due_date: '2026-12-22' });
-  const dl = t('dl', { deadline: d }), over = t('over', { deadline: '2026-12-20' });
-  assert.equal(ids([p1, early, late]), 'late,early');
-  assert.equal(ids([p1, dl, early, over]), 'over,dl');
-  assert.equal(ids([p1, dl]), 'dl,p1');
-  // not in: P2, a deadline tomorrow, P1 without a date or planned for later, done, checklist items
-  assert.equal(ids([t('a', { priority: 2, due_date: d }), t('b', { deadline: '2026-12-25', due_date: d }), t('c', { priority: 1 }), t('e', { priority: 1, due_date: '2026-12-25' }), t('f', { priority: 1, due_date: d, completed_at: 'x' }), t('g', { priority: 1, due_date: d, parent_id: 'p1' })]), '');
-  ok('Top 2: fällige Deadlines, dann P1 von heute');
+  const d = '2026-12-24', day = (x) => missionDay(x, d), okay = (x) => missionOk({ priority: 4, ...x }, day(x));
+  assert.deepEqual([{}, { due_date: '2026-12-20' }, { due_date: '2026-12-28' }, { deadline: '2026-12-30' }, { due_date: '2026-12-28', deadline: d }, { due_date: '2026-12-28', deadline: '2026-12-30' }].map(day), [d, d, '2026-12-28', '2026-12-30', d, '2026-12-28']);
+  // P1, or a deadline on that day (or over); not P2, not a deadline later on
+  assert.deepEqual([{ priority: 1, due_date: d }, { priority: 2, due_date: d }, { deadline: d }, { deadline: '2026-12-20' }, { due_date: d, deadline: '2026-12-25' }, { due_date: '2026-12-28', deadline: '2026-12-28' }].map(okay), [true, false, true, true, false, true]);
+  const t = (id, x) => ({ id, mission: d, ...x });
+  assert.deepEqual(topTasks([t('a', { due_time: '15:00' }), t('b', { mission: '2026-12-25' }), t('c', { due_time: '09:00' }), t('e', { completed_at: 'x' }), t('f', { mission: '2026-12-23' })], d).map((x) => x.id), ['c', 'a']);
+  ok('Daily Missions: welcher Tag, wann erlaubt, was heute gilt');
+}
+{
+  const d = '2026-12-24', mo = '2026-12-28', add = (x) => T.createTask(env, x), get = (id) => T.getTask(env, id), set = (id, x) => T.updateTask(env, id, x);
+  const a = await add({ title: 'A', priority: 1, due_date: d }), b = await add({ title: 'B', priority: 2, due_date: d }), c = await add({ title: 'C', deadline: d }), e = await add({ title: 'E' });
+  assert.equal((await set(a.id, { mission: true })).mission, d);
+  let x = await set(b.id, { mission: true });
+  assert.deepEqual([x.mission, x.priority], [d, 1], 'P2 wird P1'); assert.match(x.note, /P1/);
+  await fails(set(c.id, { mission: true }), /Für heute gibt es schon 2 Daily Missions \(„A“ und „B“\)/);
+  await fails(add({ title: 'zu viel', mission: true }), /schon 2/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE title = 'zu viel'").get().n, 0);
+  assert.deepEqual((await widgetData(env)).tasks.slice(0, 3).map((t) => [t.title, t.top]), [['A', true], ['B', true], ['C', false]], 'Widget: erst Missions, dann fällige Deadlines');
+  // moves along, ends when the rules no longer hold
+  assert.equal((await set(a.id, { due_date: mo })).mission, mo, 'zieht mit um');
+  assert.equal((await set(c.id, { mission: true })).priority, 4, 'Deadline heute bleibt P4');
+  x = await set(b.id, { priority: 2 }); assert.equal(x.mission, null); assert.match(x.note, /Priorität Hoch oder Deadline/);
+  x = await set(c.id, { deadline: '2026-12-30' }); assert.deepEqual([x.mission, x.note], ['2026-12-30', undefined], 'Deadline-Aufgabe zieht mit der Deadline um');
+  x = await set(c.id, { due_date: mo }); assert.equal(x.mission, null, 'geplant vor der Deadline und nicht P1');
+  // without a date: today
+  x = await set(e.id, { mission: true }); assert.deepEqual([x.due_date, x.mission, x.priority], [d, d, 1]);
+  x = await set(e.id, { due_date: null }); assert.deepEqual([x.mission, !!x.note], [null, true]);
+  // a full day takes no third one, not even by moving
+  await set(b.id, { due_date: mo, mission: true }); await set(e.id, { due_date: d, mission: true });
+  x = await set(e.id, { due_date: mo }); assert.deepEqual([x.due_date, x.mission], [mo, null]); assert.match(x.note, /gibt es schon 2/);
+  // done ones count, undo brings them back
+  await T.completeTask(env, a.id);
+  await fails(set(e.id, { mission: true }), /„A“, geschafft/);
+  assert.deepEqual((await T.listMissions(env, mo)).map((m) => [m.title, m.done]), [['A', true], ['B', false]]);
+  await T.uncompleteTask(env, a.id); assert.deepEqual((await T.listMissions(env, mo)).map((m) => m.done), [false, false]);
+  await set(a.id, { mission: false }); assert.equal((await get(a.id)).mission, null);
+  // recurring: only this time
+  const r = await add({ title: 'R', priority: 1, due_date: d, recurrence: { freq: 'day' }, mission: true });
+  await T.completeTask(env, r.id); x = await get(r.id); assert.deepEqual([x.due_date, x.mission], ['2026-12-25', null]);
+  assert.deepEqual(await T.listMissions(env, d), [{ id: r.id, title: 'R', day: d, done: true }]);
+  x = await T.uncompleteTask(env, r.id, { due_date: d }); assert.deepEqual([x.due_date, x.mission, (await T.listMissions(env, d)).length], [d, d, 1]);
+  // over: an open mission of yesterday is no mission any more and can be set again
+  at('2026-12-25T08:00:00Z'); assert.equal(topTasks(await T.listOpenTasks(env), '2026-12-25').length, 0);
+  await set(r.id, { title: 'R2' }); assert.equal((await get(r.id)).mission, d); assert.equal((await set(r.id, { mission: true })).mission, '2026-12-25'); at('2026-12-24T08:00:00Z');
+  await fails(add({ title: 'Punkt', parent_id: a.id, mission: true }), /Checklistenpunkt/);
+  ok('Daily Missions: höchstens 2, P2 wird P1, Umzug, erledigt, wiederkehrend');
+
+  const w = await claude('get_week', { from_date: '2026-12-30' });
+  assert.deepEqual([w.from, w.to, w.days.length, w.days[0].weekday, w.days[0].daily_missions.map((m) => m.title), w.days[0].free_slots, w.days[0].suitable.map((t) => t.title).sort(), w.days[0].other_tasks.map((t) => t.title)], [mo, '2027-01-03', 7, 'Montag', ['B'], 1, ['A', 'E'], ['C']]);
+  assert.equal((await claude('get_week')).from, '2026-12-21'); at('2026-12-27T17:00:00Z'); assert.equal((await claude('get_week')).from, mo, 'am Sonntag die nächste Woche'); at('2026-12-24T08:00:00Z');
+  const u = (await claude('update_tasks', { tasks: [{ id: a.id, daily_mission: true }, { id: e.id, daily_mission: true }] }));
+  assert.deepEqual([u.updated.map((t) => t.daily_mission), u.failures.length], [[mo], 1]); assert.match(u.failures[0].error, /schon 2/);
+  const n1 = (await claude('add_tasks', { tasks: [{ title: 'Neu', when: '2026-12-29', priority: 3, daily_mission: true }] })).created[0];
+  assert.deepEqual([n1.daily_mission, n1.priority, !!n1.note], ['2026-12-29', 1, true]);
+  assert.deepEqual((await claude('get_task_history', { id: a.id })).events.map((h) => [h.by, h.what, h.to]), [['Nic', 'Daily Mission für', d], ['Nic', 'verschoben', mo], ['Nic', 'keine Daily Mission mehr', null], ['Claude', 'Daily Mission für', mo]]);
+  assert.deepEqual((await claude('get_overview')).daily_missions_today, []);
+  db.exec('DELETE FROM tasks; DELETE FROM completions; DELETE FROM task_log');
+  ok('Claude: Woche fürs Briefing, Missions setzen, Historie');
 }
 {
   const a = (x) => isAnytime({ labels: [], project_id: 'x', ...x });
@@ -76,13 +125,15 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.deepEqual(await now(), [6, 2, 1], '… bis zur nächsten Verschiebung');
   for (let i = 8; i <= 11; i++) { at(day(i) + 'T10:00:00Z'); await move(i); }
   assert.deepEqual(await now(), [10, 1, 2], 'ab 10: P1 und Ausrufezeichen');
-  assert.deepEqual(topTasks(await T.listOpenTasks(env), day(11)).map((t) => t.title), ['Keller']);
-  assert.deepEqual((await widgetData(env)).tasks.filter((t) => t.top).map((t) => [t.title, t.moved]), [['Keller', 2]]);
+  assert.deepEqual((await widgetData(env)).tasks.filter((t) => t.id === id).map((t) => [t.title, t.moved, t.top]), [['Keller', 2, false]]);
+  await T.updateTask(env, id, { mission: true }); at(day(11) + 'T10:01:00Z'); await move(10); // „Rückgängig“ of the 10th move takes P1 back
+  assert.deepEqual([await now(), (await T.getTask(env, id)).mission], [[9, 2, 1], null], 'ohne P1 keine Mission'); at(day(11) + 'T10:20:00Z'); await move(11);
+  await env.DB.prepare("DELETE FROM task_log WHERE kind = 'mission'").run();
   const h = await claude('get_task_history', { id });
   assert.match(h.created_at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.deepEqual([h.created_by, h.postponed, h.events.length], ['Nic', 10, 13]);
   assert.deepEqual(h.events.slice(0, 2), [{ at: '2026-12-25 11:00', by: 'Nic', what: 'verschoben', from: day(0), to: day(1) }, { at: '2026-12-26 11:00', by: 'Claude', what: 'verschoben', from: day(1), to: day(2) }]);
-  assert.deepEqual(h.events.at(-1), { at: '2027-01-04 11:00', by: 'automatisch', what: 'Priorität geändert', from: 'P2', to: 'P1' });
+  assert.deepEqual(h.events.at(-1), { at: '2027-01-04 11:20', by: 'automatisch', what: 'Priorität geändert', from: 'P2', to: 'P1' });
   assert.deepEqual((await claude('find_tasks', { min_postponed: 5 })).tasks.map((t) => [t.title, t.postponed]), [['Keller', 10]]);
   ok('Verschieben: zählen, P2 ab 5, P1 ab 10, Historie');
 

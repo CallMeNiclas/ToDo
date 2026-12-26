@@ -6,7 +6,7 @@ import { art } from '../public/js/icons.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const NAMES = [...new Set(['pin', 'dayplan', 'target', 'focus', 'cup', 'lockpin', 'clip', ...HABIT_ICONS])];
+const NAMES = [...new Set(['mission', 'dayplan', 'target', 'focus', 'cup', 'lockpin', 'clip', ...HABIT_ICONS])];
 const PT = 40;
 const dir = new URL('../ios/Widgets/Assets.xcassets/', import.meta.url);
 const info = { author: 'xcode', version: 1 };

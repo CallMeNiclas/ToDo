@@ -1,8 +1,8 @@
 // NTD's – front end (Things 3 style). No build step, no dependencies.
 import { parseQuickAdd, fmtDuration, relDate, recurrenceLabel, addDays, isoWeekday } from './parse.js';
-import { topTasks, TOP_NAME, isAnytime, movedMark, MOVED_P1, MOVED_P2, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
+import { TOP_N, TOP_NAME, isAnytime, movedMark, MOVED_P1, MOVED_P2, HABIT_CATS as HAB_CATS, HABIT_MORE as HAB_MORE, HABIT_ICONS as HAB_ICONS } from './rules.js';
 import * as RULES from './rules.js';
-import { art, leaf } from './icons.js';
+import { art as drawArt, leaf } from './icons.js';
 import * as HABITS from './habits.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
@@ -72,6 +72,7 @@ Object.defineProperty(P, 'today', {
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
 const LISTS = { inbox: 'Inbox', overview: 'Overview', today: 'Heute', upcoming: 'Geplant', anytime: 'Jederzeit', logbook: 'Logbuch', stats: 'Statistik', habits: 'Habits', focus: 'Fokus' };
 /** Icon of a list, for the menu, page headers and search. Areas: `areaOpen` / `areaShut`. */
+const art = (n, today) => { try { return drawArt(n, today); } catch { return drawArt('pin', today); } }; // an old cached icons.js right after an update
 const li = (k) => (k === 'today' ? leaf(S.today) : art(k === 'stats' ? 'logbook' : k, S.today));
 function pie(color, done, total, size = 18) {
   const r = 7, c = 2 * Math.PI * r, pct = total ? done / total : 0;
@@ -133,10 +134,10 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, google: b.googleConnected, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
-    liveTasks: b.liveTasks || [], habits: b.habits || [], health: b.health || null,
+    liveTasks: b.liveTasks || [], habits: b.habits || [], health: b.health || null, missionsDone: b.missionsDone || [],
   });
   for (const q of queue) if (q.op === 'create' && !S.tasks.some((t) => t.id === q.id)) S.tasks.push(q.task);
-  for (const q of queue) if (q.op === 'complete') S.tasks = S.tasks.filter((t) => t.id !== q.id);
+  for (const q of queue) if (q.op === 'complete') { missionDone(byId(q.id)); S.tasks = S.tasks.filter((t) => t.id !== q.id); }
   for (const q of queue) if (q.op === 'habit' && habit(q.id)) setHabitDay(habit(q.id), q.day, q.value);
 }
 function markSynced(b) {
@@ -455,7 +456,7 @@ function renderSide() {
   };
   const item = (k, cnt, red) => `<a class="nav-item${act(k)}" href="#/${k}">${li(k)}<span class="name">${LISTS[k]}</span>${cnt ? `<span class="count${red ? ' red' : ''}">${cnt}</span>` : ''}</a>`;
   const projItem = (p, sub) => { const [d, tot] = progress(p.id); return `<a class="nav-item${sub ? ' sub' : ''}${act('project', p.id)}" href="#/project/${p.id}">${nic(p, d, tot)}<span class="name">${esc(p.name)}</span>${pcount(p.id) ? `<span class="count">${pcount(p.id)}</span>` : ''}</a>`; };
-  let html = `<div class="side-brand"><img src="/icons/icon-v4.svg" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
+  let html = `<div class="side-brand"><img src="/icons/logo-v5.png" alt="">NTD’s<a class="iconbtn brand-gear${r.name === 'settings' ? ' on' : ''}" href="#/settings" aria-label="Einstellungen">${ic('gear')}</a></div>
     <div class="nav-group">${item('inbox', c.inbox)}${item('overview')}</div>
     <div class="nav-group">${item('today', c.today, c.overdue)}${item('upcoming')}${item('anytime')}</div>
     <div class="nav-group">${item('habits', openHabits())}${item('logbook')}<a class="nav-item${act('focus')}" href="#/focus">${li('focus')}<span class="name">Fokus</span>${S.focus ? `<span class="count fcount${S.focus.phase === 'focus' ? '' : ' brk'}${S.focus.status === 'running' ? '' : ' idle'}" data-ftime>${clock(fLeft(S.focus))}</span>` : ''}</a></div>
@@ -528,14 +529,14 @@ function balanced(cards) {
 /** Days alternate between left and right. */
 const zigzag = (cards) => two(cards.map((html, i) => [html, i % 2]));
 function viewToday() {
-  const tops = topTasks(S.tasks, S.today);
-  const topIds = new Set(tops.map((t) => t.id));
+  const mis = missionsOn(S.today), tops = mis.open;
   const all = top().filter(keepIn(isToday));
-  const list = tagFiltered(all).filter((t) => !topIds.has(t.id));
+  const list = tagFiltered(all).filter((t) => !tops.includes(t));
   const day = sortTasks(list.filter((t) => !isEvening(t)));
   const eve = sortTasks(list.filter(isEvening));
   const timed = day.filter((t) => t.due_date === S.today && t.due_time);
-  const free = day.filter((t) => !timed.includes(t));
+  const due = (t) => (t.deadline && t.deadline <= S.today ? 0 : 1); // due deadlines first
+  const free = day.filter((t) => !timed.includes(t)).sort((a, b) => due(a) - due(b));
   const draw = (data) => {
     if (S.route.name !== 'today') return;
     const evs = S.tagFilter ? [] : eventsOn(data?.events, S.today);
@@ -545,13 +546,13 @@ function viewToday() {
     html += alldayHtml(evs.filter((e) => wholeDay(e, S.today)));
     html += tagBar(all);
     // two columns: tasks on the left, the plan on the right; without a plan the task cards share the space
-    const n = [tops, free].filter((x) => x.length).length;
+    const n = 1 + !!free.length;
     html += two([
       [habitTile(), 0],
-      [tops.length && secCard('pin', TOP_NAME, 'für heute', rows(tops, { inToday: true }), { cls: ' tops' }), 0],
+      [missionCard(mis), 0],
       [plan.length && secCard('dayplan', 'Tagesplan', [countText(plan.length - timed.length, 'Termin', 'Termine'), countText(timed.length, 'Aufgabe', 'Aufgaben')].filter(Boolean).join(' · '), planHtml(plan), { cls: ' plan' }), 1],
       [free.length && secCard('clip', 'Ohne Uhrzeit', free.length, rows(free, { inToday: true }) + addRow({ when: 'today' })), !plan.length && n > 1 ? 1 : 0],
-      [!day.length && !eve.length && !tops.length && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
+      [!day.length && !eve.length && !mis.n && emptyState('today', 'var(--red)', 'Nichts mehr für heute'), 0],
       [!free.length && addRow({ when: 'today' }), 0],
       [eve.length && secCard('moon', 'Heute Abend', eve.length, rows(eve, { inToday: true }) + addRow({ when: 'evening' })), !plan.length && n === 1 ? 1 : 0]]);
     page(html);
@@ -595,6 +596,88 @@ function planHtml(items, now = nowHM()) {
   }).join('');
 }
 
+// ---------------------------------------------------------------- Daily Missions: at most two a day, only P1 or a deadline that day (rules.js; the server checks: src/tasks.js)
+const isMission = (t) => !!RULES.isMission?.(t, S.today);
+const misWhen = (day) => (day === S.today ? 'heute' : day === addDays(S.today, 1) ? 'morgen' : fmtDate(day));
+const weekDays = (from) => [...Array(7)].map((_, i) => addDays(from, i));
+/** The missions of a day: open tasks and what is done already ({ id, title }). */
+function missionsOn(day) {
+  const open = top().filter((t) => t.mission === day).sort((a, b) => (a.due_time || '99').localeCompare(b.due_time || '99') || a.sort - b.sort);
+  const done = S.missionsDone.filter((m) => m.day === day);
+  return { open, done, n: open.length + done.length };
+}
+function missionDone(t) {
+  if (t?.mission && !S.missionsDone.some((m) => m.id === t.id && m.day === t.mission)) S.missionsDone = [...S.missionsDone, { id: t.id, title: t.title, day: t.mission, done: true }];
+}
+const doneRow = (m) => `<div class="task mdone"><span class="cb p1 checked"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></span><div class="tbody"><div class="tt">${esc(m.title)}</div></div></div>`;
+/** Block on top of „Heute“ with a button while there is room. */
+function missionCard({ open, done, n }) {
+  const add = n < TOP_N ? `<button class="mis-add" data-mpick="${S.today}">${ic('plus')}${n ? 'Zweite Daily Mission wählen' : 'Daily Mission wählen'}</button>` : '';
+  return secCard('mission', TOP_NAME, done.length ? `${done.length} von ${n} geschafft` : n ? 'für heute' : '', rows(open, { inToday: true, mission: true }) + done.map(doneRow).join('') + add, { cls: ' tops' });
+}
+/** Days with their missions, plus what `more(day)` adds. Folds to its heading (remembered per device). `inline(task)`: opens in place on a computer. */
+function weekCard(id, { title, note, days, head = '', none = 'frei', more = () => [], inline = () => false }) {
+  const shut = store.get('weekShut', []).includes(id);
+  const line = (t, d, mission) => (inline(t) && S.expanded === t.id && !isMobile() ? cardHtml(t) : rowHtml(t, { week: d, mission }));
+  const row = (d) => {
+    const { open, done, n } = missionsOn(d), past = d < S.today;
+    const list = [...done.map(doneRow), ...open.map((t) => line(t, d, true)), ...more(d).map((t) => line(t, d, false))].join('');
+    return `<div class="mw-d${d === S.today ? ' now' : past ? ' past' : ''}"><span class="leaf"><b>${WD[isoWeekday(d)].toUpperCase()}</b>${+d.slice(8, 10)}</span><div class="mw-l">${list || `<span class="mw-0">${past ? 'keine' : none}</span>`}</div>${!past && n < TOP_N ? `<button class="mw-add" data-mpick="${d}" aria-label="Daily Mission für ${misWhen(d)} wählen">${ic('plus')}</button>` : ''}</div>`;
+  };
+  return `<div class="sec crd mw${shut ? ' shut' : ''}"><button class="sec-h" data-weekfold="${id}" aria-expanded="${!shut}">${art('mission', S.today)}<span>${title}</span><span class="meta">${note}</span>${ic('down')}</button><div class="fold-b"><div>${head}${days.map(row).join('')}</div></div></div>`;
+}
+function foldWeek(btn) {
+  const id = btn.dataset.weekfold, list = store.get('weekShut', []), shut = !list.includes(id);
+  store.set('weekShut', shut ? [...list, id] : list.filter((x) => x !== id));
+  btn.closest('.mw').classList.toggle('shut', shut);
+  btn.setAttribute('aria-expanded', String(!shut));
+}
+/**
+ * Makes the task a mission of its day (without a date: of `day`). Says so before a task becomes P1 by that (`told`: it has been said),
+ * and lets one go when the day already has two. `redraw` = keep the open sheet, `back` = return to it after a question.
+ */
+async function missionOn(t, { day = RULES.missionDay(t, S.today), told = false, redraw, back } = {}) {
+  const { open, done, n } = missionsOn(day), full = n >= TOP_N, raise = !RULES.missionOk(t, day);
+  const save = async (out) => {
+    try {
+      if (out) await saveTask(out, { mission: false }, { silent: true });
+      await saveTask(t.id, { mission: true, ...(t.due_date || t.deadline ? {} : { due_date: day }) });
+      toast(`🚀 Daily Mission für ${misWhen(day)}${raise ? ' · jetzt Hoch (P1)' : ''}`);
+    } catch { /* saveTask said why */ }
+  };
+  if (!full && (!raise || told)) { if (!redraw) closePop(); await save(); return redraw?.(); }
+  const why = raise ? `<p>Die Aufgabe hat gerade ${t.priority === 4 ? 'keine Priorität' : `Priorität ${PRIO[t.priority]} (P${t.priority})`}. Du machst sie jetzt zu deiner Daily Mission für ${misWhen(day)}, dadurch wird sie automatisch <b>Hoch (P1)</b>.</p>` : '';
+  const swap = !full ? '' : `<p>Für ${misWhen(day)} gibt es schon ${TOP_N}, mehr gehen nicht.${open.length ? ' Welche soll raus?' : ''}</p>${done.map(doneRow).join('')}${open.map((x) => `<button class="pop-item" data-out="${x.id}"><span class="cb p${x.priority}"></span><span class="nm">${esc(x.title)}</span><span class="sub">tauschen</span></button>`).join('')}`;
+  const el = pop(`<div class="mis-h">${art('mission', S.today)}</div>${popHead(full ? `Schon ${TOP_N} Daily Missions` : 'Zur Daily Mission machen?', t)}<div class="mis-b">${why}${swap}</div>
+    <div class="ts-foot">${full ? '' : '<button class="btn blue" data-ok>Daily Mission setzen</button>'}<button class="btn" data-close>Abbrechen</button></div>`, { wide: true });
+  el.classList.add('mis');
+  el.addEventListener('click', async (e) => {
+    const out = e.target.closest('[data-out]')?.dataset.out;
+    if (!out && !e.target.closest('[data-ok], [data-close]')) return;
+    closePop();
+    if (!e.target.closest('[data-close]')) await save(out);
+    back?.();
+  });
+}
+/** Choose a mission for a day: what fits, what becomes P1 by it, P1 without a date, or a new task. */
+function pickMission(day) {
+  const list = sortTasks(top().filter((t) => !isMission(t) && !ticking.has(t.id))), dated = (t) => t.due_date || t.deadline;
+  const late = (t) => (t.deadline && t.deadline <= day ? 0 : t.due_date === day ? 1 : 2); // deadlines, then the day's own tasks, then overdue ones
+  const on = list.filter((t) => dated(t) && RULES.missionDay(t, S.today) === day).sort((a, b) => late(a) - late(b)), fits = (t) => RULES.missionOk(t, day);
+  const item = (t) => { const p = project(t.project_id), sub = [t.deadline && deadlineText(t.deadline).t, t.due_date && t.due_date < S.today ? relShort(t.due_date) : t.due_time && timeText(t), p && p.id !== 'inbox' && esc(p.name)].filter(Boolean).join(' · '); return `<button class="pop-item" data-mis="${t.id}"><span class="cb p${t.priority}"></span><span class="nm">${esc(t.title)}${sub ? `<small>${sub}</small>` : ''}</span></button>`; };
+  const group = (label, l) => (l.length ? `<div class="mis-g">${label}</div><div class="mis-l">${l.map(item).join('')}</div>` : '');
+  const html = group('P1 oder Deadline an dem Tag', on.filter(fits)) + group('Wird dadurch automatisch P1', on.filter((t) => !fits(t))) + group(`P1 ohne Datum, kommt auf ${misWhen(day)}`, list.filter((t) => t.priority === 1 && !dated(t)));
+  const el = pop(`${popHead(`Daily Mission für ${misWhen(day)}`)}${html || '<div class="mis-0">Für den Tag ist noch nichts geplant.</div>'}
+    <div class="ts-foot"><button class="btn blue" data-new>${ic('plus')}Neue Aufgabe</button><button class="btn" data-close>Abbrechen</button></div>`, { wide: true });
+  el.classList.add('mis');
+  el.addEventListener('click', (e) => {
+    const id = e.target.closest('[data-mis]')?.dataset.mis;
+    if (id && byId(id)) return missionOn(byId(id), { day, told: true });
+    if (e.target.closest('[data-new]')) return quickEntry({ when: day === S.today ? 'today' : day, priority: 1, mission: true });
+    if (e.target.closest('[data-close]')) closePop();
+  });
+}
+
 // ---------------------------------------------------------------- overview
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht'; };
@@ -604,7 +687,7 @@ function ring(done, total) {
   const r = 24, c = 2 * Math.PI * r, pct = total ? done / total : 0;
   return `<svg class="ov-ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--line)" stroke-width="7"/>${pct ? `<circle cx="30" cy="30" r="${r}" fill="none" stroke="var(--green)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${Math.max(0.01, pct * c - (pct < 1 ? 4 : 0))} ${c}" transform="rotate(-90 30 30)"/>` : ''}</svg>`;
 }
-/** Overview: progress, focus, the task pinned to the lock screen, today's events as a timeline, tomorrow. To-dos live in „Heute“. */
+/** Overview: progress, focus, the week's Daily Missions, the task pinned to the lock screen, today's events as a timeline, tomorrow. To-dos live in „Heute“. */
 function viewOverview() {
   const tomorrow = addDays(S.today, 1);
   const day = (evs, d) => {
@@ -648,13 +731,20 @@ function viewOverview() {
     const n = top().filter((t) => !t.someday && t.due_date === tomorrow).length;
     const tmBody = alldayHtml(tm.all) + (tm.timed.length ? `<div class="tls sm">${tm.timed.map((x) => block(x, '')).join('')}</div>` : '');
     const tmCard = secCard('sunrise', 'Morgen', n ? countText(n, 'Aufgabe', 'Aufgaben') : fmtDate(tomorrow), tmBody || (data ? '<div class="ov-empty">Keine Termine</div>' : ''), { href: '#/upcoming' });
-    page(`${html}<div class="ov-cols">${planCard}<div class="ov-col">${pinCard}${tmCard}</div></div>`);
+    // Monday to Sunday; on Sundays the coming week, that is when it gets planned
+    const next = S.misNext ?? isoWeekday(S.today) === 7, mon = addDays(S.today, 1 - isoWeekday(S.today) + (next ? 7 : 0)), week = weekDays(mon);
+    const [all, ok] = week.reduce(([a, b], d) => { const m = missionsOn(d); return [a + m.n, b + m.done.length]; }, [0, 0]);
+    const misCard = weekCard('overview', {
+      title: TOP_NAME, note: ok ? `${ok} von ${all} geschafft` : all ? `${all} geplant` : 'noch keine', days: week, inline: (t) => !pinned.includes(t),
+      head: `<div class="seg mw-seg" role="tablist">${['Diese Woche', 'Nächste Woche'].map((l, i) => `<button role="tab" class="${next === !!i ? 'on' : ''}" aria-selected="${next === !!i}" data-mweek="${i}">${l}</button>`).join('')}</div>`,
+    });
+    page(`${html}<div class="ov-cols">${planCard}<div class="ov-col">${misCard}${pinCard}${tmCard}</div></div>`);
   };
   draw(cachedEvents(S.today, addDays(S.today, 2)));
   events(S.today, addDays(S.today, 2)).then(draw);
 }
 
-/** Geplant: week strip to jump, events over several days once on top, a card per day, then a card per month. */
+/** Geplant: week strip to jump, what matters that week, events over several days once on top, a card per day, then a card per month. */
 function viewUpcoming() {
   const fut = top().filter((t) => !t.someday && t.due_date && t.due_date > S.today);
   const list = tagFiltered(fut);
@@ -674,6 +764,10 @@ function viewUpcoming() {
     });
     let html = header(li('upcoming'), 'Geplant') + tagBar(fut);
     html += `<div class="wk">${days.map((x) => `<button data-day="${x.d}" aria-label="${x.wd}, ${short(x.d)}: ${x.note}"><small>${WD[isoWeekday(x.d)]}</small><b>${+x.d.slice(8, 10)}</b><span>${x.colors.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}${x.n ? '<i class="t"></i>' : ''}</span></button>`).join('')}</div>`;
+    // what matters in the days ahead: Daily Missions, P1 and deadlines
+    const big = (d) => sortTasks(fut.filter((t) => t.due_date === d && t.priority === 1).concat(top().filter((t) => t.deadline === d && !(t.due_date === d && t.priority === 1)))).filter((t) => t.mission !== d);
+    const ahead = days.map((x) => x.d), nm = ahead.reduce((n, d) => n + missionsOn(d).n, 0), np = ahead.reduce((n, d) => n + big(d).length, 0);
+    if (!S.tagFilter) html += weekCard('upcoming', { title: 'Woche im Blick', note: [countText(nm, 'Mission', 'Missions'), np && `${np} weitere`].filter(Boolean).join(' · ') || 'nichts Wichtiges', days: ahead, more: big, none: 'nichts Wichtiges', inline: (t) => !fut.includes(t) }); // the others have their row in the days below
     if (long.length) html += `<div class="lng">${long.map((e) => `<a class="ad" ${evLink(e)} style="${evColor(e)}"><b>${esc(e.title)}</b><span>${e.start > from ? `${short(e.start)} – ` : 'bis '}${short(addDays(e.end, -1))}</span></a>`).join('')}</div>`;
     const cards = [];
     for (const x of days) {
@@ -814,8 +908,10 @@ function rowHtml(t, opts = {}) {
   // one quiet line below the title: deadline, date/time, duration, project, … then small icons, then tags
   const meta = [];
   const m = (html, cls = '') => meta.push(`<span class="m${cls ? ' ' + cls : ''}">${html}</span>`);
+  if (opts.week) return weekRow(t, opts);
   const p = project(t.project_id);
   if (S.focus && S.focus.task_id === t.id) m(`${ic('timer')}Fokus`, 'fmark');
+  if (!opts.mission && !opts.done && isMission(t)) m(`${art('mission', S.today)}Daily Mission`, 'mis');
   if (t.deadline && !opts.done) { const d = deadlineText(t.deadline); m(`${ic('target')}${d.t}`, `dl ${d.cls}`); }
   if (!opts.inDay && !opts.inToday && !opts.done && t.due_date) m(`${relShort(t.due_date)}${t.due_time ? ' ' + timeText(t) : ''}`, t.due_date < S.today ? 'overdue' : '');
   else if (opts.inToday && t.due_date && t.due_date < S.today) m(relShort(t.due_date), 'overdue');
@@ -837,6 +933,14 @@ function rowHtml(t, opts = {}) {
   </div>`;
 }
 
+/** Short row in the week cards: a mission has the rocket, below only its time and deadline. */
+function weekRow(t, { week, mission }) {
+  const late = mission && week < S.today, dl = t.deadline === week ? 'Deadline' : t.deadline && t.deadline < week ? 'Deadline vorbei' : '';
+  const meta = [late && '<span class="m overdue">nicht geschafft</span>', dl && `<span class="m dl">${ic('target')}${dl}</span>`, t.due_time && t.due_date === week && `<span class="m">${timeText(t)}</span>`].filter(Boolean).join('');
+  const tk = ticking.has(t.id);
+  return `<div class="task${mission ? ' mis' : ''}${S.expanded === t.id ? ' open' : ''}${tk ? ' ticking' : ''}" data-open="${t.id}"><button class="cb p${t.priority}${tk ? ' checked' : ''}${tickAnim === t.id ? ' tick-in' : ''}" data-cb="${t.id}" aria-label="Erledigen"><svg class="i" viewBox="0 0 24 24">${P.check}</svg></button><div class="tbody"><div class="tt">${esc(t.title)}</div>${meta ? `<div class="tmeta">${meta}</div>` : ''}</div>${mission ? art('mission', S.today) : ''}</div>`;
+}
+
 /** In front of the checkbox of a one-off task: moved 5–9 times = arrow, from 10 times on = neon exclamation mark. */
 const movedHtml = (t) => ['', `<span class="mv" title="${t.postponed}× verschoben"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 18a8.5 8.5 0 0 1 15.6-4.6"/><path d="M20.5 6.5v7.8h-7.8"/></svg></span>`, `<span class="mv max" title="${t.postponed}× verschoben">!</span>`][movedMark(t)];
 // via RULES: right after an update an old cached rules.js without these must not stop the app from starting
@@ -854,6 +958,7 @@ function cardHtml(t) {
   const tile = (icon, label, value, pop, cls = '') => `<button class="ct${cls}" data-pop="${pop}">${icon}<span><small>${label}</small><b>${value}</b></span></button>`;
   const p = project(t.project_id), h = S.headings.find((x) => x.id === t.heading_id), tiles = [];
   if (w) tiles.push(tile(whenArt(t), 'Wann', `${w.text}${t.due_time ? ' · ' + timeText(t) : ''}`, 'when', t.due_date && t.due_date < S.today ? ' red' : ''));
+  if (isMission(t)) tiles.push(tile(a('mission'), 'Daily Mission', relShort(t.mission), 'more', ' mis'));
   if (t.recurrence) tiles.push(tile(a('repeat'), 'Wiederholt', esc(recurrenceLabel(t.recurrence)), 'when', ' cap'));
   if (t.deadline) tiles.push(tile(a('target'), 'Deadline', relShort(t.deadline), 'deadline', t.deadline <= S.today ? ' red' : ''));
   if (t.priority < 4) tiles.push(tile(flagArt(t.priority), 'Priorität', PRIO[t.priority], 'more'));
@@ -873,7 +978,7 @@ function cardHtml(t) {
 }
 // ---------------------------------------------------------------- task details: fields, order (setting detail_order)
 const DETAILS = {
-  prio: ['flag', 'Priorität'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
+  prio: ['flag', 'Priorität'], mission: ['mission', 'Daily Mission'], lock: ['lockpin', 'Sperrbildschirm'], when: ['when', 'Wann'], deadline: ['target', 'Deadline'], reminders: ['bell', 'Erinnerung'],
   duration: ['hourglass', 'Dauer'], tags: ['tag', 'Tags'], checklist: ['clip', 'Checkliste'], place: ['place', 'Ort'],
   list: ['areaShut', 'Liste'], focus: ['focus', 'Fokus'], history: ['clock', 'Historie'],
 };
@@ -881,6 +986,7 @@ const DETAILS = {
 const detailArt = (k, t) => (k === 'when' ? (t ? whenArt(t) : leaf(S.today)) : k === 'prio' && t ? flagArt(t.priority) : k === 'list' && t ? listArt(t) : art(DETAILS[k][0], S.today));
 function detailOrder() {
   const saved = String(S.settings.detail_order || '').split(',').filter((k) => DETAILS[k]);
+  if (saved.length && !saved.includes('mission')) saved.splice(saved.indexOf('prio') + 1, 0, 'mission'); // an order saved before it existed
   return [...new Set([...saved, ...Object.keys(DETAILS)])];
 }
 /** Quick buttons under an open task – only for things not shown as a chip yet. */
@@ -971,6 +1077,7 @@ function undoPatch(t, was) {
   if (t.due_date !== was.due_date || t.evening !== was.evening || t.due_time !== was.due_time) Object.assign(p, { due_date: was.due_date, due_time: was.due_time, evening: was.evening, recurrence: was.recurrence });
   if (t.project_id !== was.project_id || t.heading_id !== was.heading_id) Object.assign(p, { project_id: was.project_id, heading_id: was.heading_id });
   if (JSON.stringify(t.labels) !== JSON.stringify(was.labels)) p.labels = was.labels;
+  if (p.due_date !== undefined && !t.mission && isMission(was)) p.mission = true;
   return p;
 }
 /** The open task no longer belongs here: fold it away after closing and say where it went. */
@@ -1022,7 +1129,7 @@ function offlineBlocked() {
 }
 /** applies a patch locally the same way the server does */
 function applyLocal(t, patch) {
-  const p = { ...patch };
+  const { mission, ...p } = patch, was = isMission(t);
   if ('when' in p) {
     const w = p.when;
     delete p.when;
@@ -1035,6 +1142,12 @@ function applyLocal(t, patch) {
   if (p.heading_id) { const h = S.headings.find((x) => x.id === p.heading_id); if (h) p.project_id = h.project_id; }
   if ('project_id' in p && !('heading_id' in p) && p.project_id !== t.project_id) p.heading_id = null;
   Object.assign(t, p);
+  if (mission === false) t.mission = null;
+  if (!(mission ?? was)) return;
+  if (mission && !t.due_date && !t.deadline) t.due_date = S.today;
+  const day = RULES.missionDay(t, S.today);
+  if (mission && !RULES.missionOk(t, day)) t.priority = 1;
+  t.mission = (t.due_date || t.deadline) && RULES.missionOk(t, day) ? day : null; // the server also counts
 }
 const lastSave = new Map(); // task id → number of its latest save
 async function saveTask(id, patch, { silent = false } = {}) {
@@ -1045,9 +1158,10 @@ async function saveTask(id, patch, { silent = false } = {}) {
   const n = (lastSave.get(id) || 0) + 1;
   lastSave.set(id, n);
   try {
-    const t = await api('/tasks/' + id, { method: 'PATCH', body: patch });
+    const { note, ...t } = await api('/tasks/' + id, { method: 'PATCH', body: patch });
     if (lastSave.get(id) === n) upsert(t); // a newer change is on its way: this answer does not know it yet
     if (!silent) render();
+    if (note && !('mission' in patch)) toast(note); // it is no Daily Mission any more
     return t;
   } catch (e) {
     if (prev && cur) { Object.assign(cur, prev); render(); }
@@ -1058,11 +1172,12 @@ async function saveTask(id, patch, { silent = false } = {}) {
 async function createTask(input) {
   const id = newId();
   try {
-    const t = await api('/tasks', { method: 'POST', body: { ...input, id } });
+    const { note, ...t } = await api('/tasks', { method: 'POST', body: { ...input, id } });
     upsert(t);
     return t;
   } catch (e) {
     if (!(e instanceof OfflineError)) throw e;
+    delete input.mission; // needs the server
     const now = new Date().toISOString();
     const t = { id, project_id: input.project_id || 'inbox', heading_id: input.heading_id || null, parent_id: input.parent_id || null, title: input.title, notes: input.notes || '', priority: input.priority || 4, due_date: null, due_time: input.due_time || null, evening: false, someday: false, deadline: input.deadline || null, duration_min: input.duration_min || null, recurrence: input.recurrence || null, labels: input.labels || [], reminders: [], place_id: null, place_event: null, sort: 1e9, completed_at: null, created_at: now, updated_at: now, _pending: true };
     applyLocal(t, input.when ? { when: input.when } : { due_date: input.due_date || null });
@@ -1078,10 +1193,11 @@ async function complete(id) {
   if (!before) return;
   const snapshot = S.tasks.map((t) => ({ ...t }));
   $$(`[data-open="${id}"], [data-card="${id}"]`).forEach((r) => r.classList.add('done-anim'));
-  const recurring = before.recurrence && before.due_date;
+  const recurring = before.recurrence && before.due_date, due = before.due_date, missions = S.missionsDone;
+  missionDone(before);
   if (S.expanded === id) S.expanded = null;
   if (S.keep === id) S.keep = null;
-  if (recurring) byId(id).due_date = nextOcc(before.recurrence, before.due_date);
+  if (recurring) Object.assign(byId(id), { due_date: nextOcc(before.recurrence, due), mission: null });
   else S.tasks = S.tasks.filter((t) => t.id !== id && t.parent_id !== id);
   S.doneToday++;
   store.set('done.' + before.project_id, store.get('done.' + before.project_id, 0) + 1);
@@ -1094,17 +1210,17 @@ async function complete(id) {
   }
   let pending = null;
   toast(recurring ? `Erledigt · nächstes Mal ${relShort(byId(id).due_date)}` : 'Erledigt', 'Rückgängig', async () => {
-    S.tasks = snapshot; S.doneToday = Math.max(0, S.doneToday - 1); render();
+    S.tasks = snapshot; S.missionsDone = missions; S.doneToday = Math.max(0, S.doneToday - 1); render();
     await pending?.catch(() => {});
-    await api(`/tasks/${id}/uncomplete`, { method: 'POST', body: recurring ? { due_date: before.due_date } : undefined }).then((t) => { if (recurring) upsert(t); }).catch((e) => toast(e.message));
+    await api(`/tasks/${id}/uncomplete`, { method: 'POST', body: recurring ? { due_date: due } : undefined }).then((t) => { if (recurring) upsert(t); }).catch((e) => toast(e.message));
   });
   try {
     pending = api(`/tasks/${id}/complete`, { method: 'POST' });
     const r = await pending;
-    if (r.recurred && byId(id)?.due_date !== before.due_date) upsert(r.task);
+    if (r.recurred && byId(id)?.due_date !== due) upsert(r.task);
   } catch (e) {
     if (e instanceof OfflineError) { queue.push({ op: 'complete', id }); saveQueue(); renderSync(); return; }
-    S.tasks = snapshot; render(); toast('Abhaken fehlgeschlagen: ' + e.message);
+    S.tasks = snapshot; S.missionsDone = missions; render(); toast('Abhaken fehlgeschlagen: ' + e.message);
   }
 }
 function nextOcc(rule, due) {
@@ -1133,6 +1249,7 @@ async function uncompleteFromLog(id) {
   try {
     const t = await api(`/tasks/${id}/uncomplete`, { method: 'POST' });
     upsert(t);
+    S.missionsDone = S.missionsDone.filter((m) => m.id !== id);
     logCache = logCache?.filter((x) => x.id !== id) || null;
     toast('Wiederhergestellt');
     render();
@@ -1371,7 +1488,7 @@ async function openHistory(t) {
   const WHO = { nic: 'Nic', claude: 'Claude', auto: 'Automatisch' }, by = (w) => (w ? `<span class="hi-who by-${w}">${WHO[w]}</span>` : '<span class="hi-who">unbekannt</span>');
   const stamp = (iso) => `${fmtDate(localDateOf(iso))}${localDateOf(iso).slice(0, 4) !== S.today.slice(0, 4) ? ' ' + localDateOf(iso).slice(0, 4) : ''}, ${timeOf(iso)}`;
   const item = (icon, title, iso, who) => `<div class="hi">${icon}<div><b>${title}</b><small>${stamp(iso)}</small></div>${who}</div>`;
-  const list = h.events.map((e) => (e.kind === 'move' ? item(leaf(e.to), `${relShort(e.from)} → ${relShort(e.to)}`, e.at, by(e.who)) : item(flagArt(+e.to), `Priorität auf ${PRIO[e.to]}`, e.at, by(e.who))));
+  const list = h.events.map((e) => (e.kind === 'move' ? item(leaf(e.to), `${relShort(e.from)} → ${relShort(e.to)}`, e.at, by(e.who)) : e.kind === 'mission' ? item(art('mission', S.today), e.to ? `Daily Mission für ${misWhen(e.to)}` : 'Keine Daily Mission mehr', e.at, by(e.who)) : item(flagArt(+e.to), `Priorität auf ${PRIO[e.to]}`, e.at, by(e.who))));
   list.unshift(item(art('spark', S.today), 'Angelegt', h.created_at, by(h.created_by)));
   if (h.completed_at) list.push(item(art('habits', S.today), 'Erledigt', h.completed_at, ''));
   const n = h.postponed, next = n >= MOVED_P1 ? 'Ist dadurch automatisch auf Hoch' : n >= MOVED_P2 ? `Ab ${MOVED_P1}× automatisch Hoch` : `Ab ${MOVED_P2}× automatisch Mittel, ab ${MOVED_P1}× Hoch`;
@@ -1402,6 +1519,7 @@ function openMore(t) {
     checklist: () => { const cl = checklistOf(t.id); return row('checklist', `<button class="ts-val${cl.length ? '' : ' empty'}" data-sub="checklist"><span>${cl.length ? `${cl.filter((c) => c.completed_at).length} von ${cl.length} erledigt` : 'Hinzufügen'}</span>${ic('right', 'width:15px;height:15px')}</button>`); },
     place: () => row('place', `<div class="ts-chips"><select class="field" id="m-place"><option value="">Kein Ort</option>${S.places.map((p) => `<option value="${p.id}" ${t.place_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${t.place_id ? `<select class="field" id="m-pev"><option value="arrive" ${t.place_event !== 'leave' ? 'selected' : ''}>beim Ankommen</option><option value="leave" ${t.place_event === 'leave' ? 'selected' : ''}>beim Verlassen</option></select>` : ''}</div>`),
     list: () => { const p = project(t.project_id); const h = S.headings.find((x) => x.id === t.heading_id); return row('list', val('list', `${p ? projectPath(p.id) : 'Inbox'}${h ? ' › ' + h.title : ''}`, 'Inbox')); },
+    mission: () => sw('mission', isMission(t), isMission(t) ? misWhen(t.mission) : ''),
     lock: () => sw('lock', S.liveTasks.includes(t.id)),
     history: () => row('history', val('history', t.postponed && !t.recurrence ? `${t.postponed}× verschoben` : 'Ansehen')),
     focus: () => row('focus', `<button class="ts-val" data-sub="focus"><span>${S.focus?.task_id === t.id ? 'Läuft gerade' : 'Starten'}</span>${ic('right', 'width:15px;height:15px')}</button>`),
@@ -1429,7 +1547,7 @@ function openMore(t) {
     t = fresh(t);
     if (e.target.closest('[data-arrange]')) { arrange = !arrange; el.innerHTML = draw(); bind(); if (!arrange) render(); return; }
     const pr = e.target.closest('[data-prio]');
-    if (pr) return saveTask(t.id, { priority: +pr.dataset.prio }).then(redraw);
+    if (pr) return saveTask(t.id, { priority: +pr.dataset.prio }).then(redraw, redraw);
     const du = e.target.closest('[data-dur]');
     if (du) return saveTask(t.id, { duration_min: du.dataset.dur ? +du.dataset.dur : null }).then(redraw);
     const rd = e.target.closest('[data-remdel]');
@@ -1449,6 +1567,10 @@ function openMore(t) {
     if (sub === 'list') return openMove(t);
     if (sub === 'history') return openHistory(t);
     if (sub === 'focus') { closePop(); return focusWith(t.id); }
+    if (sub === 'mission') {
+      if (!isMission(t)) return missionOn(t, { redraw, back: () => openMore(fresh(t)) });
+      return saveTask(t.id, { mission: false }).then(() => toast('Keine Daily Mission mehr'), () => {}).then(redraw);
+    }
     if (sub === 'lock') {
       const on = S.liveTasks.includes(t.id);
       try { S.liveTasks = (await api('/native/live-task', { method: 'POST', body: { task_id: t.id, on: !on } })).lives.map((x) => x.task_id); } catch (err) { redraw(); return toast(err.message); }
@@ -1497,7 +1619,7 @@ function defaultsFor() {
 }
 function quickEntry(defaults = defaultsFor()) {
   const ctxLabel = [defaults.when === 'today' ? 'Heute' : defaults.when === 'evening' ? '🌙 Heute Abend' : defaults.when === 'someday' ? 'Irgendwann' : DATE_RE.test(defaults.when || '') ? relShort(defaults.when) : '',
-    defaults.project_id ? projectPath(defaults.project_id) : '', defaults.heading_id ? S.headings.find((h) => h.id === defaults.heading_id)?.title : '', ...(defaults.labels || [])].filter(Boolean).join(' · ');
+    defaults.project_id ? projectPath(defaults.project_id) : '', defaults.heading_id ? S.headings.find((h) => h.id === defaults.heading_id)?.title : '', ...(defaults.labels || []), defaults.mission && 'Daily Mission'].filter(Boolean).join(' · ');
   const el = pop(`<div class="qe"><div class="qe-in"><span class="cb"></span><input id="qe-title" placeholder="Neue Aufgabe" autocomplete="off" enterkeyhint="done">${SR ? `<button class="mic" id="qe-mic" aria-label="Spracheingabe">${ic('mic')}</button>` : ''}</div>
     <textarea id="qe-notes" class="c-notes" rows="1" placeholder="Notizen" style="margin-left:28px"></textarea>
     <div class="qe-tokens" id="qe-tokens"></div>
@@ -1533,7 +1655,10 @@ async function createFromText(raw, defaults = {}, notes = '') {
     render();
     toast(t._pending ? `„${t.title}“ offline gespeichert` : `„${t.title}“ hinzugefügt`, t._pending ? '' : 'Öffnen', () => go('#/task/' + t.id));
     return t;
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    toast(e.message);
+    if (input.mission) return createFromText(raw, { ...defaults, mission: false }, notes); // the day is full: keep the task all the same
+  }
 }
 function bindMic(btn, inp, onChange) {
   let rec = null;
@@ -2882,7 +3007,7 @@ async function viewStats() {
 }
 
 // ---------------------------------------------------------------- monthly Wrapped (story slides)
-const N_LOGO = '<svg viewBox="0 0 512 512" class="w-logo"><path d="M141 372 V150 L291 330 L371 146" fill="none" stroke="#ff9a1a" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const N_LOGO = '<img class="w-logo" src="/icons/logo-v5.png" alt="">';
 function focusSlides(w, mName, fmtD) {
   const f = w.focus;
   if (!f) return [];
@@ -3263,6 +3388,12 @@ function bindGlobal() {
     if (el.closest('[data-collapse]')) { e.preventDefault(); return collapse(); }
     const fold = el.closest('[data-fold]');
     if (fold) return toggleFold(fold);
+    const wf = el.closest('[data-weekfold]');
+    if (wf) return foldWeek(wf);
+    const mw = el.closest('[data-mweek]');
+    if (mw) { S.misNext = mw.dataset.mweek === '1'; return render(); }
+    const mp = el.closest('[data-mpick]');
+    if (mp) return pickMission(mp.dataset.mpick);
     const cb = el.closest('[data-cb]');
     if (cb) {
       e.preventDefault(); e.stopPropagation();

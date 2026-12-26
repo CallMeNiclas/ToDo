@@ -11,7 +11,7 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var evening: Bool
     var overdue: Bool
     var deadline: Bool
-    var top: Bool? = nil       // in today's „Top 2“
+    var top: Bool? = nil       // one of today's Daily Missions
     var dl: String? = nil      // deadline in a list row: "Deadline heute", "überfällig", "morgen", "5 Tage"
     var dl_long: String? = nil // … where there is room: "noch 5 Tage"
     var dl_urgent: Bool? = nil

@@ -1,21 +1,27 @@
 // Rules shared by the web app (public/js/app.js) and the Worker (src/native.js, src/mcp.js).
 
-// ---- Top 2: what really matters today. Deadlines that are due (or over) first, then P1 tasks planned for today or overdue.
+// ---- Daily Missions: at most two tasks a day, chosen by hand (switch in the task) or with Claude. `mission` = the day.
+// Only P1 or a deadline on that day; any other task becomes P1 by being chosen.
 export const TOP_N = 2;
-export const TOP_NAME = 'Top 2'; // shown in the app and, sent by the server, in the widgets
-export function topTasks(tasks, today) {
-  const due = (t) => !!t.deadline && t.deadline <= today;
-  const rank = (a, b) => due(b) - due(a) || (due(a) ? a.deadline.localeCompare(b.deadline) : 0) || a.priority - b.priority
-    || (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.sort || 0) - (b.sort || 0);
-  return tasks.filter((t) => !t.parent_id && !t.completed_at && !t.someday && (due(t) || (t.priority === 1 && t.due_date && t.due_date <= today)))
-    .sort(rank).slice(0, TOP_N);
+export const TOP_NAME = 'Daily Missions';
+/** The day a task would be a mission for: its own day, today if that is over, has a due deadline or there is no date. */
+export function missionDay(t, today) {
+  if (t.deadline && t.deadline <= today) return today;
+  const d = t.due_date || t.deadline;
+  return d && d > today ? d : today;
 }
+export const missionOk = (t, day) => t.priority === 1 || (!!t.deadline && t.deadline <= day);
+/** Still ahead or running; a mission of a past day is over, done or not. */
+export const isMission = (t, today) => !!t.mission && t.mission >= today;
+/** The open missions of today. */
+export const topTasks = (tasks, today) => tasks.filter((t) => t.mission === today && !t.parent_id && !t.completed_at)
+  .sort((a, b) => (a.due_time || '99').localeCompare(b.due_time || '99') || (a.sort || 0) - (b.sort || 0)).slice(0, TOP_N);
 
 // ---- Jederzeit: tasks without a date (outside the inbox) and every task with the tag „jederzeit“
 export const ANYTIME_TAG = 'jederzeit';
 export const isAnytime = (t) => (!t.due_date && t.project_id !== 'inbox') || (t.labels || []).some((l) => l.toLowerCase() === ANYTIME_TAG);
 
-// ---- one-off tasks that keep being moved to a later day: 5–9 times → at least P2, from 10 times on → P1 (and so into the Top 2)
+// ---- one-off tasks that keep being moved to a later day: 5–9 times → at least P2, from 10 times on → P1
 export const MOVED_P2 = 5;
 export const MOVED_P1 = 10;
 export const postponedPrio = (n, prio) => (n >= MOVED_P1 ? 1 : n >= MOVED_P2 ? Math.min(prio, 2) : prio);

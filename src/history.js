@@ -7,6 +7,13 @@ const add = (env, taskId, who, kind, from = null, to = null) => env.DB.prepare('
 
 export const logCreate = (env, taskId, who) => add(env, taskId, who, 'create').run();
 
+/** Became a Daily Mission (`day`) or stopped being one (null); `prio` = the priority it got by that. */
+export async function logMission(env, before, day, prio, who) {
+  const stmts = [add(env, before.id, who, 'mission', before.mission || null, day || null)];
+  if (prio) stmts.push(add(env, before.id, who, 'prio', String(before.priority), String(prio)));
+  await env.DB.batch(stmts);
+}
+
 /** The due date of a one-off task changed (`before` = task as it was, `prio` = its priority now). Moves to a later day count. */
 export async function logMove(env, before, to, prio, who) {
   const from = before.due_date, id = before.id;
@@ -15,7 +22,7 @@ export async function logMove(env, before, to, prio, who) {
   if (last && last.who === who && last.new === from && Date.now() - Date.parse(last.at) < FIX_MS) {
     if (to > last.old) return void await env.DB.prepare('UPDATE task_log SET new = ? WHERE id = ?').bind(to, last.id).run();
     // back again (e.g. „Rückgängig“): the move never happened, nor did the priority it caused
-    const auto = await env.DB.prepare("SELECT * FROM task_log WHERE task_id = ? AND kind = 'prio' AND id > ?").bind(id, last.id).first();
+    const auto = await env.DB.prepare("SELECT * FROM task_log WHERE task_id = ? AND kind = 'prio' AND who = 'auto' AND id > ?").bind(id, last.id).first();
     const stmts = [env.DB.prepare('DELETE FROM task_log WHERE id = ?').bind(last.id), env.DB.prepare('UPDATE tasks SET postponed = MAX(0, postponed - 1) WHERE id = ?').bind(id)];
     if (auto) {
       stmts.push(env.DB.prepare('DELETE FROM task_log WHERE id = ?').bind(auto.id));

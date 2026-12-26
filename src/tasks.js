@@ -2,9 +2,10 @@
 // Structure (Things 3): Areas (projects.is_main=1) → Projects → Headings → Tasks → Checklist (subtasks).
 // "When": due_date (+ evening for "Heute Abend"), nothing = "Jederzeit". "Irgendwann" (someday) was merged into
 // "Jederzeit" in 12/2026: the column stays, but is always 0; when="someday" is accepted and means "anytime".
-import { zonedToUtc, localNow, nextOccurrence } from './time.js';
+import { zonedToUtc, localNow, addDays, nextOccurrence } from './time.js';
 import { cancelEmergency } from './pushover.js';
-import { logCreate, logMove } from './history.js';
+import { logCreate, logMove, logMission } from './history.js';
+import { TOP_N, isMission, missionDay, missionOk } from '../public/js/rules.js';
 
 export const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 export class InputError extends Error {}
@@ -54,7 +55,7 @@ const SETTING_RULES = {
   auto_break: (v) => v === '0' || v === '1',
   focus_shortcut: (v) => v.length <= 60,
   push_channel: (v) => ['auto', 'both', 'pushover'].includes(v),
-  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'top', 'lock', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus', 'history'].includes(k))),
+  detail_order: (v) => v === '' || (v.length <= 200 && v.split(',').every((k) => ['prio', 'mission', 'lock', 'when', 'deadline', 'reminders', 'duration', 'tags', 'checklist', 'place', 'list', 'focus', 'history'].includes(k))),
 };
 export async function getUserSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'u.%'").all();
@@ -91,6 +92,7 @@ export function rowToTask(r) {
     evening: !!r.evening,
     someday: !!r.someday,
     deadline: r.deadline || null,
+    mission: r.mission || null,
     duration_min: r.duration_min,
     recurrence: r.recurrence ? JSON.parse(r.recurrence) : null,
     labels: JSON.parse(r.labels || '[]'),
@@ -270,6 +272,49 @@ async function toColumns(env, input, existing) {
   return c;
 }
 
+// ---------- Daily Missions ----------
+const dayText = (d, today) => (d === today ? 'heute' : d === addDays(today, 1) ? 'morgen' : new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'UTC' }));
+/** Missions from … to (dates, inclusive) by day, open and done: [{ day, id, title, done }] */
+export async function listMissions(env, from, to = from) {
+  const [open, done] = await env.DB.batch([
+    env.DB.prepare('SELECT id, title, mission AS day FROM tasks WHERE mission BETWEEN ? AND ? AND completed_at IS NULL ORDER BY mission, due_time IS NULL, due_time, sort').bind(from, to),
+    env.DB.prepare('SELECT task_id AS id, title, mission AS day FROM completions WHERE mission BETWEEN ? AND ? ORDER BY mission, id').bind(from, to),
+  ]);
+  return [...done.results.map((r) => ({ ...r, done: true })), ...open.results.map((r) => ({ ...r, done: false }))].sort((a, b) => a.day.localeCompare(b.day));
+}
+/**
+ * Keeps `mission` true to the rules whenever a task changes; adds the columns to `c`, returns a note about what happened by itself.
+ * Asked for (input.mission): a task without a date gets today, any other than P1 / deadline on that day becomes P1, a full day is an error.
+ * Otherwise a mission moves along with its task and ends when the rules no longer hold.
+ */
+async function applyMission(env, c, input, existing) {
+  const today = localNow(env.TIMEZONE).date;
+  const asked = input.mission !== undefined, was = existing && isMission(existing, today) ? existing.mission : null;
+  if (asked && !input.mission) { c.mission = null; return ''; }
+  if ((!asked && !was) || existing?.completed_at) return '';
+  const now = () => ({ priority: 4, ...existing, ...c });
+  if (now().parent_id) { if (asked) throw new InputError('Ein Checklistenpunkt kann keine Daily Mission sein'); c.mission = null; return ''; }
+  const over = (why) => { c.mission = null; return `Keine Daily Mission mehr: ${why}`; };
+  if (!now().due_date && !now().deadline) {
+    if (!asked) return over('die Aufgabe hat kein Datum');
+    Object.assign(c, { due_date: today, someday: 0 });
+  }
+  const day = missionDay(now(), today);
+  const raise = !missionOk(now(), day);
+  if (raise && !asked) return over('das geht nur mit Priorität Hoch oder Deadline am selben Tag');
+  if (day !== was) {
+    const others = (await listMissions(env, day)).filter((m) => m.done || m.id !== existing?.id);
+    if (others.length >= TOP_N) {
+      if (!asked) return over(`${dayText(day, today)} gibt es schon ${TOP_N}`);
+      throw new InputError(`Für ${dayText(day, today)} gibt es schon ${TOP_N} Daily Missions (${others.map((m) => `„${m.title}“${m.done ? ', geschafft' : ''}`).join(' und ')}), mehr gehen nicht`);
+    }
+  }
+  c.mission = day;
+  if (!raise) return '';
+  c.priority = 1;
+  return 'Als Daily Mission automatisch Priorität Hoch (P1)';
+}
+
 // ---------- queries ----------
 export async function getTask(env, id) {
   const r = await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first();
@@ -301,37 +346,46 @@ export async function createTask(env, input, who = 'nic') {
   delete base.id;
   if (!base.project_id && !base.parent_id && !base.heading_id) base.project_id = 'inbox';
   const c = await toColumns(env, base, null);
+  const note = await applyMission(env, c, base, null);
   const id = clientId || uid();
   const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM tasks').first();
   const cols = { id, sort: max.s, ...c };
   const keys = Object.keys(cols);
   await env.DB.prepare(`INSERT INTO tasks (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...keys.map((k) => cols[k])).run();
   if (!cols.parent_id) await logCreate(env, id, who).catch((e) => console.error('history', e));
+  if (cols.mission) await logMission(env, { id }, cols.mission, null, who).catch((e) => console.error('history', e));
   const task = await getTask(env, id);
   await scheduleNotifications(env, task);
-  return task;
+  return note ? { ...task, note } : task;
 }
 
+/** The answer has a `note` when the change ended a Daily Mission or made the task P1. */
 export async function updateTask(env, id, input, who = 'nic') {
   const existing = await getTask(env, id);
   if (!existing) throw new InputError('Aufgabe nicht gefunden: ' + id);
   const c = await toColumns(env, input, existing);
+  const note = await applyMission(env, c, input, existing);
   if (Object.keys(c).length) {
     c.updated_at = new Date().toISOString();
     const keys = Object.keys(c);
     const stmts = [env.DB.prepare(`UPDATE tasks SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => c[k]), id)];
     if (c.project_id && c.project_id !== existing.project_id) stmts.push(env.DB.prepare('UPDATE tasks SET project_id = ? WHERE parent_id = ?').bind(c.project_id, id));
     await env.DB.batch(stmts);
+    if (c.mission !== undefined && !c.mission !== !existing.mission) await logMission(env, existing, c.mission, input.mission && c.priority !== existing.priority ? c.priority : null, who).catch((e) => console.error('history', e));
     if (c.due_date && !existing.recurrence && !c.recurrence) await logMove(env, existing, c.due_date, c.priority ?? existing.priority, who).catch((e) => console.error('history', e));
   }
-  const task = await getTask(env, id);
+  let task = await getTask(env, id);
+  if (isMission(task, localNow(env.TIMEZONE).date) && !missionOk(task, task.mission)) { // „Rückgängig“ of a move took the P1 back that came with it
+    await env.DB.prepare('UPDATE tasks SET mission = NULL WHERE id = ?').bind(id).run();
+    task = { ...task, mission: null };
+  }
   await scheduleNotifications(env, task);
-  return task;
+  return note ? { ...task, note } : task;
 }
 
 const logCompletion = (env, t) => env.DB.prepare(
-  'INSERT INTO completions (task_id, title, project_id, priority, deadline, task_created_at, recurring) VALUES (?, ?, ?, ?, ?, ?, ?)',
-).bind(t.id, t.title, t.project_id, t.priority, t.deadline || null, t.created_at || null, t.recurrence ? 1 : 0);
+  'INSERT INTO completions (task_id, title, project_id, priority, deadline, task_created_at, recurring, mission) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+).bind(t.id, t.title, t.project_id, t.priority, t.deadline || null, t.created_at || null, t.recurrence ? 1 : 0, t.mission || null);
 
 /** Completes a task. Recurring tasks move to their next date instead. */
 export async function completeTask(env, id) {
@@ -343,7 +397,7 @@ export async function completeTask(env, id) {
     const next = nextOccurrence(t.recurrence, t.due_date, localNow(env.TIMEZONE).date);
     await env.DB.batch([
       logCompletion(env, t),
-      env.DB.prepare('UPDATE tasks SET due_date = ?, evening = 0, updated_at = ? WHERE id = ?').bind(next, now, id),
+      env.DB.prepare('UPDATE tasks SET due_date = ?, evening = 0, mission = NULL, updated_at = ? WHERE id = ?').bind(next, now, id),
       env.DB.prepare('UPDATE tasks SET completed_at = NULL WHERE parent_id = ?').bind(id), // checklist resets
     ]);
     const task = await getTask(env, id);
@@ -375,7 +429,7 @@ export async function uncompleteTask(env, id, { due_date } = {}) {
   const undoRecurring = !t.completed_at && t.recurrence && due_date && DATE_RE.test(due_date);
   const now = new Date().toISOString();
   const stmts = [env.DB.prepare('UPDATE tasks SET completed_at = NULL, updated_at = ? WHERE id = ?').bind(now, id)];
-  if (undoRecurring) stmts.push(env.DB.prepare('UPDATE tasks SET due_date = ? WHERE id = ?').bind(due_date, id));
+  if (undoRecurring) stmts.push(env.DB.prepare('UPDATE tasks SET due_date = ?, mission = (SELECT mission FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1) WHERE id = ?').bind(due_date, id, id));
   if (t.completed_at || undoRecurring) {
     stmts.push(env.DB.prepare('DELETE FROM completions WHERE id = (SELECT id FROM completions WHERE task_id = ? ORDER BY id DESC LIMIT 1)').bind(id));
   }

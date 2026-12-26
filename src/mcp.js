@@ -1,12 +1,12 @@
 // MCP server (Streamable HTTP, JSON responses, stateless) – lets Claude read and manage NTD's.
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
-import { localNow, addDays, zonedToUtc } from './time.js';
+import { localNow, addDays, isoWeekday, zonedToUtc } from './time.js';
 import { touchLiveTask, nativeRefreshWidgets } from './native.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
 import { taskHistory } from './history.js';
-import { isAnytime, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
+import { isAnytime, isMission, missionDay, missionOk, TOP_N, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -20,6 +20,7 @@ const taskFields = {
   due_time: { type: ['string', 'null'], description: 'Uhrzeit HH:MM. Mit Uhrzeit kommt automatisch eine Push-Erinnerung.' },
   deadline: { type: ['string', 'null'], description: 'Deadline YYYY-MM-DD (spätestens fertig). Eigenes Feld – nicht in Notizen schreiben.' },
   priority: { type: 'integer', minimum: 1, maximum: 4, description: '1 = höchste … 4 = keine' },
+  daily_mission: { type: 'boolean', description: 'true = Daily Mission für den Tag der Aufgabe (when/due_date, sonst Deadline; ganz ohne Datum: heute), false = keine mehr. Höchstens 2 pro Tag. Nur für P1 oder Deadline an diesem Tag: jede andere Aufgabe wird dadurch automatisch P1, das Nic vorher sagen.' },
   duration_min: { type: ['integer', 'null'] },
   labels: { type: 'array', items: { type: 'string' }, description: 'Labels/Tags (ersetzt die bisherigen)' },
   recurrence: {
@@ -38,6 +39,7 @@ const taskFields = {
 
 const TOOLS = [
   { name: 'get_overview', description: 'Überblick für heute: Heute, Heute Abend, überfällig, Deadlines der nächsten 7 Tage, Termine aus Google Kalender. Guter Startpunkt.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'get_week', description: 'Woche für das Briefing (Sonntagabend: die kommende Woche planen). Je Tag Montag bis Sonntag: Daily Missions mit Stand, freie Plätze, was sich dafür eignet (P1 oder Deadline an dem Tag), die übrigen Aufgaben und die Termine; dazu P1 ohne Datum. Gesetzt werden Daily Missions mit update_tasks (due_date + daily_mission).', inputSchema: { type: 'object', properties: { from_date: { type: 'string', description: 'Ein Tag der Woche (YYYY-MM-DD). Ohne Angabe diese Woche, am Sonntag die nächste.' } } }, annotations: { readOnlyHint: true } },
   {
     name: 'find_tasks',
     description: 'Offene Aufgaben suchen. Listen wie in Things: today (inkl. überfällig & Heute Abend), evening, upcoming (geplant, ab morgen), anytime (Jederzeit: ohne Datum oder mit Label „jederzeit“, ohne Inbox), inbox, overdue, all.',
@@ -156,7 +158,8 @@ function resolvePlace(c, ref) {
 }
 function toInput(c, a, existing) {
   const input = { ...a };
-  for (const k of ['id', 'project', 'heading', 'place', 'checklist']) delete input[k];
+  for (const k of ['id', 'project', 'heading', 'place', 'checklist', 'daily_mission']) delete input[k];
+  if ('daily_mission' in a) input.mission = a.daily_mission;
   if ('project' in a) input.project_id = resolveProject(c, a.project);
   if ('heading' in a) input.heading_id = resolveHeading(c, a.heading, input.project_id || existing?.project_id);
   if ('place' in a) input.place_id = resolvePlace(c, a.place);
@@ -175,6 +178,8 @@ function view(c, t, all) {
   if (t.due_date) out.due_date = t.due_date;
   if (t.due_time) out.due_time = t.due_time;
   if (t.deadline) out.deadline = t.deadline;
+  if (t.mission && (t.completed_at || isMission(t, c.today))) out.daily_mission = t.mission;
+  if (t.note) out.note = t.note;
   if (t.duration_min) out.duration_min = t.duration_min;
   if (t.recurrence) out.recurrence = t.recurrence;
   else if (t.postponed) out.postponed = t.postponed;
@@ -221,6 +226,7 @@ export async function callTool(env, name, a = {}) {
       return {
         today: c.today,
         weekday: new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: env.TIMEZONE }).format(new Date()),
+        daily_missions_today: (await T.listMissions(env, c.today)).map((m) => ({ id: m.id, title: m.title, done: m.done })),
         overdue: sortTasks(today.filter((t) => t.due_date < c.today)).map((t) => view(c, t, all)),
         today_list: sortTasks(today.filter((t) => t.due_date === c.today && !t.evening)).map((t) => view(c, t, all)),
         this_evening: sortTasks(today.filter((t) => t.due_date === c.today && t.evening)).map((t) => view(c, t, all)),
@@ -229,6 +235,24 @@ export async function callTool(env, name, a = {}) {
         calendar_today: await calendar(env, c.today, c.today),
         habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)),
       };
+    }
+    case 'get_week': {
+      if (a.from_date && !/^\d{4}-\d{2}-\d{2}$/.test(a.from_date)) throw new T.InputError('from_date: Format YYYY-MM-DD');
+      const base = a.from_date || (isoWeekday(c.today) === 7 ? addDays(c.today, 1) : c.today), from = addDays(base, 1 - isoWeekday(base)), to = addDays(from, 6);
+      const [all, missions, events] = await Promise.all([T.listOpenTasks(env), T.listMissions(env, from, to), calendar(env, from, to)]);
+      const open = sortTasks(top(all)), short = (t) => view(c, t, all);
+      const days = [...Array(7)].map((_, i) => {
+        const date = addDays(from, i), on = missions.filter((m) => m.day === date);
+        const rest = open.filter((t) => !on.some((m) => m.id === t.id) && (t.due_date === date || t.deadline === date || (date === c.today && ((t.due_date && t.due_date < date) || (t.deadline && t.deadline < date)))));
+        const fits = (t) => missionDay(t, c.today) === date && missionOk(t, date);
+        return {
+          date, weekday: new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')),
+          daily_missions: on.map((m) => ({ id: m.id, title: m.title, done: m.done })), ...(date >= c.today && { free_slots: Math.max(0, TOP_N - on.length) }),
+          suitable: rest.filter(fits).map(short), other_tasks: rest.filter((t) => !fits(t)).map(short),
+          ...(Array.isArray(events) && { calendar: events.filter((e) => (e.all_day ? e.start <= date && e.end > date : localNow(env.TIMEZONE, new Date(e.start)).date === date)) }),
+        };
+      });
+      return { today: c.today, from, to, max_per_day: TOP_N, days, p1_without_date: open.filter((t) => t.priority === 1 && !t.due_date && !t.deadline).map(short), ...(!Array.isArray(events) && { calendar_error: events.error }) };
     }
     case 'find_tasks': {
       const all = await T.listOpenTasks(env);
@@ -265,7 +289,7 @@ export async function callTool(env, name, a = {}) {
       return {
         id: h.id, title: h.title, created_at: local(h.created_at), created_by: WHO[h.created_by] || 'unbekannt (vor dem 24.12.2026 angelegt)', postponed: h.recurring ? undefined : h.postponed,
         completed_at: h.completed_at ? local(h.completed_at) : undefined,
-        events: h.events.map((e) => ({ at: local(e.at), by: WHO[e.who], what: e.kind === 'move' ? 'verschoben' : 'Priorität geändert', from: e.kind === 'prio' ? 'P' + e.from : e.from, to: e.kind === 'prio' ? 'P' + e.to : e.to })),
+        events: h.events.map((e) => ({ at: local(e.at), by: WHO[e.who], what: { move: 'verschoben', mission: e.to ? 'Daily Mission für' : 'keine Daily Mission mehr' }[e.kind] || 'Priorität geändert', from: e.kind === 'prio' ? 'P' + e.from : e.from, to: e.kind === 'prio' ? 'P' + e.to : e.to })),
       };
     }
     case 'add_tasks': {
@@ -400,7 +424,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. „Top 2“ oben in Heute = heutige und überfällige Deadlines, dann P1 von heute. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben.",
       });
     case 'ping':
       return result({});

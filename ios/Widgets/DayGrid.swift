@@ -307,7 +307,7 @@ struct TaskChip: View {
     var body: some View {
         HStack(spacing: 5) {
             MovedMark(task: task, size: 13)
-            if task.top == true { Art("pin", 13) }
+            if task.top == true { Art("mission", 13) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(task.title).font(.system(size: small ? 11 : 12, weight: .semibold)).foregroundStyle(Color.primary).lineLimit(1)
                 if let sub { Text(sub).font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }

@@ -380,7 +380,8 @@ export async function widgetData(env) {
   const tops = topTasks(tasks, today);
   const topIds = new Set(tops.map((t) => t.id));
   const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
-  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort(sort), ...list.filter(isEve).sort(sort)];
+  const urgent = (t) => (t.deadline && t.deadline <= today ? 0 : 1); // due deadlines come right after the Daily Missions
+  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort((a, b) => urgent(a) - urgent(b) || sort(a, b)), ...list.filter(isEve).sort(sort)];
   const listName = new Map(projects.filter((p) => p.id !== 'inbox').map((p) => [p.id, plainName(p.name)]));
   const st = focusRaw ? JSON.parse(focusRaw) : null;
   let focus = null;
@@ -400,7 +401,7 @@ export async function widgetData(env) {
   return {
     today, open: ordered.length, done, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
-    events, top_name: TOP_NAME,
+    events, top_name: TOP_NAME, // read by app builds before 119
     // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
     tasks: rows,
