@@ -5,37 +5,30 @@ const FIX_MS = 10 * 60e3; // picking another date right after a move corrects it
 const add = (env, taskId, who, kind, from = null, to = null) => env.DB.prepare('INSERT INTO task_log (task_id, at, who, kind, old, new) VALUES (?, ?, ?, ?, ?, ?)')
   .bind(taskId, new Date().toISOString(), who, kind, from, to);
 
-export const logCreate = (env, taskId, who) => add(env, taskId, who, 'create').run();
+const setTask = (env, id, { postponed, priority }) => env.DB.prepare('UPDATE tasks SET postponed = ?, priority = ? WHERE id = ?').bind(postponed, priority, id);
+
+export const createStmt = (env, taskId, who) => add(env, taskId, who, 'create');
 
 /** Became a Daily Mission (`day`) or stopped being one (null); `prio` = the priority it got by that. */
-export async function logMission(env, before, day, prio, who) {
-  const stmts = [add(env, before.id, who, 'mission', before.mission || null, day || null)];
-  if (prio) stmts.push(add(env, before.id, who, 'prio', String(before.priority), String(prio)));
-  await env.DB.batch(stmts);
-}
+export const missionStmts = (env, before, day, prio, who) => [add(env, before.id, who, 'mission', before.mission || null, day || null), ...(prio ? [add(env, before.id, who, 'prio', String(before.priority), String(prio))] : [])];
 
-/** The due date of a one-off task changed (`before` = task as it was, `prio` = its priority now). Moves to a later day count. */
+/** The due date of a one-off task changed (`before` = task as it was, `prio` = its priority now). Moves to a later day count. Returns what that changed on the task. */
 export async function logMove(env, before, to, prio, who) {
   const from = before.due_date, id = before.id;
-  if (!from || !to || from === to) return;
+  if (!from || !to || from === to) return {};
   const last = await env.DB.prepare("SELECT * FROM task_log WHERE task_id = ? AND kind = 'move' ORDER BY id DESC LIMIT 1").bind(id).first();
   if (last && last.who === who && last.new === from && Date.now() - Date.parse(last.at) < FIX_MS) {
-    if (to > last.old) return void await env.DB.prepare('UPDATE task_log SET new = ? WHERE id = ?').bind(to, last.id).run();
+    if (to > last.old) { await env.DB.prepare('UPDATE task_log SET new = ? WHERE id = ?').bind(to, last.id).run(); return {}; }
     // back again (e.g. „Rückgängig“): the move never happened, nor did the priority it caused
     const auto = await env.DB.prepare("SELECT * FROM task_log WHERE task_id = ? AND kind = 'prio' AND who = 'auto' AND id > ?").bind(id, last.id).first();
-    const stmts = [env.DB.prepare('DELETE FROM task_log WHERE id = ?').bind(last.id), env.DB.prepare('UPDATE tasks SET postponed = MAX(0, postponed - 1) WHERE id = ?').bind(id)];
-    if (auto) {
-      stmts.push(env.DB.prepare('DELETE FROM task_log WHERE id = ?').bind(auto.id));
-      if (String(prio) === auto.new) stmts.push(env.DB.prepare('UPDATE tasks SET priority = ? WHERE id = ?').bind(+auto.old, id));
-    }
-    await env.DB.batch(stmts);
-    return;
+    const now = { postponed: Math.max(0, (before.postponed || 0) - 1), priority: auto && String(prio) === auto.new ? +auto.old : prio };
+    await env.DB.batch([setTask(env, id, now), ...[last, auto].filter(Boolean).map((r) => env.DB.prepare('DELETE FROM task_log WHERE id = ?').bind(r.id))]);
+    return now;
   }
-  if (to < from) return;
-  const n = (before.postponed || 0) + 1, p = postponedPrio(n, prio);
-  const stmts = [add(env, id, who, 'move', from, to), env.DB.prepare('UPDATE tasks SET postponed = ? WHERE id = ?').bind(n, id)];
-  if (p !== prio) stmts.push(add(env, id, 'auto', 'prio', String(prio), String(p)), env.DB.prepare('UPDATE tasks SET priority = ? WHERE id = ?').bind(p, id));
-  await env.DB.batch(stmts);
+  if (to < from) return {};
+  const postponed = (before.postponed || 0) + 1, now = { postponed, priority: postponedPrio(postponed, prio) };
+  await env.DB.batch([setTask(env, id, now), add(env, id, who, 'move', from, to), ...(now.priority !== prio ? [add(env, id, 'auto', 'prio', String(prio), String(now.priority))] : [])]);
+  return now;
 }
 
 /** created_by is null for tasks from before the history existed (24.12.2026). */

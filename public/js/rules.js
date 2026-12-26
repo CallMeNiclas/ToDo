@@ -17,8 +17,11 @@ export const isMission = (t, today) => !!t.mission && t.mission >= today;
 export const topTasks = (tasks, today) => tasks.filter((t) => t.mission === today && !t.parent_id && !t.completed_at)
   .sort((a, b) => (a.due_time || '99').localeCompare(b.due_time || '99') || (a.sort || 0) - (b.sort || 0)).slice(0, TOP_N);
 
+/** Order of a list: day, time, priority, then as sorted by hand. */
+export const byWhen = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort;
+
 // ---- Jederzeit: tasks without a date (outside the inbox) and every task with the tag „jederzeit“
-export const ANYTIME_TAG = 'jederzeit';
+const ANYTIME_TAG = 'jederzeit';
 export const isAnytime = (t) => (!t.due_date && t.project_id !== 'inbox') || (t.labels || []).some((l) => l.toLowerCase() === ANYTIME_TAG);
 
 // ---- one-off tasks that keep being moved to a later day: 5–9 times → at least P2, from 10 times on → P1

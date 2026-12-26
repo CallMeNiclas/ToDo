@@ -7,23 +7,8 @@ import { habitCron } from './habits.js';
 import { healthCron, bedCron } from './health.js';
 import { maybeAnnounceWrapped } from './stats.js';
 import { focusCron } from './focus.js';
-import { handleNativeAuth, handleNativeApi, nativeDevice, liveTaskCron, badgeSync } from './native.js';
-
-const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-function page(title, inner, status = 200, headers = new Headers()) {
-  headers.set('Content-Type', 'text/html; charset=utf-8');
-  return new Response(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><style>
-:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--fg:#0f172a;--muted:#64748b;--accent:#4f46e5;--line:#e2e8f0}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0d12;--card:#151821;--fg:#e6e8ee;--muted:#94a3b8;--line:#262b38;--accent:#818cf8}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;min-height:100vh;padding:16px;box-sizing:border-box}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px;max-width:420px;width:100%}
-h1{font-size:20px;margin:0 0 8px}p{color:var(--muted)}.warn{color:#dc2626;font-weight:600}
-.row{display:flex;gap:8px;margin-top:20px}button{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--fg);font:inherit;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-</style></head><body><div class="card">${inner}</div></body></html>`, { status, headers });
-}
+import { handleNativeAuth, handleNativeApi, nativeDevice, nativeRefreshWidgets, liveTaskCron, widgetCron, badgeSync } from './native.js';
+import { page, esc, requestEnv } from './util.js';
 
 const SCOPES = ['tasks'];
 
@@ -47,7 +32,7 @@ Der Zugang wird an <strong>${esc(details.redirectHost)}</strong> gesendet.</p>
 ${details.redirectIsLoopback ? '<p class="warn">Der Zugang geht an ein Programm auf deinem Computer. Nur fortfahren, wenn du das gerade selbst gestartet hast.</p>' : ''}
 <p>Erlaubt: Aufgaben, Projekte und Orte lesen und ändern, Kalendertermine lesen.</p>
 <form method="post"><input type="hidden" name="handle" value="${esc(consent.handle)}">
-<div class="row"><button name="decision" value="deny">Ablehnen</button><button class="primary" name="decision" value="approve">Erlauben</button></div></form>`, 200, consent.headers);
+<div class="row"><button name="decision" value="deny">Ablehnen</button><button class="primary" name="decision" value="approve">Erlauben</button></div></form>`, { headers: consent.headers });
     }
     if (request.method === 'POST') {
       const form = await request.formData();
@@ -72,7 +57,7 @@ ${details.redirectIsLoopback ? '<p class="warn">Der Zugang geht an ein Programm 
     if (error instanceof AuthorizationError && error.redirectTo) return Response.redirect(error.redirectTo, 302);
     if (error instanceof AuthorizationError || error instanceof CimdFetchError) {
       const message = error instanceof AuthorizationError ? error.description : 'Diese App konnte nicht verifiziert werden.';
-      return page('Fehler', `<h1>Autorisierung fehlgeschlagen</h1><p>${esc(message)}</p>`, 400);
+      return page('Fehler', `<h1>Autorisierung fehlgeschlagen</h1><p>${esc(message)}</p>`, { status: 400 });
     }
     throw error;
   }
@@ -81,7 +66,7 @@ ${details.redirectIsLoopback ? '<p class="warn">Der Zugang geht an ein Programm 
 const defaultHandler = {
   async fetch(request, env, ctx) {
     try {
-      return await handleDefault(request, env, ctx);
+      return await handleDefault(request, requestEnv(env, ctx));
     } catch (e) {
       console.error(e);
       const msg = String(e?.message || e);
@@ -91,42 +76,34 @@ const defaultHandler = {
           ? 'Client-ID oder Clientschlüssel stimmen nicht. Bitte in Cloudflare prüfen.'
           : '';
       if (new URL(request.url).pathname.startsWith('/api/')) return Response.json({ error: msg }, { status: 500 });
-      return page('Fehler', `<h1>Da ist etwas schiefgelaufen</h1>${hint ? `<p><b>${esc(hint)}</b></p>` : ''}<p>Technische Meldung:</p><pre style="white-space:pre-wrap;font-size:13px">${esc(msg)}</pre><div class="row"><a href="/"><button class="primary">Erneut versuchen</button></a></div>`, 500);
+      return page('Fehler', `<h1>Da ist etwas schiefgelaufen</h1>${hint ? `<p><b>${esc(hint)}</b></p>` : ''}<p>Technische Meldung:</p><pre>${esc(msg)}</pre><a class="b primary" href="/">Erneut versuchen</a>`, { status: 500 });
     }
   },
 };
 
 async function handleDefault(request, env) {
-  {
-    const url = new URL(request.url);
-    const p = url.pathname;
-    if (p === '/authorize') return authorize(request, env);
-    if (p.startsWith('/auth/')) {
-      if (p === '/auth/dev') return (await devLogin(request, env)) || new Response('Not found', { status: 404 });
-      if (p.startsWith('/auth/native/')) return handleNativeAuth(request, env);
-      return handleAuth(request, env);
-    }
-    if (p.startsWith('/hooks/location')) return handleLocationHook(request, env);
-    if (p.startsWith('/api/')) {
-      // CSRF: mutating API calls must come from our own origin
-      if (request.method !== 'GET') {
-        const origin = request.headers.get('Origin');
-        if (origin && origin !== url.origin) return Response.json({ error: 'bad origin' }, { status: 403 });
-      }
-      if (p.startsWith('/api/native/')) return handleNativeApi(request, env);
-      // the iOS app (widgets, Live Activity buttons, notification actions) uses its device token
-      const authed = request.headers.has('Authorization') ? await nativeDevice(request, env) : await getSession(request, env);
-      if (!authed) return Response.json({ error: 'unauthorized' }, { status: 401 });
-      return handleApi(request, env);
-    }
-    return env.ASSETS.fetch(request);
-  }
+  const url = new URL(request.url);
+  const p = url.pathname;
+  if (p === '/authorize') return authorize(request, env);
+  if (p === '/auth/dev') return (await devLogin(request, env)) || new Response('Not found', { status: 404 });
+  if (p.startsWith('/auth/native/')) return handleNativeAuth(request, env);
+  if (p.startsWith('/auth/')) return handleAuth(request, env);
+  if (p.startsWith('/hooks/location')) return handleLocationHook(request, env);
+  if (!p.startsWith('/api/')) return env.ASSETS.fetch(request);
+  // CSRF: mutating API calls must come from our own origin
+  const origin = request.headers.get('Origin');
+  if (request.method !== 'GET' && origin && origin !== url.origin) return Response.json({ error: 'bad origin' }, { status: 403 });
+  if (p.startsWith('/api/native/')) return handleNativeApi(request, env);
+  // the iOS app (widgets, Live Activity buttons, notification actions) uses its device token
+  const authed = request.headers.has('Authorization') ? await nativeDevice(request, env) : await getSession(request, env);
+  if (!authed) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  return handleApi(request, env);
 }
 
 const mcpHandler = {
   async fetch(request, env, ctx) {
     if (ctx.props?.email !== env.OWNER_EMAIL.toLowerCase()) return new Response('Forbidden', { status: 403 });
-    return handleMcp(request, env);
+    return handleMcp(request, requestEnv(env, ctx));
   },
 };
 
@@ -153,14 +130,12 @@ export default {
   fetch(request, env, ctx) {
     return provider(new URL(request.url).origin).fetch(request, env, ctx);
   },
-  async scheduled(controller, env, ctx) {
-    ctx.waitUntil(runDueNotifications(env));
-    ctx.waitUntil(maybeAnnounceWrapped(env, deliver).catch((e) => console.error('wrapped', e)));
-    ctx.waitUntil(liveTaskCron(env).catch((e) => console.error('live task', e)));
-    ctx.waitUntil(badgeSync(env).catch((e) => console.error('badge', e)));
-    ctx.waitUntil(habitCron(env, deliver, log).catch((e) => console.error('habits', e)));
-    ctx.waitUntil(healthCron(env, (e) => nativeRefreshWidgets(e, { health: 1 })).catch((e) => console.error('health', e)));
-    ctx.waitUntil(bedCron(env, deliver, log).catch((e) => console.error('bed', e)));
-    ctx.waitUntil(focusCron(env, deliver).catch((e) => console.error('focus', e)));
+  scheduled(controller, bindings, ctx) {
+    const env = requestEnv(bindings, ctx);
+    const jobs = {
+      reminders: runDueNotifications(env), wrapped: maybeAnnounceWrapped(env, deliver, log), 'live task': liveTaskCron(env), badge: badgeSync(env), widgets: widgetCron(env),
+      habits: habitCron(env, deliver, log), health: healthCron(env, (e) => nativeRefreshWidgets(e, { health: 1 })), bed: bedCron(env, deliver, log), focus: focusCron(env, deliver),
+    };
+    for (const [name, job] of Object.entries(jobs)) ctx.waitUntil(job.catch((e) => console.error(name, e)));
   },
 };

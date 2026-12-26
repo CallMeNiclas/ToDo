@@ -5,13 +5,11 @@
 //   steps → number habits with opts.sync („23:30“): from that time on the day's entry is raised to Health's number, never lowered.
 //           Before that nothing of it is shown. An iPhone that is locked cannot read Health: the rest follows with the next unlock, for the right day.
 import { getSetting, setSetting, InputError } from './tasks.js';
-import { localNow, addDays, zonedToUtc } from './time.js';
+import { localNow, addDays, zonedToUtc, DATE_RE, TIME_RE } from './time.js';
 import { listEvents } from './google.js';
 import { listHabits, writeHealth } from './habits.js';
 import { breakOn, bedPlan, nightOf, nightOfNote, goalOn, hm, minOf, clockOf, LOG_DAYS } from '../public/js/habits.js';
 
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LATE_MIN = 30;
 const NAP_AT = '19:00';
 const sleepHabit = (list) => list.find((h) => h.kind === 'sleep');

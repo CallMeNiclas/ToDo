@@ -1,17 +1,11 @@
-// Google: sign-in (OpenID), Calendar (read; moving events only after an extra consent) and Gmail (send to yourself).
+// Google: sign-in (OpenID) and Calendar (read; moving events only after an extra consent).
 import { getSetting, setSetting, InputError } from './tasks.js';
-import { zonedToUtc } from './time.js';
+import { zonedToUtc, DATE_RE, TIME_RE } from './time.js';
 
-export const GOOGLE_SCOPES = [
-  'openid',
-  'email',
-  'https://www.googleapis.com/auth/calendar.readonly',
-  'https://www.googleapis.com/auth/gmail.send',
-];
+export const CAL_READ = 'https://www.googleapis.com/auth/calendar.readonly';
 
 /** Not part of the sign-in: asked for once, when the owner wants to move an event (POST /api/calendar/access). */
 export const CAL_WRITE = 'https://www.googleapis.com/auth/calendar.events';
-export const CAL_READ = GOOGLE_SCOPES[2];
 export const canMoveEvents = async (env) => String((await getSetting(env, 'google_scopes')) || '').split(' ').includes(CAL_WRITE);
 
 export function googleAuthUrl(env, origin, state, { consent, write = false }) {
@@ -19,7 +13,7 @@ export function googleAuthUrl(env, origin, state, { consent, write = false }) {
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: origin + '/auth/callback',
     response_type: 'code',
-    scope: [...GOOGLE_SCOPES, ...(write ? [CAL_WRITE] : [])].join(' '),
+    scope: ['openid', 'email', CAL_READ, ...(write ? [CAL_WRITE] : [])].join(' '),
     state,
     access_type: 'offline',
     include_granted_scopes: 'true',
@@ -29,18 +23,17 @@ export function googleAuthUrl(env, origin, state, { consent, write = false }) {
   return 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
 }
 
+const API = 'https://www.googleapis.com/calendar/v3';
+const WAIT = 10000; // nothing here may hang longer than this
+const askToken = (env, params) => fetch('https://oauth2.googleapis.com/token', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params }),
+  signal: AbortSignal.timeout(WAIT),
+});
+
 export async function exchangeCode(env, origin, code) {
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: origin + '/auth/callback',
-      grant_type: 'authorization_code',
-    }),
-  });
+  const res = await askToken(env, { code, redirect_uri: origin + '/auth/callback', grant_type: 'authorization_code' });
   const data = await res.json();
   if (!res.ok) throw new Error('Google token exchange failed: ' + (data.error_description || data.error));
   // id_token comes straight from Google over TLS, so decoding without signature check is acceptable here
@@ -49,7 +42,10 @@ export async function exchangeCode(env, origin, code) {
 }
 
 export async function storeTokens(env, tokens) {
-  if (tokens.refresh_token) await setSetting(env, 'google_refresh_token', tokens.refresh_token);
+  if (tokens.refresh_token) {
+    await setSetting(env, 'google_refresh_token', tokens.refresh_token);
+    await setSetting(env, 'google_cals', 'null'); // another sign-in, maybe other calendars
+  }
   if (tokens.scope) await setSetting(env, 'google_scopes', tokens.scope);
   if (tokens.access_token) {
     await setSetting(env, 'google_access_token', JSON.stringify({ token: tokens.access_token, exp: Date.now() + (tokens.expires_in - 60) * 1000 }));
@@ -59,23 +55,11 @@ export async function storeTokens(env, tokens) {
 export class GoogleNotConnected extends Error {}
 
 async function accessToken(env) {
-  const cached = await getSetting(env, 'google_access_token');
-  if (cached) {
-    const c = JSON.parse(cached);
-    if (c.exp > Date.now()) return c.token;
-  }
-  const refresh = await getSetting(env, 'google_refresh_token');
+  const [cached, refresh] = await Promise.all([getSetting(env, 'google_access_token'), getSetting(env, 'google_refresh_token')]);
+  const c = JSON.parse(cached || 'null');
+  if (c?.exp > Date.now()) return c.token;
   if (!refresh) throw new GoogleNotConnected('Google ist nicht verbunden');
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      refresh_token: refresh,
-      grant_type: 'refresh_token',
-    }),
-  });
+  const res = await askToken(env, { refresh_token: refresh, grant_type: 'refresh_token' });
   const data = await res.json();
   if (!res.ok) {
     if (data.error === 'invalid_grant') {
@@ -88,14 +72,21 @@ async function accessToken(env) {
   return data.access_token;
 }
 
-async function gfetch(env, url, init = {}) {
-  const token = await accessToken(env);
-  const res = await fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: 'Bearer ' + token } });
-  if (!res.ok) {
-    const text = await res.text();
-    throw Object.assign(new Error(`Google API ${res.status}: ${text.slice(0, 300)}`), { status: res.status });
+/** Calls the Calendar API; a hiccup at Google (429, 5xx, no answer) gets a second try when reading. */
+async function gfetch(token, path, init = {}, again = !init.method) {
+  let res;
+  try {
+    res = await fetch(API + path, { ...init, headers: { ...init.headers, Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(WAIT) });
+  } catch (e) {
+    if (again) return gfetch(token, path, init, false);
+    throw new Error('Google Kalender antwortet nicht', { cause: e });
   }
-  return res.json();
+  if (res.ok) return res.json();
+  if (again && (res.status === 429 || res.status >= 500)) {
+    await new Promise((r) => setTimeout(r, 400));
+    return gfetch(token, path, init, false);
+  }
+  throw Object.assign(new Error(`Google API ${res.status}: ${(await res.text()).slice(0, 300)}`), { status: res.status });
 }
 
 // Event colours as shown in the current Google Calendar UI (colorId -> hex)
@@ -142,17 +133,18 @@ export const FIXED_TEXT = { read: 'Dieser Kalender ist nur zum Lesen freigegeben
  */
 export async function moveEvent(env, { cal, id, date, time, guests = false }) {
   if (!cal || !id || typeof cal !== 'string' || typeof id !== 'string') throw new InputError('Termin fehlt');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time || '')) throw new InputError('date YYYY-MM-DD und time HH:MM angeben');
-  if (!(await canMoveEvents(env))) throw new InputError('NTD’s darf deinen Kalender noch nicht ändern');
-  const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(id)}`;
-  const [info, e] = await Promise.all([gfetch(env, `https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(cal)}`), gfetch(env, url)]);
+  if (!DATE_RE.test(date || '') || !TIME_RE.test(time || '')) throw new InputError('date YYYY-MM-DD und time HH:MM angeben');
+  const [may, token] = await Promise.all([canMoveEvents(env), accessToken(env)]);
+  if (!may) throw new InputError('NTD’s darf deinen Kalender noch nicht ändern');
+  const url = `/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(id)}`;
+  const [info, e] = await Promise.all([gfetch(token, `/users/me/calendarList/${encodeURIComponent(cal)}`), gfetch(token, url)]);
   const fixed = fixedReason(e, info.accessRole), n = guestsOf(e);
   if (e.status === 'cancelled') throw new InputError('Den Termin gibt es nicht mehr');
   if (fixed) throw new InputError(FIXED_TEXT[fixed]);
   if (n && !guests) throw new InputError('Der Termin hat Gäste – bitte noch einmal verschieben und bestätigen');
   const start = zonedToUtc(date, time, env.TIMEZONE), end = new Date(+start + Date.parse(e.end.dateTime) - Date.parse(e.start.dateTime));
   const at = (d, old) => ({ dateTime: d.toISOString(), timeZone: old.timeZone || env.TIMEZONE });
-  const moved = await gfetch(env, `${url}?sendUpdates=${n ? 'all' : 'none'}`, {
+  const moved = await gfetch(token, `${url}?sendUpdates=${n ? 'all' : 'none'}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...(e.etag ? { 'If-Match': e.etag } : {}) },
     body: JSON.stringify({ start: at(start, e.start), end: at(end, e.end) }),
@@ -160,51 +152,31 @@ export async function moveEvent(env, { cal, id, date, time, guests = false }) {
   return toEvent(moved, info);
 }
 
+const CALS_MS = 10 * 60e3;
+/** The calendars that are switched on in Google Calendar; asked for again every ten minutes, so that events need one trip to Google and not two. */
+async function calendars(env, token, stored) {
+  const old = JSON.parse(stored || 'null');
+  if (old && Date.now() - old.at < CALS_MS) return old.list;
+  const { items = [] } = await gfetch(token, '/users/me/calendarList?minAccessRole=reader');
+  const list = items.filter((c) => c.selected || c.primary).map(({ id, summary, summaryOverride, backgroundColor, accessRole }) => ({ id, summary, summaryOverride, backgroundColor, accessRole }));
+  await setSetting(env, 'google_cals', JSON.stringify({ at: Date.now(), list }));
+  return list;
+}
 /**
  * Events from all calendars that are switched on in Google Calendar.
  * from/to: ISO instants. Returns [{id,cal,title,start,end,allDay,color,calendar,location,url,fixed,guests,series}]
+ * One calendar that cannot be read is left out; an error only when none can.
  */
 export async function listEvents(env, fromIso, toIso) {
-  const list = await gfetch(env, 'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader');
-  const cals = (list.items || []).filter((c) => c.selected || c.primary);
-  const all = await Promise.all(cals.map(async (cal) => {
-    const p = new URLSearchParams({ timeMin: fromIso, timeMax: toIso, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
-    try {
-      const data = await gfetch(env, `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?${p}`);
-      return (data.items || [])
-        .filter((e) => e.status !== 'cancelled')
-        .filter((e) => !(e.attendees || []).some((a) => a.self && a.responseStatus === 'declined'))
-        .map((e) => toEvent(e, cal));
-    } catch {
-      return [];
-    }
+  const [token, stored] = await Promise.all([accessToken(env), getSetting(env, 'google_cals')]);
+  const cals = await calendars(env, token, stored);
+  const p = new URLSearchParams({ timeMin: fromIso, timeMax: toIso, singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
+  const got = await Promise.allSettled(cals.map(async (cal) => {
+    const data = await gfetch(token, `/calendars/${encodeURIComponent(cal.id)}/events?${p}`);
+    return (data.items || [])
+      .filter((e) => e.status !== 'cancelled' && !(e.attendees || []).some((a) => a.self && a.responseStatus === 'declined'))
+      .map((e) => toEvent(e, cal));
   }));
-  return all.flat().sort((a, b) => (a.start < b.start ? -1 : 1));
-}
-
-function b64urlUtf8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-/** Sends an HTML mail from your Gmail account to yourself. */
-export async function sendMail(env, subject, html) {
-  const encSubject = '=?UTF-8?B?' + btoa(String.fromCharCode(...new TextEncoder().encode(subject))) + '?=';
-  const raw = [
-    `To: ${env.OWNER_EMAIL}`,
-    `From: "NTD's" <${env.OWNER_EMAIL}>`,
-    `Subject: ${encSubject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    btoa(String.fromCharCode(...new TextEncoder().encode(html))).replace(/.{76}/g, '$&\r\n'),
-  ].join('\r\n');
-  return gfetch(env, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw: b64urlUtf8(raw) }),
-  });
+  if (got.length && got.every((r) => r.status === 'rejected')) throw got[0].reason;
+  return got.flatMap((r) => r.value || []).sort((a, b) => (a.start < b.start ? -1 : 1));
 }

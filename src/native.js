@@ -7,8 +7,11 @@ import * as T from './tasks.js';
 import { getSession, sessionCookie } from './auth.js';
 import { apnsConfigured, apnsSend, apnsProbe, apnsAuthCheck } from './apns.js';
 import { b64url } from './push.js';
+import { json, later, randomToken, page, esc } from './util.js';
 import { localNow, addDays, zonedToUtc } from './time.js';
-import { topTasks, TOP_NAME, movedMark, endTime, timeSpan } from '../public/js/rules.js';
+import { topTasks, TOP_NAME, movedMark, endTime, timeSpan, byWhen } from '../public/js/rules.js';
+import { minOf } from '../public/js/habits.js';
+import { fmtDuration } from '../public/js/parse.js';
 import { listEvents } from './google.js';
 import { listHabits, widgetHabits, widgetChart } from './habits.js';
 import { healthPush } from './health.js';
@@ -16,15 +19,13 @@ import { healthPush } from './health.js';
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
 const enc = new TextEncoder();
 const sha256 = async (s) => b64url(await crypto.subtle.digest('SHA-256', enc.encode(s)));
-const randomToken = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
-const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const nowIso = () => new Date().toISOString();
 
 /** Device for "Authorization: Bearer <token>", else null. */
 export async function nativeDevice(request, env) {
   const m = (request.headers.get('Authorization') || '').match(/^Bearer\s+([A-Za-z0-9_-]{20,200})$/);
   if (!m) return null;
-  return (await env.DB.prepare('SELECT * FROM native_devices WHERE token_hash = ?').bind(await sha256(m[1])).first()) || null;
+  return env.DB.prepare('SELECT * FROM native_devices WHERE token_hash = ?').bind(await sha256(m[1])).first();
 }
 
 // ---------------------------------------------------------------- /auth/native/*
@@ -37,7 +38,7 @@ export async function handleNativeAuth(request, env) {
     if (!(await getSession(request, env))) {
       return Response.redirect(`${url.origin}/auth/login?next=${encodeURIComponent(url.pathname + url.search)}`, 302);
     }
-    const code = randomToken(24);
+    const code = randomToken();
     await env.OAUTH_KV.put('native_code:' + code, JSON.stringify({ challenge }), { expirationTtl: 300 });
     return new Response(null, { status: 302, headers: { Location: `ntd://auth?code=${code}`, 'Cache-Control': 'no-store' } });
   }
@@ -75,7 +76,11 @@ export async function handleNativeApi(request, env) {
     if (path === '/health' && method === 'POST' && device) return json(await healthPush(env, body));
     if (path === '/widget' && method === 'GET') return json(await widgetData(env));
     if (path === '/badge' && method === 'GET') return json({ badge: await badgeCount(env) });
-    if (path === '/snooze' && method === 'POST') return json(await snooze(env, body));
+    if (path === '/snooze' && method === 'POST') {
+      const task = await snooze(env, body);
+      await later(env, taskChanged(env, task.id, { inApp: true }));
+      return json(task);
+    }
     if (path === '/devices' && method === 'GET') {
       const { results } = await env.DB.prepare('SELECT id, name, model, app_version, apns_token IS NOT NULL AS push, la_start_token IS NOT NULL AS live, la_enabled, created_at, last_seen, last_ok, last_error FROM native_devices ORDER BY created_at').all();
       return json({ devices: results.map((d) => ({ ...d, push: !!d.push, live: !!d.live && !!d.la_enabled })), configured: apnsConfigured(env) });
@@ -85,8 +90,7 @@ export async function handleNativeApi(request, env) {
       return json({ ok: true });
     }
     if (path === '/test' && method === 'POST') {
-      const res = await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' });
-      return json(res);
+      return json(await nativeAlert(env, { title: '✅ Test von NTD’s', body: 'Mitteilungen der App funktionieren.', tag: 'test', path: '/#/settings' }));
     }
     if (path === '/live-task' && method === 'POST') return json(await setLiveTask(env, body.task_id || null, body.on !== false));
     if (path === '/live-task' && method === 'GET') return json(liveView(await getPins(env)));
@@ -167,12 +171,15 @@ export async function badgeCount(env) {
 /** Keeps the badge right: a silent badge-only push whenever the count changed (after edits, from the cron, at midnight). */
 export async function badgeSync(env) {
   if (!apnsConfigured(env)) return;
-  const n = await badgeCount(env);
-  const last = await T.getSetting(env, 'badge_last');
+  const [n, last] = await Promise.all([badgeCount(env), T.getSetting(env, 'badge_last')]);
   if (last != null && Number(last) === n) return;
   await T.setSetting(env, 'badge_last', String(n));
-  const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-  await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'alert', topic: BUNDLE(env), priority: 5, collapseId: 'badge', sandbox: d.apns_env === 'sandbox', payload: { aps: { badge: n } } }).catch(() => null)));
+  await toApps(env, { type: 'alert', priority: 5, collapseId: 'badge', payload: { aps: { badge: n } } });
+}
+/** One push to every iPhone with the app: [{ d: device, ...result of apnsSend }]. */
+async function toApps(env, push) {
+  const { results } = await env.DB.prepare('SELECT id, name, apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
+  return Promise.all(results.map(async (d) => ({ d, ...(await apnsSend(env, d.apns_token, { topic: BUNDLE(env), sandbox: d.apns_env === 'sandbox', ...push }).catch((e) => ({ ok: false, status: 0, reason: e.message, retryable: true }))) })));
 }
 
 // ---------------------------------------------------------------- alerts
@@ -180,49 +187,57 @@ export async function badgeSync(env) {
 export async function nativeAlert(env, { title, body, tag, path = '/', badge, priority = 0, taskId, habitId, category }) {
   const out = { devices: 0, ok: 0, gone: 0, retryable: 0, errors: [] };
   if (!apnsConfigured(env)) return out;
-  const { results } = await env.DB.prepare('SELECT id, name, apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-  out.devices = results.length;
-  if (!results.length) return out;
   const aps = { alert: { title, body }, sound: 'default', 'interruption-level': priority >= 1 ? 'time-sensitive' : 'active' };
   if (Number.isFinite(badge)) { aps.badge = badge; await T.setSetting(env, 'badge_last', String(badge)); }
   if (taskId || category) aps.category = category || 'TASK'; // buttons, see AppDelegate.swift
   if (tag) aps['thread-id'] = String(tag).split('-')[0];
   const payload = { aps, path, ...(taskId ? { task_id: taskId } : {}), ...(habitId ? { habit_id: habitId } : {}) };
   const now = nowIso();
-  const stmts = [];
-  await Promise.all(results.map(async (d) => {
-    const r = await apnsSend(env, d.apns_token, { type: 'alert', topic: BUNDLE(env), payload, collapseId: tag, sandbox: d.apns_env === 'sandbox' });
+  const stmts = (await toApps(env, { type: 'alert', payload, collapseId: tag })).map((r) => {
+    out.devices++;
     if (r.ok) {
       out.ok++;
-      stmts.push(env.DB.prepare('UPDATE native_devices SET last_ok = ?, last_error = NULL WHERE id = ?').bind(now, d.id));
-    } else {
-      if (r.gone) out.gone++;
-      if (r.retryable) out.retryable++;
-      const msg = `HTTP ${r.status} ${r.reason || ''}`.trim().slice(0, 200);
-      out.errors.push(`${d.name || 'iPhone'} (App): ${msg}`);
-      stmts.push(r.gone
-        ? env.DB.prepare('UPDATE native_devices SET apns_token = NULL, last_error = ? WHERE id = ?').bind(`${now} ${msg}`, d.id)
-        : env.DB.prepare('UPDATE native_devices SET last_error = ? WHERE id = ?').bind(`${now} ${msg}`, d.id));
+      return env.DB.prepare('UPDATE native_devices SET last_ok = ?, last_error = NULL WHERE id = ?').bind(now, r.d.id);
     }
-  }));
+    if (r.gone) out.gone++;
+    if (r.retryable) out.retryable++;
+    const msg = `HTTP ${r.status} ${r.reason || ''}`.trim().slice(0, 200);
+    out.errors.push(`${r.d.name || 'iPhone'} (App): ${msg}`);
+    return env.DB.prepare(`UPDATE native_devices SET last_error = ?${r.gone ? ', apns_token = NULL' : ''} WHERE id = ?`).bind(`${now} ${msg}`, r.d.id);
+  });
   if (stmts.length) await env.DB.batch(stmts);
   return out;
 }
 
+const WIDGET_GAP = 10 * 60e3;
 /** Silent push: the app refreshes its widgets, with `extra` { health: 1 } it also reads Apple Health. Best effort, never fails; iOS allows only a few per hour. */
 export async function nativeRefreshWidgets(env, extra = {}) {
   if (!apnsConfigured(env)) return;
   try {
-    const { results } = await env.DB.prepare('SELECT apns_token, apns_env FROM native_devices WHERE apns_token IS NOT NULL').all();
-    await Promise.all(results.map((d) => apnsSend(env, d.apns_token, { type: 'background', topic: BUNDLE(env), payload: { aps: { 'content-available': 1 }, ...extra }, sandbox: d.apns_env === 'sandbox' })));
+    await T.setSetting(env, 'widget_push', JSON.stringify({ at: Date.now() }));
+    await toApps(env, { type: 'background', payload: { aps: { 'content-available': 1 }, ...extra } });
   } catch (e) { console.error('widgets', e); }
+}
+/** Something the widgets show was changed outside the app (browser, Claude). The cron tells the iPhone within a minute, so that one push covers all changes of a moment. */
+export async function widgetsStale(env) {
+  if (!apnsConfigured(env)) return;
+  const last = JSON.parse((await T.getSetting(env, 'widget_push')) || 'null');
+  if (!last?.due) await T.setSetting(env, 'widget_push', JSON.stringify({ at: last?.at || 0, due: true }));
+}
+export async function widgetCron(env, at = Date.now()) {
+  const last = JSON.parse((await T.getSetting(env, 'widget_push')) || 'null');
+  if (last?.due && at - last.at >= WIDGET_GAP) await nativeRefreshWidgets(env);
+}
+/** After a task changed: lock-screen activity, number on the icon and, if it was not changed in the app itself, the widgets. */
+export async function taskChanged(env, id, { done = false, inApp = false } = {}) {
+  await Promise.all([touchLiveTask(env, id, { done }), badgeSync(env), inApp ? null : widgetsStale(env)]);
 }
 
 // ---------------------------------------------------------------- Live Activity (focus timer)
-const secsLeft = (st, now) => (st.status === 'running' && st.ends_at ? Math.max(0, Math.ceil((st.ends_at - now) / 1000)) : st.remaining);
+export const secsLeft = (st, now = Date.now()) => (st.status === 'running' && st.ends_at ? Math.max(0, Math.ceil((st.ends_at - now) / 1000)) : st.remaining);
 
 /** ContentState of the iOS Live Activity – keys must match FocusAttributes.ContentState (ios/Shared/Focus.swift). */
-export function laContent(st, title, every, now = Date.now()) {
+function laContent(st, title, every, now = Date.now()) {
   return {
     phase: st.phase, status: st.status,
     endsAt: st.status === 'running' && st.ends_at ? st.ends_at / 1000 : 0,
@@ -305,10 +320,9 @@ function dlLabel(d, today) {
   if (n === 1) return { dl: 'morgen', dl_long: 'Deadline morgen', dl_short: 'morgen', dl_urgent: false };
   return { dl: `${n} Tage`, dl_long: `noch ${n} Tage`, dl_short: `${n} Tage`, dl_urgent: false };
 }
-const durLabel = (m) => (!m ? '' : m < 60 ? `${m} Min.` : `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}`);
 
 /** List name without the emoji in front of it (the widgets have their own icons and little room). */
-const plainName = (n) => String(n || '').replace(/^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[\u200d\ufe0f\s])+/u, '') || n || '';
+const plainName = (n) => String(n || '').replace(/^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|\s)+/u, '') || n || '';
 
 /** Black text on this calendar colour? (same rule as evColor() in the web app) */
 function darkInk(hex) {
@@ -346,11 +360,10 @@ async function widgetEvents(env, today) {
   }
 }
 
-const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 const GRID_MIN = 45; // lowest block in minutes, so that the title still fits
 /** Places in the hour grid of the widget „Heute“: `g` = [top, bottom, column, columns] in minutes of the day. What overlaps stands side by side. */
 export function placeGrid(items) {
-  const list = items.map((x) => { const top = Math.min(mins(x.from), 1440 - GRID_MIN); return { x, top, bottom: Math.min(1440, Math.max(x.to ? mins(x.to) : 0, top + GRID_MIN)) }; })
+  const list = items.map((x) => { const top = Math.min(minOf(x.from), 1440 - GRID_MIN); return { x, top, bottom: Math.min(1440, Math.max(x.to ? minOf(x.to) : 0, top + GRID_MIN)) }; })
     .sort((a, b) => a.top - b.top || b.bottom - a.bottom);
   let group = [], ends = [];
   const close = () => { for (const p of group) p.x.item.g = [p.top, p.bottom, p.col, ends.length]; group = []; ends = []; };
@@ -369,37 +382,36 @@ export async function widgetData(env) {
   const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
   const [events, projects, tasks, settings, focusRaw, done, focusToday, habits] = await Promise.all([
     widgetEvents(env, today), T.listProjects(env),
-    T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.completionsSince(env, startOfToday),
+    T.listOpenTasks(env), T.getUserSettings(env), T.getSetting(env, 'focus'), T.doneSince(env, startOfToday),
     env.DB.prepare('SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log WHERE ended_at >= ?')
       .bind(startOfToday).first(),
     listHabits(env, today).catch((e) => { console.error('widget habits', e); return []; }),
   ]);
   const isToday = (t) => !t.parent_id && !t.someday && ((t.due_date && t.due_date <= today) || (t.deadline && t.deadline <= today));
   const isEve = (t) => t.evening && t.due_date === today;
-  const sort = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort;
   const tops = topTasks(tasks, today);
   const topIds = new Set(tops.map((t) => t.id));
   const list = tasks.filter((t) => isToday(t) && !topIds.has(t.id));
   const urgent = (t) => (t.deadline && t.deadline <= today ? 0 : 1); // due deadlines come right after the Daily Missions
-  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort((a, b) => urgent(a) - urgent(b) || sort(a, b)), ...list.filter(isEve).sort(sort)];
+  const ordered = [...tops, ...list.filter((t) => !isEve(t)).sort((a, b) => urgent(a) - urgent(b) || byWhen(a, b)), ...list.filter(isEve).sort(byWhen)];
   const listName = new Map(projects.filter((p) => p.id !== 'inbox').map((p) => [p.id, plainName(p.name)]));
   const st = focusRaw ? JSON.parse(focusRaw) : null;
   let focus = null;
   if (st) {
     const t = st.task_id ? tasks.find((x) => x.id === st.task_id) : null;
-    focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st, Date.now()), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
+    focus = { id: st.id, phase: st.phase, status: st.status, ends_at: st.ends_at || null, remaining: secsLeft(st), duration: st.duration, round: st.round, habit_id: st.habit_id || null, task_title: t?.title || habits.find((h) => h.id === st.habit_id)?.name || null };
   }
   const rows = ordered.slice(0, 30).map((t) => ({
     id: t.id, title: t.title, time: t.due_time || null, end: endTime(t), priority: t.priority, evening: !!isEve(t),
     overdue: !!(t.due_date && t.due_date < today), deadline: !!(t.deadline && t.deadline <= today), top: topIds.has(t.id),
-    moved: movedMark(t), dur: durLabel(t.duration_min) || null, list: listName.get(t.project_id) || null,
+    moved: movedMark(t), dur: fmtDuration(t.duration_min) || null, list: listName.get(t.project_id) || null,
     ...(t.deadline && daysTo(t.deadline, today) <= 7 ? dlLabel(t.deadline, today) : {}),
   }));
   // only what has its time today; the time of an overdue task belongs to another day
   const timed = rows.filter((r, i) => r.time && ordered[i].due_date === today);
   placeGrid([...events.filter((e) => !e.all_day).map((e) => ({ item: e, from: e.start, to: e.end })), ...timed.map((r) => ({ item: r, from: r.time, to: r.end }))]);
   return {
-    today, open: ordered.length, done, every: settings.long_every, focus,
+    today, open: ordered.length, done: done.n, every: settings.long_every, focus,
     focus_min: settings.focus_min, focus_today: { seconds: focusToday?.seconds || 0, rounds: focusToday?.rounds || 0 },
     events, top_name: TOP_NAME, // read by app builds before 119
     // habits_next: the first minutes of tomorrow, until iOS lets the widget load again
@@ -408,7 +420,7 @@ export async function widgetData(env) {
   };
 }
 
-async function snooze(env, { task_id, until }) {
+export async function snooze(env, { task_id, until }) {
   const task = await T.getTask(env, task_id);
   if (!task) throw new T.InputError('Aufgabe nicht gefunden');
   if (until === 'tomorrow') {
@@ -417,13 +429,14 @@ async function snooze(env, { task_id, until }) {
   // in one hour, rounded up to 5 minutes
   const at = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3);
   const { date, time } = localNow(env.TIMEZONE, at);
-  return T.updateTask(env, task_id, { due_date: date, due_time: time });
+  const moved = await T.updateTask(env, task_id, { due_date: date, due_time: time, only_today: true }); // a repeating task keeps its usual time
+  await T.remindAt(env, task_id, at); // whatever reminders the task has of its own
+  return moved;
 }
 
 // ---------------------------------------------------------------- UDID of an iPhone (for developer.apple.com → Devices)
 // iOS "Profile Service": Safari loads the profile, Settings asks once, the device POSTs its UDID here
 // (signed plist), we answer 301 → Safari shows it. Nothing is installed or stored.
-const xml = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 
 async function udid(request, url) {
   const base = url.origin + '/auth/native/udid';
@@ -437,29 +450,19 @@ async function udid(request, url) {
     const id = url.searchParams.get('udid') || '';
     const ok = /^[0-9A-Fa-f-]{24,40}$/.test(id);
     const product = (url.searchParams.get('product') || '').replace(/[^\w,]/g, '');
-    const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Geräte-ID</title><style>
-:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--tx:#111;--mut:#6b7280;--blue:#2f63e0}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--tx:#f5f5f7;--mut:#9ca3af;--blue:#5b8cff}}
-body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.45 -apple-system,system-ui,sans-serif;padding:24px 16px}
-.c{max-width:480px;margin:0 auto;background:var(--card);border-radius:18px;padding:22px}
-h1{font-size:22px;margin:0 0 6px}p{color:var(--mut);margin:0 0 16px}
-code{display:block;font:600 19px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;background:var(--bg);border-radius:12px;padding:14px;margin:0 0 14px;user-select:all;-webkit-user-select:all}
-button,a.b{display:block;width:100%;box-sizing:border-box;text-align:center;border:0;border-radius:12px;padding:15px;font:600 17px -apple-system,system-ui,sans-serif;background:var(--blue);color:#fff;text-decoration:none;margin-bottom:10px}
-a.b.s{background:var(--bg);color:var(--blue)}</style></head><body><div class="c">
-${ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? xml(product) + ' · ' : ''}bei Apple unter Devices eintragen.</p>
-<code id="u">${xml(id)}</code><button id="cp">Kopieren</button>
-<a class="b s" href="https://developer.apple.com/account/resources/devices/add">Bei Apple eintragen</a>
-<p>Das Profil wurde nicht installiert – du musst nichts löschen.</p>` : `<h1>Keine Geräte-ID erhalten</h1><p>Bitte nochmal versuchen: Profil laden → Einstellungen → „Profil geladen“ → Installieren.</p><a class="b" href="${base}">Nochmal</a>`}
-</div><script>document.getElementById('cp')?.addEventListener('click',async(e)=>{try{await navigator.clipboard.writeText(document.getElementById('u').textContent);e.target.textContent='Kopiert ✓'}catch{getSelection().selectAllChildren(document.getElementById('u'))}})</script></body></html>`;
-    return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    return page('Geräte-ID', ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? esc(product) + ' · ' : ''}bei Apple unter Devices eintragen.</p>
+<code id="u">${esc(id)}</code><button class="primary" id="cp">Kopieren</button>
+<a class="b" href="https://developer.apple.com/account/resources/devices/add">Bei Apple eintragen</a>
+<p style="margin-top:14px">Das Profil wurde nicht installiert – du musst nichts löschen.</p>
+<script>document.getElementById('cp').addEventListener('click',async(e)=>{try{await navigator.clipboard.writeText(document.getElementById('u').textContent);e.target.textContent='Kopiert ✓'}catch{getSelection().selectAllChildren(document.getElementById('u'))}})</script>`
+      : `<h1>Keine Geräte-ID erhalten</h1><p>Bitte nochmal versuchen: Profil laden → Einstellungen → „Profil geladen“ → Installieren.</p><a class="b primary" href="${base}">Nochmal</a>`);
   }
   if (request.method === 'GET' && url.pathname === '/auth/native/udid') {
     const profile = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>PayloadContent</key><dict>
-<key>URL</key><string>${xml(base)}</string>
+<key>URL</key><string>${esc(base)}</string>
 <key>DeviceAttributes</key><array><string>UDID</string><string>PRODUCT</string><string>VERSION</string></array>
 </dict>
 <key>PayloadOrganization</key><string>NTD's</string>
@@ -480,7 +483,7 @@ ${ok ? `<h1>Deine Geräte-ID (UDID)</h1><p>${product ? xml(product) + ' · ' : '
 // session_id "task:<id>". rank = relevance: iOS lists the newest pin first and shows it in the Dynamic Island (the focus timer beats them all).
 // iOS ends a Live Activity after 8 hours – the cron starts a fresh one (not at night) while the task stays pinned.
 const LIVE_MAX_MS = (7 * 60 + 45) * 60e3;
-export const MAX_PINS = 4;
+const MAX_PINS = 4;
 const FOCUS_RANK = 1000;
 
 export async function getPins(env) {
@@ -501,11 +504,11 @@ export async function setLiveTask(env, taskId, on = true) {
     pins.push({ id: T.uid(), task_id: taskId, started_at: Date.now(), day: localNow(env.TIMEZONE).date, rank: Math.max(0, ...pins.map((p) => p.rank || 0)) + 1 });
   }
   await savePins(env, pins);
-  await liveTaskSync(env, { only: taskId || 'none' });
-  return liveView(await getPins(env));
+  await later(env, liveTaskSync(env, { only: taskId || 'none' }));
+  return liveView(pins);
 }
 /** `live` = the newest pin, for app versions that know only one. */
-export const liveView = (pins) => ({ live: pins.at(-1) || null, lives: pins });
+const liveView = (pins) => ({ live: pins.at(-1) || null, lives: pins });
 
 /** After a task changed: refresh the lock-screen activity if it shows this task; `done` = just ticked (a repeating task stays open, but its pin ends too). */
 export async function touchLiveTask(env, taskId, { done = false } = {}) {
@@ -534,7 +537,7 @@ async function taskContent(env, task) {
   const short = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
   const when = task.due_date ? (task.due_date < today ? 'überfällig' : task.due_date === today ? 'heute' : short(task.due_date)) : '';
   const sub = [p?.name, [when, task.due_time].filter(Boolean).join(' '), task.deadline ? '🎯 ' + short(task.deadline) : ''].filter(Boolean).join(' · ');
-  const l = dlLabel(task.deadline, today), dur = endTime(task) ? '' : durLabel(task.duration_min);
+  const l = dlLabel(task.deadline, today), dur = endTime(task) ? '' : fmtDuration(task.duration_min);
   const day = !task.due_date || task.due_date === today ? '' : daysTo(task.due_date, today) === 1 ? 'morgen' : when;
   const at = [day, timeSpan(task)].filter(Boolean).join(' ');
   // the one thing next to the camera: a deadline that is due, else the time, else the deadline, else the duration
@@ -550,7 +553,7 @@ async function taskContent(env, task) {
  * Brings the Live Activities of the pinned tasks in line: starts missing ones, ends those whose pin is gone or whose task is done.
  * Running ones get an update if `only` is null or their task id (iOS limits how often an activity may be updated).
  */
-export async function liveTaskSync(env, { only = null, done = null } = {}) {
+async function liveTaskSync(env, { only = null, done = null } = {}) {
   const pins = await getPins(env);
   const list = await Promise.all(pins.map(async (pin) => ({ pin, sid: 'task:' + pin.id, task: await T.getTask(env, pin.task_id) })));
   const isOver = (x) => !x.task || !!x.task.completed_at || x.task.id === done;

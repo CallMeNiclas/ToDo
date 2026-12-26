@@ -3,7 +3,8 @@
 // on the stored JSON makes sure a phase end is processed – and notified – exactly once.
 import { getSetting, getUserSettings, InputError, uid } from './tasks.js';
 import { localNow, zonedToUtc } from './time.js';
-import { liveActivitySync } from './native.js';
+import { liveActivitySync, secsLeft } from './native.js';
+import { later } from './util.js';
 import { addHabitFocus, listHabits } from './habits.js';
 import { habitState } from '../public/js/habits.js';
 
@@ -25,8 +26,7 @@ const cfgOf = (s) => ({
   focus: s.focus_min * 60, short: s.short_min * 60, long: s.long_min * 60,
   every: Math.max(1, s.long_every), autoBreak: Number(s.auto_break) === 1,
 });
-const left = (st, now) => (st.status === 'running' ? Math.max(0, Math.ceil((st.ends_at - now) / 1000)) : st.remaining);
-const focusedSoFar = (st, now) => (st && st.phase === 'focus' && st.status !== 'ready' ? st.duration - left(st, now) : 0);
+const focusedSoFar = (st, now) => (st && st.phase === 'focus' && st.status !== 'ready' ? st.duration - secsLeft(st, now) : 0);
 
 /** State after the current phase is over (time up or skipped). A habit's timer is one round without breaks. */
 function nextState(st, cfg, now) {
@@ -42,22 +42,17 @@ function nextState(st, cfg, now) {
 
 async function logFocus(env, st, seconds, completed, now) {
   if (!completed && seconds < 60) return; // ignore fragments under a minute
-  if (st.habit_id) {
-    const h = await env.DB.prepare('SELECT name FROM habit_items WHERE id = ?').bind(st.habit_id).first();
-    await env.DB.prepare('INSERT INTO focus_log (habit_id, title, seconds, completed, ended_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(st.habit_id, h?.name || null, Math.round(seconds), completed ? 1 : 0, new Date(now).toISOString()).run();
-    return addHabitFocus(env, st.habit_id, seconds, completed, new Date(now));
-  }
-  const t = st.task_id ? await env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id).first() : null;
-  await env.DB.prepare('INSERT INTO focus_log (task_id, title, seconds, completed, ended_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(st.task_id || null, t?.title || null, Math.round(seconds), completed ? 1 : 0, new Date(now).toISOString()).run();
+  const of = st.habit_id ? env.DB.prepare('SELECT name AS title FROM habit_items WHERE id = ?').bind(st.habit_id) : st.task_id ? env.DB.prepare('SELECT title FROM tasks WHERE id = ?').bind(st.task_id) : null;
+  await env.DB.prepare('INSERT INTO focus_log (task_id, habit_id, title, seconds, completed, ended_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(st.habit_id ? null : st.task_id || null, st.habit_id || null, (await of?.first())?.title || null, Math.round(seconds), completed ? 1 : 0, new Date(now).toISOString()).run();
+  if (st.habit_id) return addHabitFocus(env, st.habit_id, seconds, completed, new Date(now));
 }
 
 async function notifyHabit(env, deliver, st, h) {
   if (!h) return;
   const { done, left, streak } = habitState(h, localNow(env.TIMEZONE).date), unit = h.period === 'week' ? 'Wochen' : 'Tage';
   const body = [`${Math.round(st.duration / 60)} Min. Fokus`, done ? (streak > 1 ? `${streak} ${unit} in Folge` : 'Ziel erreicht') : h.kind === 'focus' ? `noch ${Math.ceil(left)} Min.` : ''].filter(Boolean).join(' · ');
-  try { await deliver(env, { title: `${done ? '✅' : '🍅'} ${h.name}${done ? ' geschafft' : ''}`, body, tag: 'focus', path: '/#/habits' }); } catch (e) { console.error('focus notify', e); }
+  await deliver(env, { title: `${done ? '✅' : '🍅'} ${h.name}${done ? ' geschafft' : ''}`, body, tag: 'focus', path: '/#/habits' });
 }
 
 async function notifyPhase(env, deliver, prev, next) {
@@ -72,7 +67,7 @@ async function notifyPhase(env, deliver, prev, next) {
     title = '⏰ Pause vorbei';
     body = task ? `Weiter mit „${task.title}“?` : 'Bereit für die nächste Fokus-Runde?';
   }
-  try { await deliver(env, { title, body, tag: 'focus', path: '/#/focus' }); } catch (e) { console.error('focus notify', e); }
+  await deliver(env, { title, body, tag: 'focus', path: '/#/focus' });
 }
 
 /** Process a phase whose time is up. Safe to call from several places at once. */
@@ -83,23 +78,21 @@ async function advanceIfDue(env, deliver, now = Date.now()) {
     const next = nextState(st, cfgOf(await getUserSettings(env)), now);
     if (!(await cas(env, raw, next))) continue;
     const habit = st.phase === 'focus' ? await logFocus(env, st, st.duration, true, now) : null;
-    await Promise.all([st.habit_id ? notifyHabit(env, deliver, st, habit) : notifyPhase(env, deliver, st, next), syncLive(env, next)]);
+    await later(env, Promise.all([st.habit_id ? notifyHabit(env, deliver, st, habit) : notifyPhase(env, deliver, st, next), syncLive(env)]));
     return next;
   }
   return null;
 }
 
-/** iPhone Live Activities follow every change; a failure there must never break the timer itself. */
-async function syncLive(env, st) {
-  try { await liveActivitySync(env, st); } catch (e) { console.error('live activity sync', e); }
-}
+/** iPhone Live Activities follow every change. It runs after the answer, so it takes the state of that moment: two quick changes cannot overtake each other. */
+const syncLive = async (env) => liveActivitySync(env, await getFocus(env));
 
 export async function getFocus(env) {
   return (await read(env)).st;
 }
 
 export async function focusState(env) {
-  const { st } = await read(env);
+  const st = await getFocus(env);
   const day = localNow(env.TIMEZONE).date;
   const since = zonedToUtc(day, '00:00', env.TIMEZONE).toISOString();
   const sum = 'SELECT COUNT(CASE WHEN completed = 1 THEN 1 END) AS rounds, COALESCE(SUM(seconds), 0) AS seconds FROM focus_log';
@@ -158,7 +151,7 @@ export async function focusAction(env, body = {}, deliver) {
       throw new InputError('Kein Fokus aktiv');
     } else if (action === 'pause') {
       if (st.status !== 'running') return focusState(env);
-      next = { ...st, status: 'paused', remaining: left(st, now), ends_at: null };
+      next = { ...st, status: 'paused', remaining: secsLeft(st, now), ends_at: null };
     } else if (action === 'resume') {
       if (st.status !== 'paused') return focusState(env);
       next = { ...st, status: 'running', ends_at: now + st.remaining * 1000 };
@@ -173,7 +166,7 @@ export async function focusAction(env, body = {}, deliver) {
     }
     if (await cas(env, raw, next)) {
       if (partial) await logFocus(env, st, partial, false, now);
-      if (next !== st) await syncLive(env, next);
+      if (next !== st) await later(env, syncLive(env));
       return focusState(env);
     }
   }

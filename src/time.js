@@ -1,5 +1,11 @@
 // Time zone helpers. All task dates/times are stored as local (owner's zone) values;
 // notification instants are stored as UTC ISO strings.
+import { addDays, isoWeekday } from '../public/js/parse.js';
+
+export { addDays, isoWeekday };
+
+export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // Building an Intl.DateTimeFormat is expensive (zone data lookup) – build one per zone and reuse it.
 const FMT = new Map();
@@ -39,19 +45,6 @@ export function zonedToUtc(dateStr, timeStr, tz) {
 export function localNow(tz, date = new Date()) {
   const p = parts(date, tz);
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
-}
-
-export function addDays(dateStr, n) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + n));
-  return t.toISOString().slice(0, 10);
-}
-
-/** ISO weekday 1 (Mon) .. 7 (Sun) */
-export function isoWeekday(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return wd === 0 ? 7 : wd;
 }
 
 function addMonths(dateStr, n, dayOfMonth) {

@@ -2,12 +2,11 @@
 // Each row of habit_breaks is one span. When two overlap the newer one wins, so „Krank“ in the middle of a holiday lies on top and
 // the holiday goes on afterwards. A change to a running break counts from today: the row is cut and a new one follows it.
 import { getSetting, InputError, uid } from './tasks.js';
-import { localNow, addDays, zonedToUtc } from './time.js';
+import { localNow, addDays, zonedToUtc, DATE_RE } from './time.js';
 import { listEvents } from './google.js';
 import { listHabits, parseNumber, refreshRun } from './habits.js';
 import { bedMoved } from './health.js';
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const KINDS = ['holiday', 'sick', 'pause'];
 export const BACK_DAYS = 3; // a break can begin this many days ago, so that a lost streak is not saved weeks later
 const covers = (r, day) => r.from_day <= day && (!r.to_day || day <= r.to_day);

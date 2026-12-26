@@ -15,7 +15,7 @@ export function testEnv() {
   }
   const env = {
     TIMEZONE: 'Europe/Berlin', OWNER_EMAIL: 'test@example.com',
-    DB: { prepare: (s) => new Stmt(s), batch: async (l) => { const o = []; for (const s of l) o.push(/^\s*SELECT/i.test(s.sql) ? await s.all() : await s.run()); return o; } },
+    DB: { prepare: (s) => new Stmt(s), batch: async (l) => { const o = []; for (const s of l) o.push(/^\s*SELECT|RETURNING/i.test(s.sql) ? await s.all() : await s.run()); return o; } },
   };
   return { db, env };
 }

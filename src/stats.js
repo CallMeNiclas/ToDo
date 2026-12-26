@@ -5,11 +5,13 @@
 import { localNow, offsetMin, zonedToUtc, addDays } from './time.js';
 import { getSetting, setSetting, InputError } from './tasks.js';
 import { habitStats, wrappedHabits } from './habits.js';
+import { weekStart } from '../public/js/habits.js';
+import { fmtDuration } from '../public/js/parse.js';
 
 const DAY = 86400000;
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-export const monthName = (ym) => MONTHS[+ym.slice(5, 7) - 1];
+const monthName = (ym) => MONTHS[+ym.slice(5, 7) - 1];
 
 /** Offset segments [{until(ms), off(min)}] between from and to. */
 let segCache = null;
@@ -44,10 +46,6 @@ async function segsFor(env, fromIso, toIso) {
   const from = first ? Date.parse(first) - DAY : Date.now() - DAY;
   return segments(env.TIMEZONE, from, Date.parse(toIso || new Date().toISOString()) + DAY);
 }
-export const fmtDur = (sec) => {
-  const m = Math.round(sec / 60);
-  return m >= 60 ? `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}` : `${m} Min.`;
-};
 // Focus time per task or habit; the current title wins over the one logged (both can be renamed).
 const FID = 'COALESCE(f.task_id, f.habit_id)';
 const focusTasks = (cols = '') => `SELECT ${cols}${FID} AS id, COALESCE(MAX(t.title), MAX(h.name), MAX(f.title), 'Gelöschte Aufgabe') AS title,
@@ -101,41 +99,26 @@ export async function getStats(env) {
   };
 }
 
-/** Focus totals in minutes (for Claude). */
-export function focusTotals(stats) {
-  const t = stats.today;
-  const weekStart = addDays(t, -((new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7));
-  const o = { today_min: 0, week_min: 0, month_min: 0, year_min: 0, total_min: 0, rounds_total: 0 };
-  for (const [d, [s, r]] of Object.entries(stats.focus?.days || {})) {
-    const m = s / 60;
-    o.total_min += m; o.rounds_total += r;
-    if (d === t) o.today_min += m;
-    if (d >= weekStart && d <= t) o.week_min += m;
-    if (d.slice(0, 7) === t.slice(0, 7)) o.month_min += m;
-    if (d.slice(0, 4) === t.slice(0, 4)) o.year_min += m;
+/** Sums of a value per day ({ day: n }) for today, this week, month, year and in all. */
+function sums(days, t) {
+  const from = weekStart(t), o = { today: 0, week: 0, month: 0, year: 0, all: 0 };
+  for (const [d, n] of Object.entries(days)) {
+    o.all += n;
+    if (d === t) o.today += n;
+    if (d >= from && d <= t) o.week += n;
+    if (d.slice(0, 7) === t.slice(0, 7)) o.month += n;
+    if (d.slice(0, 4) === t.slice(0, 4)) o.year += n;
   }
-  for (const k of Object.keys(o)) o[k] = Math.round(o[k]);
   return o;
 }
-
-/** Totals for Claude / quick numbers. */
-export function totals(stats) {
-  const t = stats.today;
-  const wd = (new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7; // 0 = Monday
-  const weekStart = addDays(t, -wd);
-  let today = 0, week = 0, month = 0, year = 0, all = 0;
-  for (const [d, n] of Object.entries(stats.days)) {
-    all += n;
-    if (d === t) today += n;
-    if (d >= weekStart && d <= t) week += n;
-    if (d.slice(0, 7) === t.slice(0, 7)) month += n;
-    if (d.slice(0, 4) === t.slice(0, 4)) year += n;
-  }
-  return { today, week, month, year, all };
+/** Done tasks and focus minutes in numbers, for Claude. */
+export const totals = (stats) => sums(stats.days, stats.today);
+export function focusTotals({ focus, today }) {
+  const o = sums(Object.fromEntries(Object.entries(focus.days).map(([d, [sec]]) => [d, sec / 60])), today);
+  return { today_min: Math.round(o.today), week_min: Math.round(o.week), month_min: Math.round(o.month), year_min: Math.round(o.year), total_min: Math.round(o.all), rounds_total: Object.values(focus.days).reduce((n, [, r]) => n + r, 0) };
 }
 
-const prevMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
-const nextMonth = (ym) => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+const shiftMonth = (ym, n) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7);
 
 /** Monthly review ("Wrapped") for "YYYY-MM". */
 export async function getWrapped(env, ym) {
@@ -143,14 +126,14 @@ export async function getWrapped(env, ym) {
   const tz = env.TIMEZONE;
   const today = localNow(tz).date;
   const from = zonedToUtc(ym + '-01', '00:00', tz).toISOString();
-  const to = zonedToUtc(nextMonth(ym) + '-01', '00:00', tz).toISOString();
-  const pFrom = zonedToUtc(prevMonth(ym) + '-01', '00:00', tz).toISOString();
+  const to = zonedToUtc(shiftMonth(ym, 1) + '-01', '00:00', tz).toISOString();
+  const pFrom = zonedToUtc(shiftMonth(ym, -1) + '-01', '00:00', tz).toISOString();
   const segs = await segsFor(env, pFrom, to);
   const L = localExpr(segs), LF = localExpr(segs, 'f.ended_at');
   const W = 'completed_at >= ? AND completed_at < ?';
   const WF = 'f.ended_at >= ? AND f.ended_at < ?';
   const q = (sql, ...b) => env.DB.prepare(sql).bind(...b);
-  const [days, hours, weekdays, projects, sums, prev, longest, first, fsum, fbest, ftasks, fprev] = await env.DB.batch([
+  const [[days, hours, weekdays, projects, sums, prev, longest, first, fsum, fbest, ftasks, fprev], names, habits] = await Promise.all([env.DB.batch([
     q(`SELECT substr(${L}, 1, 10) AS d, COUNT(*) AS n FROM completions WHERE ${W} GROUP BY d ORDER BY d`, from, to),
     q(`SELECT CAST(substr(${L}, 12, 2) AS INTEGER) AS h, COUNT(*) AS n FROM completions WHERE ${W} GROUP BY h`, from, to),
     q(`SELECT CAST(strftime('%w', ${L}) AS INTEGER) AS w, COUNT(*) AS n FROM completions WHERE ${W} GROUP BY w`, from, to),
@@ -165,8 +148,7 @@ export async function getWrapped(env, ym) {
     q(`SELECT substr(${LF}, 1, 10) AS d, SUM(seconds) AS s FROM focus_log f WHERE ${WF} GROUP BY d ORDER BY s DESC LIMIT 1`, from, to),
     q(`${focusTasks()} WHERE ${WF} AND ${FID} IS NOT NULL GROUP BY ${FID} ORDER BY s DESC LIMIT 3`, from, to),
     q(`SELECT COALESCE(SUM(seconds), 0) AS s FROM focus_log f WHERE ${WF}`, pFrom, from),
-  ]);
-  const [names, habits] = await Promise.all([projectNames(env), habitStats(env)]);
+  ]), projectNames(env), habitStats(env)]);
   const s = sums.results[0] || {};
   const total = s.n || 0;
   const dayList = days.results;
@@ -195,7 +177,7 @@ export async function getWrapped(env, ym) {
   } : null;
   return {
     month: ym, name: monthName(ym), year: +ym.slice(0, 4), partial: ym >= today.slice(0, 7),
-    total, prev: { month: prevMonth(ym), name: monthName(prevMonth(ym)), total: prev.results[0]?.n || 0 },
+    total, prev: { month: shiftMonth(ym, -1), name: monthName(shiftMonth(ym, -1)), total: prev.results[0]?.n || 0 },
     days: Object.fromEntries(dayList.map((r) => [r.d, r.n])), days_in_month: daysInMonth, active_days: dayList.length, elapsed_days: elapsed,
     avg_per_day: elapsed ? Math.round((total / elapsed) * 10) / 10 : 0,
     best_day: best ? { date: best.d, weekday: WD[new Date(best.d + 'T12:00:00Z').getUTCDay()], n: best.n } : null,
@@ -212,10 +194,10 @@ export async function getWrapped(env, ym) {
 }
 
 /** Cron: on the 1st of a month at 09:00 local time, announce last month's Wrapped (once). */
-export async function maybeAnnounceWrapped(env, deliver, at = new Date()) {
+export async function maybeAnnounceWrapped(env, deliver, log, at = new Date()) {
   const now = localNow(env.TIMEZONE, at);
   if (!now.date.endsWith('-01') || now.time < '09:00') return;
-  const ym = prevMonth(now.date.slice(0, 7));
+  const ym = shiftMonth(now.date.slice(0, 7), -1);
   if ((await getSetting(env, 'wrapped_announced')) === ym) return;
   await setSetting(env, 'wrapped_announced', ym); // first: never announce twice, even if delivery is slow
   const from = zonedToUtc(ym + '-01', '00:00', env.TIMEZONE).toISOString();
@@ -227,12 +209,11 @@ export async function maybeAnnounceWrapped(env, deliver, at = new Date()) {
   const n = c.n, fs = f.s;
   if (!n && fs < 60) return;
   const parts = [`${n} Aufgabe${n === 1 ? '' : 'n'} erledigt`];
-  if (fs >= 60) parts.push(`${fmtDur(fs)} fokussiert`);
+  if (fs >= 60) parts.push(`${fmtDuration(Math.round(fs / 60))} fokussiert`);
   const res = await deliver(env, {
     title: `🎉 Dein NTD’s Wrapped für ${monthName(ym)}`,
     body: `${parts.join(' · ')} – tippe für deinen Monatsrückblick`,
     tag: 'wrapped-' + ym, path: '/#/wrapped/' + ym,
   });
-  await env.DB.prepare('INSERT INTO push_log (title, devices, ok, detail) VALUES (?, ?, ?, ?)')
-    .bind(`Wrapped ${monthName(ym)}`, res.devices, res.ok, res.errors.join(' · ').slice(0, 500)).run();
+  await log(env, `Wrapped ${monthName(ym)}`, res);
 }

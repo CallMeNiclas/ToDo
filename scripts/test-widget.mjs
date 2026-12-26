@@ -3,7 +3,7 @@ import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { testEnv, fakeApns } from './lib/db.mjs';
 import * as H from '../src/habits.js';
-import { widgetData, placeGrid } from '../src/native.js';
+import { widgetData, widgetCron, placeGrid } from '../src/native.js';
 import * as T from '../src/tasks.js';
 import { handleApi } from '../src/api.js';
 import { callTool } from '../src/mcp.js';
@@ -83,11 +83,15 @@ const [steps, ag1] = await H.listHabits(env);
 {
   await plain.DB.prepare("INSERT INTO native_devices (id, name, token_hash, apns_token, created_at) VALUES ('d', 'iPhone', 'x', 'tok', '2026-12-24')").run();
   const post = (headers) => handleApi(new Request(`https://x/api/habits/${ag1.id}/log`, { method: 'POST', headers, body: '{"value":1}' }), env);
-  const silent = () => take().filter((m) => m.aps?.['content-available']).length;
+  const later = (min) => Date.now() + min * 60e3, silent = () => take().filter((m) => m.aps?.['content-available']).length;
   take();
-  assert.equal((await post({ 'User-Agent': 'Mozilla' })).status, 200); assert.equal(silent(), 1, 'vom PC: Widget lädt neu');
-  await post({ 'User-Agent': 'Mozilla NTDApp/1.0' }); await post({ Authorization: 'Bearer x' }); assert.equal(silent(), 0, 'aus der App nicht nötig');
-  await callTool(env, 'log_habit', { habit: 'AG1' }); assert.equal(silent(), 1, 'von Claude');
+  assert.equal((await post({ 'User-Agent': 'Mozilla' })).status, 200); await post({ 'User-Agent': 'Mozilla' });
+  assert.equal(silent(), 0); await widgetCron(env); assert.equal(silent(), 1, 'vom PC: Widget lädt neu, ein Push für alles');
+  await widgetCron(env, later(30)); assert.equal(silent(), 0, 'nichts Neues');
+  await post({ 'User-Agent': 'Mozilla NTDApp/1.0' }); await post({ Authorization: 'Bearer x' }); await widgetCron(env, later(30)); assert.equal(silent(), 0, 'aus der App nicht nötig');
+  await callTool(env, 'log_habit', { habit: 'AG1' }); await widgetCron(env, later(5)); assert.equal(silent(), 0, 'höchstens alle zehn Minuten');
+  await widgetCron(env, later(11)); assert.equal(silent(), 1, 'von Claude');
+  await callTool(env, 'add_tasks', { tasks: [{ title: 'Von Claude' }] }); await widgetCron(env, later(30)); assert.equal(silent(), 1, 'auch Aufgaben');
   ok('Änderung am PC oder durch Claude frischt das Widget auf');
 }
 {

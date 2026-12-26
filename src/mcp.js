@@ -1,13 +1,14 @@
 // MCP server (Streamable HTTP, JSON responses, stateless) – lets Claude read and manage NTD's.
 import * as T from './tasks.js';
 import { listEvents, GoogleNotConnected } from './google.js';
-import { localNow, addDays, isoWeekday, zonedToUtc } from './time.js';
-import { touchLiveTask, nativeRefreshWidgets } from './native.js';
+import { localNow, addDays, isoWeekday, zonedToUtc, DATE_RE } from './time.js';
+import { taskChanged, widgetsStale } from './native.js';
+import { later } from './util.js';
 import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
 import { listBreaks, saveBreak, endBreak } from './breaks.js';
 import { taskHistory } from './history.js';
-import { isAnytime, isMission, missionDay, missionOk, TOP_N, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
+import { isAnytime, isMission, missionDay, missionOk, TOP_N, byWhen, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -187,7 +188,6 @@ function toInput(c, a, existing) {
   return input;
 }
 function whenOf(t, today) {
-  if (t.someday) return 'someday';
   if (!t.due_date) return 'anytime';
   if (t.due_date <= today) return t.evening ? 'evening' : 'today';
   return t.due_date;
@@ -215,7 +215,7 @@ function view(c, t, all) {
   }
   return out;
 }
-const sortTasks = (list) => list.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.due_time || '99').localeCompare(b.due_time || '99') || a.priority - b.priority || a.sort - b.sort);
+const sortTasks = (list) => list.sort(byWhen);
 
 async function calendar(env, from, toInclusive) {
   try {
@@ -243,24 +243,24 @@ export async function callTool(env, name, a = {}) {
   const top = (list) => list.filter((t) => !t.parent_id);
   switch (name) {
     case 'get_overview': {
-      const all = await T.listOpenTasks(env);
-      const open = top(all).filter((t) => !t.someday);
+      const [all, missions, events, habits] = await Promise.all([T.listOpenTasks(env), T.listMissions(env, c.today), calendar(env, c.today, c.today), listHabits(env, c.today)]);
+      const open = top(all);
       const today = open.filter((t) => t.due_date && t.due_date <= c.today);
       return {
         today: c.today,
         weekday: new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: env.TIMEZONE }).format(new Date()),
-        daily_missions_today: (await T.listMissions(env, c.today)).map((m) => ({ id: m.id, title: m.title, done: m.done })),
+        daily_missions_today: missions.map((m) => ({ id: m.id, title: m.title, done: m.done })),
         overdue: sortTasks(today.filter((t) => t.due_date < c.today)).map((t) => view(c, t, all)),
         today_list: sortTasks(today.filter((t) => t.due_date === c.today && !t.evening)).map((t) => view(c, t, all)),
         this_evening: sortTasks(today.filter((t) => t.due_date === c.today && t.evening)).map((t) => view(c, t, all)),
         deadlines_next_7_days: open.filter((t) => t.deadline && t.deadline <= addDays(c.today, 7)).sort((x, y) => x.deadline.localeCompare(y.deadline)).map((t) => view(c, t, all)),
         inbox_count: open.filter((t) => t.project_id === 'inbox' && !t.due_date).length,
-        calendar_today: await calendar(env, c.today, c.today),
-        habits: (await listHabits(env, c.today)).map((h) => habitView(h, c.today)),
+        calendar_today: events,
+        habits: habits.map((h) => habitView(h, c.today)),
       };
     }
     case 'get_week': {
-      if (a.from_date && !/^\d{4}-\d{2}-\d{2}$/.test(a.from_date)) throw new T.InputError('from_date: Format YYYY-MM-DD');
+      if (a.from_date && !DATE_RE.test(a.from_date)) throw new T.InputError('from_date: Format YYYY-MM-DD');
       const base = a.from_date || (isoWeekday(c.today) === 7 ? addDays(c.today, 1) : c.today), from = addDays(base, 1 - isoWeekday(base)), to = addDays(from, 6);
       const [all, missions, events] = await Promise.all([T.listOpenTasks(env), T.listMissions(env, from, to), calendar(env, from, to)]);
       const open = sortTasks(top(all)), short = (t) => view(c, t, all);
@@ -281,12 +281,10 @@ export async function callTool(env, name, a = {}) {
       const all = await T.listOpenTasks(env);
       let list = top(all);
       const v = a.view || 'all';
-      if (v !== 'someday' && v !== 'all') list = list.filter((t) => !t.someday);
       if (v === 'today') list = list.filter((t) => (t.due_date && t.due_date <= c.today) || (t.deadline && t.deadline <= c.today));
       if (v === 'evening') list = list.filter((t) => t.due_date === c.today && t.evening);
       if (v === 'upcoming') list = list.filter((t) => t.due_date && t.due_date > c.today);
       if (v === 'overdue') list = list.filter((t) => t.due_date && t.due_date < c.today);
-      if (v === 'someday') list = list.filter((t) => t.someday);
       if (v === 'inbox') list = list.filter((t) => t.project_id === 'inbox' && !t.due_date);
       if (v === 'anytime') list = list.filter(isAnytime);
       if (a.project) { const ids = subtree(c, resolveProject(c, a.project)); list = list.filter((t) => ids.has(t.project_id)); }
@@ -324,6 +322,7 @@ export async function callTool(env, name, a = {}) {
           for (const cl of item.checklist || []) await T.createTask(env, { title: String(cl), parent_id: t.id });
           if (item.checklist?.length) out.checklist = item.checklist.length;
           created.push(out);
+          await later(env, taskChanged(env, t.id));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ index: i, title: item.title, error: e.message });
@@ -337,6 +336,7 @@ export async function callTool(env, name, a = {}) {
         try {
           const existing = await T.getTask(env, item.id);
           updated.push(view(c, await T.updateTask(env, item.id, toInput(c, item, existing), 'claude')));
+          await later(env, taskChanged(env, item.id));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id: item.id, error: e.message });
@@ -350,9 +350,10 @@ export async function callTool(env, name, a = {}) {
       const done = [], failures = [];
       for (const id of a.ids || []) {
         try {
-          if (name === 'complete_tasks') { const r = await T.completeTask(env, id); await touchLiveTask(env, id, { done: true }); done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) }); }
+          if (name === 'complete_tasks') { const r = await T.completeTask(env, id); done.push({ id, title: r.task.title, ...(r.recurred ? { next_due_date: r.task.due_date } : {}) }); }
           else if (name === 'reopen_tasks') { const t = await T.uncompleteTask(env, id); done.push({ id, title: t.title }); }
           else done.push(await T.deleteTask(env, id));
+          await later(env, taskChanged(env, id, { done: name === 'complete_tasks' }));
         } catch (e) {
           if (!(e instanceof T.InputError)) throw e;
           failures.push({ id, error: e.message });
@@ -396,14 +397,16 @@ export async function callTool(env, name, a = {}) {
       if (a.month) out.wrapped = await getWrapped(env, a.month);
       return out;
     }
-    case 'get_habits':
-      { const [list, breaks] = await Promise.all([listHabits(env, c.today), listBreaks(env, c.today)]); return { today: c.today, habits: list.map((h) => habitView(h, c.today)), breaks: breaks.length ? breaks.map((b) => breakView(b, list)) : undefined }; }
+    case 'get_habits': {
+      const [list, breaks] = await Promise.all([listHabits(env, c.today), listBreaks(env, c.today)]);
+      return { today: c.today, habits: list.map((h) => habitView(h, c.today)), breaks: breaks.length ? breaks.map((b) => breakView(b, list)) : undefined };
+    }
     case 'log_habit': {
       const h = findHabit(await listHabits(env, c.today), a.habit);
       if (h.kind === 'sleep') throw new T.InputError('Schlaf kommt aus Apple Health und wird nicht eingetragen');
       if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
       const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
-      await nativeRefreshWidgets(env);
+      await later(env, widgetsStale(env));
       return habitView(logged, c.today);
     }
     case 'manage_break': {
@@ -419,7 +422,7 @@ export async function callTool(env, name, a = {}) {
         for (const x of a.habits || []) { const h = findHabit(list, x.habit); if (x.mode === 'normal') delete habits[h.id]; else habits[h.id] = x.mode === 'pause' ? null : x.goal ?? ''; }
         r = await saveBreak(env, { id: b?.id, kind: a.kind, from: a.from, to: a.to, habits });
       } else throw new T.InputError('Unbekannte action');
-      await nativeRefreshWidgets(env);
+      await later(env, widgetsStale(env));
       return { breaks: r.breaks.map((x) => breakView(x, r.habits)) };
     }
     case 'manage_habit': {
@@ -433,12 +436,12 @@ export async function callTool(env, name, a = {}) {
       if (action === 'create') {
         if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);
         const made = await createHabit(env, input);
-        await nativeRefreshWidgets(env);
+        await later(env, widgetsStale(env));
         return habitView(made, c.today);
       }
       const h = findHabit(list, habit);
-      if (action === 'update') { const now = await updateHabit(env, h.id, input); await nativeRefreshWidgets(env); return habitView(now, c.today); }
-      if (action === 'delete') { await deleteHabit(env, h.id); await nativeRefreshWidgets(env); return { deleted: h.name }; }
+      if (action === 'update') { const now = await updateHabit(env, h.id, input); await later(env, widgetsStale(env)); return habitView(now, c.today); }
+      if (action === 'delete') { await deleteHabit(env, h.id); await later(env, widgetsStale(env)); return { deleted: h.name }; }
       throw new T.InputError('Unbekannte action');
     }
     case 'list_places':

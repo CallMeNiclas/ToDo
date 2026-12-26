@@ -15,14 +15,15 @@ import { localNow } from './time.js';
 import { nativeAlert, badgeCount } from './native.js';
 import { timeSpan } from '../public/js/rules.js';
 
+let vapidKeys = null; // never change: read once per Worker instance
 export async function getVapid(env) {
-  return JSON.parse(await ensureSetting(env, 'vapid', async () => JSON.stringify(await generateVapidKeys())));
+  return vapidKeys ||= JSON.parse(await ensureSetting(env, 'vapid', async () => JSON.stringify(await generateVapidKeys())));
 }
 
 const RETRYABLE = (status) => status === 0 || status === 408 || status === 429 || status >= 500;
 
 /** Web push to devices. muted: 'include' (all), 'exclude' (default) or 'only'. Returns {devices, ok, gone, retryable, errors[]} */
-export async function pushAll(env, payload, { only, muted = 'exclude' } = {}) {
+async function pushAll(env, payload, { only, muted = 'exclude' } = {}) {
   const where = only ? 'WHERE endpoint = ?' : muted === 'include' ? '' : muted === 'only' ? 'WHERE muted = 1' : 'WHERE muted = 0';
   const stmt = env.DB.prepare(`SELECT * FROM push_subscriptions ${where}`);
   const { results } = await (only ? stmt.bind(only) : stmt).all();
@@ -67,8 +68,6 @@ function dueText(task, today) {
   const day = task.due_date === today ? 'Heute' : task.due_date < today ? `Seit ${d}.${m}.` : `${d}.${m}.`;
   return day + (task.due_time ? ` · ${timeSpan(task)} Uhr` : '');
 }
-
-const openTodayCount = (env) => badgeCount(env);
 
 const PO_PRIORITY = { normal: 0, high: 1, emergency: 2 };
 async function pushoverPriority(env, task, kind) {
@@ -132,15 +131,13 @@ function merge(a, b) {
   a.devices += b.devices; a.ok += b.ok; a.gone += b.gone; a.retryable += b.retryable; a.errors.push(...b.errors);
 }
 
-export async function notifyTask(env, task, { kind = 'reminder', reason } = {}) {
+async function notifyTask(env, task, { kind = 'reminder', reason } = {}) {
   const isDeadline = kind === 'deadline';
   const title = (isDeadline ? '🚩 ' : task.priority === 1 ? '❗️ ' : '') + task.title;
   const body = [reason || (isDeadline ? 'Deadline heute' : ''), dueText(task, localNow(env.TIMEZONE).date), task.notes ? task.notes.split('\n')[0].slice(0, 100) : '']
     .filter(Boolean).join(' · ') || 'Erinnerung';
-  const res = await deliver(env, {
-    title, body, tag: `${kind}-${task.id}`, path: '/#/task/' + task.id, badge: await openTodayCount(env),
-    priority: await pushoverPriority(env, task, kind), taskId: task.id,
-  });
+  const [badge, priority] = await Promise.all([badgeCount(env), pushoverPriority(env, task, kind)]);
+  const res = await deliver(env, { title, body, tag: `${kind}-${task.id}`, path: '/#/task/' + task.id, badge, priority, taskId: task.id });
   await log(env, title, res);
   return res;
 }
@@ -167,14 +164,14 @@ export async function runDueNotifications(env) {
      WHERE n.sent_at IS NULL AND n.delivered = 0 AND n.fire_at <= ? AND t.completed_at IS NULL
      ORDER BY n.fire_at LIMIT 25`,
   ).bind(iso).all();
-  for (const n of results) {
+  await Promise.all(results.map(async (n) => {
     // claim (sent_at acts as a lease so overlapping cron runs never double-send)
     const claim = await env.DB.prepare('UPDATE notifications SET sent_at = ?, attempts = attempts + 1 WHERE id = ? AND sent_at IS NULL').bind(iso, n.id).run();
-    if (!claim.meta.changes) continue;
-    if (now.getTime() - Date.parse(n.fire_at) > 6 * 3600 * 1000) continue; // too old (e.g. after an outage): drop silently
+    if (!claim.meta.changes) return;
+    if (now.getTime() - Date.parse(n.fire_at) > 6 * 3600 * 1000) return; // too old (e.g. after an outage): drop silently
     const task = await getTask(env, n.task_id);
-    if (!task) continue;
-    const res = await notifyTask(env, task, { kind: n.kind });
+    if (!task) return;
+    const res = await notifyTask(env, task, { kind: n.kind }).catch((e) => { console.error('reminder', e); return { ok: 0, devices: 1, retryable: 1 }; }); // one that fails must not stop the others
     if (res.ok > 0) {
       await env.DB.prepare('UPDATE notifications SET delivered = 1 WHERE id = ?').bind(n.id).run();
     } else if (res.devices > 0 && n.attempts + 1 < 5 && (res.retryable > 0 || res.gone === 0)) {
@@ -182,7 +179,7 @@ export async function runDueNotifications(env) {
       const retryAt = new Date(now.getTime() + 2 ** (n.attempts + 1) * 60000).toISOString();
       await env.DB.prepare('UPDATE notifications SET sent_at = NULL, fire_at = ? WHERE id = ?').bind(retryAt, n.id).run();
     }
-  }
+  }));
   // housekeeping once an hour
   if (now.getUTCMinutes() === 0) {
     const cutoff = new Date(now.getTime() - 30 * 86400000).toISOString();
@@ -210,7 +207,7 @@ export async function handleLocationHook(request, env) {
   const place = await env.DB.prepare('SELECT * FROM places WHERE name = ?').bind(placeName).first();
   if (!place) return Response.json({ error: 'Ort unbekannt: ' + placeName }, { status: 404 });
   const tasks = (await listOpenTasks(env)).filter((t) => t.place_id === place.id && t.place_event === event);
-  for (const t of tasks) await notifyTask(env, t, { kind: 'place', reason: (event === 'arrive' ? 'Angekommen: ' : 'Verlassen: ') + place.name });
+  await Promise.all(tasks.map((t) => notifyTask(env, t, { kind: 'place', reason: (event === 'arrive' ? 'Angekommen: ' : 'Verlassen: ') + place.name })));
   return Response.json({ ok: true, place: place.name, event, tasks: tasks.map((t) => t.title) });
 }
 

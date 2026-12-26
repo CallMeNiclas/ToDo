@@ -13,7 +13,7 @@ env.GOOGLE_CLIENT_ID = 'c'; env.GOOGLE_CLIENT_SECRET = 's';
 env.OAUTH_KV = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v), delete: async (k) => void kv.delete(k) };
 let n = 0; const ok = (name) => { n++; console.log('✓', name); };
 
-const READ = G.GOOGLE_SCOPES.join(' '), ALL = `${READ} ${G.CAL_WRITE}`;
+const READ = `openid email ${G.CAL_READ}`, ALL = `${READ} ${G.CAL_WRITE}`;
 const cals = { mine: 'owner', team: 'writer', feed: 'reader' };
 const E = (id, o = {}) => ({ id, etag: `"${id}"`, status: 'confirmed', summary: id, start: { dateTime: '2026-12-29T14:00:00+01:00', timeZone: 'Europe/Berlin' }, end: { dateTime: '2026-12-29T15:30:00+01:00', timeZone: 'Europe/Berlin' }, organizer: { self: true }, htmlLink: 'x', ...o });
 const store = { mine: { solo: E('solo'), series: E('series_1', { recurringEventId: 'series' }), team: E('team', { attendees: [{ self: true }, { email: 'a' }, { email: 'b' }, { resource: true }] }), invited: E('invited', { organizer: { email: 'x' }, attendees: [{ self: true }, { email: 'a' }] }), open: E('open', { organizer: { email: 'x' }, guestsCanModify: true, attendees: [{ self: true }] }), birthday: E('birthday', { eventType: 'birthday' }), day: E('day', { start: { date: '2026-12-29' }, end: { date: '2026-12-30' } }), gone: E('gone', { status: 'cancelled' }), late: E('late', { start: { dateTime: '2026-12-29T23:00:00+01:00' }, end: { dateTime: '2026-12-30T01:00:00+01:00' } }) }, team: { shared: E('shared') }, feed: { ro: E('ro') } };

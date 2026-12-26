@@ -6,15 +6,15 @@ import { getVapid, pushDevices, pushLog, subscribe, sendTest, deliver } from './
 import { getFocus, focusState, focusAction } from './focus.js';
 import { pushoverStatus, connectPushover, disconnectPushover, PushoverError } from './pushover.js';
 import { localNow, addDays, isoWeekday, zonedToUtc } from './time.js';
-import { b64url } from './push.js';
+import { json, later, randomToken } from './util.js';
 import { getStats, getWrapped } from './stats.js';
 import { taskHistory } from './history.js';
-import { touchLiveTask, getPins, nativeRefreshWidgets, badgeSync } from './native.js';
+import { getPins, taskChanged, widgetsStale } from './native.js';
 import * as H from './habits.js';
 import { listBreaks, saveBreak, endBreak, suggestBreak } from './breaks.js';
 import { applySleep, healthView } from './health.js';
 
-const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+let originSaved = false; // once per Worker instance
 
 export async function handleApi(request, env) {
   const url = new URL(request.url);
@@ -23,30 +23,33 @@ export async function handleApi(request, env) {
   const body = method === 'GET' || method === 'DELETE' ? {} : await request.json().catch(() => ({}));
   const m = (re) => path.match(re);
   let r;
+  // The answer does not wait for what follows a change: lock screen, number on the icon and, when it came from a browser, the widgets (the app reloads its own).
+  const inApp = request.headers.has('Authorization') || /NTDApp\//.test(request.headers.get('User-Agent') || '');
+  const task = async (change, opt) => { const res = await change; await later(env, taskChanged(env, r?.[1] || res.id, { inApp, ...opt })); return res; };
+  const hab = async (change) => { const res = await change; if (!inApp) await later(env, widgetsStale(env)); return res; };
 
   try {
-    if (!globalThis.__originSaved) {
-      globalThis.__originSaved = true;
-      if ((await T.getSetting(env, 'origin')) !== url.origin) await T.setSetting(env, 'origin', url.origin);
+    if (!originSaved) {
+      originSaved = true;
+      await later(env, T.getSetting(env, 'origin').then((o) => o !== url.origin && T.setSetting(env, 'origin', url.origin)));
     }
 
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, doneToday, vapid, google, focus, live, habits, health, missions, doneMin, breaks, calWrite] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, done, vapid, google, focus, live, habits, health, missions, breaks, calWrite] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env), T.listPlaces(env),
-        T.getUserSettings(env), T.completionsSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
+        T.getUserSettings(env), T.doneSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
         H.listHabits(env, today).catch((e) => { console.error('habits', e); return []; }), // the app must start even if this fails
         healthView(env).catch((e) => { console.error('health', e); return null; }),
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
-        T.doneMinutes(env, startOfToday),
         listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
         canMoveEvents(env),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
-        doneToday, doneMin, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
+        doneToday: done.n, doneMin: done.min, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
         liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done),
       });
     }
@@ -54,19 +57,19 @@ export async function handleApi(request, env) {
     // tasks
     if (path === '/tasks' && method === 'GET') return json({ tasks: await T.listOpenTasks(env), today: localNow(env.TIMEZONE).date });
     if (path === '/tasks/completed' && method === 'GET') return json({ tasks: await T.listCompleted(env, Math.min(300, +url.searchParams.get('limit') || 100)) });
-    if ((r = path.match(/^\/tasks\/([\w-]+)\/history$/)) && method === 'GET') {
+    if ((r = m(/^\/tasks\/([\w-]+)\/history$/)) && method === 'GET') {
       const t = await T.getTask(env, r[1]);
       if (!t) throw new T.InputError('Aufgabe nicht gefunden');
       return json(await taskHistory(env, t));
     }
-    if (path === '/tasks' && method === 'POST') return json(await T.createTask(env, body), 201);
+    if (path === '/tasks' && method === 'POST') return json(await task(T.createTask(env, body)), 201);
     if ((r = m(/^\/tasks\/([\w-]+)$/))) {
       if (method === 'GET') return json(await T.getTask(env, r[1]));
-      if (method === 'PATCH') return json(await withLive(env, r[1], T.updateTask(env, r[1], body)));
-      if (method === 'DELETE') return json(await withLive(env, r[1], T.deleteTask(env, r[1])));
+      if (method === 'PATCH') return json(await task(T.updateTask(env, r[1], body)));
+      if (method === 'DELETE') return json(await task(T.deleteTask(env, r[1])));
     }
-    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await withLive(env, r[1], T.completeTask(env, r[1]), { done: true }));
-    if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await T.uncompleteTask(env, r[1], body));
+    if ((r = m(/^\/tasks\/([\w-]+)\/complete$/)) && method === 'POST') return json(await task(T.completeTask(env, r[1]), { done: true }));
+    if ((r = m(/^\/tasks\/([\w-]+)\/uncomplete$/)) && method === 'POST') return json(await task(T.uncompleteTask(env, r[1], body)));
     if ((r = m(/^\/tasks\/([\w-]+)\/check$/)) && method === 'POST') return json(await T.setChecked(env, r[1], !!body.checked));
     if (path === '/tasks/reorder' && method === 'POST') {
       const ids = Array.isArray(body.ids) ? body.ids.slice(0, 500) : [];
@@ -74,9 +77,7 @@ export async function handleApi(request, env) {
       return json({ ok: true });
     }
 
-    // habits; after a change from a browser the iPhone reloads its widgets (the app does that by itself)
-    const inApp = request.headers.has('Authorization') || /NTDApp\//.test(request.headers.get('User-Agent') || '');
-    const hab = async (change) => { const res = await change; if (!inApp) await nativeRefreshWidgets(env); return res; };
+    // habits
     if (path === '/habits' && method === 'GET') return json({ habits: await H.listHabits(env) });
     if (path === '/habits' && method === 'POST') {
       const made = await hab(H.createHabit(env, body));
@@ -117,10 +118,8 @@ export async function handleApi(request, env) {
     if (path === '/places' && method === 'POST') return json(await T.createPlace(env, body), 201);
     if ((r = m(/^\/places\/([\w-]+)$/)) && method === 'DELETE') return json(await T.deletePlace(env, r[1]));
     if (path === '/location-token' && (method === 'GET' || method === 'POST')) {
-      const token = method === 'POST'
-        ? await (async () => { const t = b64url(crypto.getRandomValues(new Uint8Array(24))); await T.setSetting(env, 'location_token', t); return t; })()
-        : await T.ensureSetting(env, 'location_token', () => b64url(crypto.getRandomValues(new Uint8Array(24))));
-      return json({ token, url: url.origin + '/hooks/location' });
+      if (method === 'POST') await T.setSetting(env, 'location_token', randomToken());
+      return json({ token: await T.ensureSetting(env, 'location_token', () => randomToken()), url: url.origin + '/hooks/location' });
     }
 
     if (path === '/stats' && method === 'GET') return json(await getStats(env));
@@ -138,16 +137,15 @@ export async function handleApi(request, env) {
         const events = await listEvents(env, zonedToUtc(from, '00:00', env.TIMEZONE).toISOString(), zonedToUtc(to, '00:00', env.TIMEZONE).toISOString());
         return json({ connected: true, events });
       } catch (e) {
-        if (e instanceof GoogleNotConnected) return json({ connected: false, events: [], error: e.message });
-        return json({ connected: true, events: [], error: e.message });
+        return json({ connected: !(e instanceof GoogleNotConnected), events: [], error: e.message });
       }
     }
 
     if (path === '/calendar/event' && method === 'PATCH') {
       try {
         const event = await moveEvent(env, body);
-        if (!inApp) await nativeRefreshWidgets(env);
-        return json({ event });
+        await T.setSetting(env, 'widget_events', 'null'); // the widgets keep today's events for some minutes
+        return json({ event: await hab(event) });
       } catch (e) {
         if (e instanceof GoogleNotConnected) throw new T.InputError(e.message);
         if (e.status === 412) throw new T.InputError('Der Termin wurde gerade woanders geändert – bitte neu laden');
@@ -193,12 +191,4 @@ export async function handleApi(request, env) {
     console.error(e);
     return json({ error: 'Serverfehler: ' + e.message }, 500);
   }
-}
-
-/** Runs the task change, then refreshes the lock-screen activity if it shows this task. */
-async function withLive(env, id, promise, opt) {
-  const res = await promise;
-  await touchLiveTask(env, id, opt);
-  await badgeSync(env).catch((e) => console.error('badge', e));
-  return res;
 }
