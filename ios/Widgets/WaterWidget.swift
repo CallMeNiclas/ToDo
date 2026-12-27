@@ -79,7 +79,14 @@ struct WaterAddIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         #if NTD_SAMPLE
         let d = UserDefaults.standard
-        d.set(d.double(forKey: "sampleWater") + amount, forKey: "sampleWater")
+        d.set(d.integer(forKey: "sampleWater") + 1, forKey: "sampleWater")
+        NSLog("NTDWASSER Tipp %.2f beginnt", amount)
+        let n = await Widgets.placed(Widgets.water)
+        NSLog("NTDWASSER Tipp %.2f: %ld Widgets", amount, n)
+        if n > 1, amount != 0.33 { Widgets.reload(Widgets.water) }
+        if n > 1, amount == 0.5 { try? await Task.sleep(for: .seconds(2.2)) }
+        NSLog("NTDWASSER Tipp %.2f fertig", amount)
+        return .result()
         #else
         // the key makes the server count this tap once, even if its answer gets lost and we send it again
         let body: [String: Any] = ["add": amount, "key": String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)), "widget": true]
@@ -88,10 +95,10 @@ struct WaterAddIntent: AppIntent {
         let answer: Data
         do { answer = try await send() } catch let e as URLError where e.code == .networkConnectionLost { answer = try await send() }
         if let w = (try? JSONDecoder().decode(WaterAnswer.self, from: answer))?.water { WidgetStore.tapped(w) }
-        #endif
         // iOS reloads the tapped widget by itself. A second reload is only for another one next to it (small and medium)
         if await Widgets.placed(Widgets.water) > 1 { Widgets.reload(Widgets.water) }
         return .result()
+        #endif
     }
 }
 
@@ -109,6 +116,9 @@ struct WaterProvider: TimelineProvider {
         Task {
             var data = WidgetStore.afterTap, signedIn = true
             if data == nil { (data, signedIn) = await WidgetStore.fetch() }
+            #if NTD_SAMPLE
+            NSLog("NTDWASSER lädt %@ mit %@", "\(context.family)", data?.water?.value ?? "-")
+            #endif
             let now = Date()
             let midnight = DayClock.calendar.startOfDay(for: now.addingTimeInterval(86_400))
             let next = min(now.addingTimeInterval(30 * 60), midnight.addingTimeInterval(60))

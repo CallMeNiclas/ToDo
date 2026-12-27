@@ -88,6 +88,8 @@ jobs:
         run: |
           cd ios/preview
           grep "WASSER" test.log | sort -u || true
+          # when does iOS load which widget after a tap?
+          xcrun simctl spawn "$DEV" log show --last 20m --style compact --predicate 'eventMessage CONTAINS "NTDWASSER"' | grep NTDWASSER | sed -E 's/^([^ ]+ [^ ]+).*NTDWASSER/\1/' | cut -c12-120 || true
           ls -l /tmp/ntd-shots/video.mp4; cat /tmp/ntd-rec.log
           swiftc -O bewegung.swift -o build/bewegung && build/bewegung /tmp/ntd-shots/video.mp4 test.log "$(cat rec.txt)"
           sleep 3

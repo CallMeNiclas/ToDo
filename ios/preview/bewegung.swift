@@ -1,6 +1,7 @@
 // Measures the animation of the water widgets in a video of the Home Screen (test4Water):
 //   bewegung <video> <test.log> <start of the recording, unix seconds>
-// One line for every frame in which something moved: surface of the water left and right, lemon, drops above the rim.
+// For every tap one line per frame in which something moved (time counted from the first change): surface of the water left and
+// right, lemon, drops above the rim. Then a summary: how long did the lemon move, were there drops?
 import AVFoundation
 import Foundation
 
@@ -8,31 +9,38 @@ let args = CommandLine.arguments
 let log = try String(contentsOfFile: args[2], encoding: .utf8)
 let started = Double(args[3].trimmingCharacters(in: .whitespacesAndNewlines))!
 
-struct Box: Hashable { var name: String, x: Double, y: Double, w: Double, h: Double }
+struct Box: Hashable { var name: String, round: String, x: Double, y: Double, w: Double, h: Double }
+struct Tap: Hashable { var round: String, nr: String, at: Double }
 var screen = 402.0
-var taps: [Double] = []
-var fields: [Box] = [], buttons: [Box] = []
-for line in Set(log.split(separator: "\n").map(String.init)) {
+var taps: Set<Tap> = [], ends: Set<Double> = [], fields: Set<Box> = [], buttons: Set<Box> = []
+for line in log.split(separator: "\n").map(String.init) {
     guard let r = line.range(of: "WASSER ") else { continue }
     let p = line[r.upperBound...].split(separator: " ").map(String.init)
-    if p[0] == "schirm" { screen = Double(p[1])! }
-    if p[0] == "tipp" { taps.append(Double(p[2])!) }
-    if p[0] == "feld" || p[0] == "knopf" {
-        let a = p[1].split(separator: ",").map { Double($0)! }, b = p[2].split(separator: "x").map { Double($0)! }
-        let box = Box(name: b[0] > 250 ? "mittel" : "klein", x: a[0], y: a[1], w: b[0], h: b[1])
-        if p[0] == "feld" { fields.append(box) } else { buttons.append(box) }
+    switch p[0] {
+    case "schirm": screen = Double(p[1])!
+    case "tipp": taps.insert(Tap(round: p[1], nr: p[2], at: Double(p[3])!)); ends.insert(Double(p[3])!)
+    case "leer": ends.insert(Double(p[2])!)
+    case "feld", "knopf":
+        let a = p[2].split(separator: ",").map { Double($0)! }, b = p[3].split(separator: "x").map { Double($0)! }
+        let box = Box(name: b[0] > 250 ? "mittel" : "klein", round: p[1], x: a[0], y: a[1], w: b[0], h: b[1])
+        if p[0] == "feld" { fields.insert(box) } else { buttons.insert(box) }
+    default: break
     }
 }
-taps.sort()
 // the field on the Home Screen is a bit larger than the widget (margin, name of the app below): the button inside says where the widget is
-fields = Array(Set(fields)).compactMap { f in
-    guard let b = buttons.first(where: { $0.x > f.x && $0.x < f.x + f.w && $0.y > f.y && $0.y < f.y + f.h }) else { return nil }
-    let side = f.name == "klein" ? b.w / 63 * 164 : f.h - 27, x = f.name == "klein" ? b.x - 14 : f.x + 2
-    return Box(name: f.name, x: x, y: b.y + b.h + (f.name == "klein" ? 14 : 15) - side, w: f.name == "klein" ? side : f.w - 4, h: side)
-}.sorted { $0.name < $1.name }
-for f in fields { print("BEWEGUNG \(f.name) liegt bei \(Int(f.x)),\(Int(f.y)) \(Int(f.w))x\(Int(f.h))") }
-guard let from = taps.first, let to = taps.last, !fields.isEmpty else { print("BEWEGUNG nichts zu messen"); exit(1) }
+let widgets = fields.compactMap { f -> Box? in
+    guard let b = buttons.first(where: { $0.round == f.round && $0.x > f.x && $0.x < f.x + f.w && $0.y > f.y && $0.y < f.y + f.h }) else { return nil }
+    let small = f.name == "klein", side = small ? b.w / 63 * 164 : f.h - 27
+    return Box(name: f.name, round: f.round, x: small ? b.x - 14 : f.x + 2, y: b.y + b.h + (small ? 14 : 15) - side, w: small ? side : f.w - 4, h: side)
+}.sorted { ($0.round, $0.name) < ($1.round, $1.name) }
+for f in widgets { print("BEWEGUNG \(f.round): \(f.name) liegt bei \(Int(f.x)),\(Int(f.y)) \(Int(f.w))x\(Int(f.h))") }
+guard !taps.isEmpty, !widgets.isEmpty else { print("BEWEGUNG nichts zu messen"); exit(1) }
 
+struct Frame { var t: Double, left: Int, right: Int, lemon: Int, at: Int, drops: Int }
+var seen: [Tap: [String: [Frame]]] = [:]
+let order = taps.sorted { $0.at < $1.at }
+
+// VIDEO
 let asset = AVURLAsset(url: URL(fileURLWithPath: args[1]))
 let done = DispatchSemaphore(value: 0)
 Task {
@@ -41,11 +49,9 @@ Task {
     let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
     reader.add(out)
     reader.startReading()
-    var last: [String: [Int]] = [:], frames = 0, moving: [String: Set<Int>] = [:]
     while let sample = out.copyNextSampleBuffer() {
-        let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-        guard started + t > from - 2, started + t < to + 14, let px = CMSampleBufferGetImageBuffer(sample) else { continue }
-        frames += 1
+        let t = started + CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        guard let tap = order.last(where: { $0.at <= t }), t < (ends.filter { $0 > tap.at }.min() ?? tap.at + 20), let px = CMSampleBufferGetImageBuffer(sample) else { continue }
         CVPixelBufferLockBaseAddress(px, .readOnly)
         let base = CVPixelBufferGetBaseAddress(px)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(px)
         let s = Double(CVPixelBufferGetWidth(px)) / screen, height = CVPixelBufferGetHeight(px), width = CVPixelBufferGetWidth(px)
@@ -53,7 +59,7 @@ Task {
             let i = min(height - 1, max(0, Int(y * s))) * row + min(width - 1, max(0, Int(x * s))) * 4
             return (Int(base[i + 2]), Int(base[i + 1]), Int(base[i]))
         }
-        for f in fields {
+        for f in widgets where f.round == tap.round {
             let k = f.h / 164, cx = f.name == "klein" ? f.x + f.w - 51 * k : f.x + 66 * k, rim = f.name == "klein" ? f.y + 42 * k : f.y + 38 * k
             let half = (f.name == "klein" ? 32.0 : 40.0) * k
             func isWater(_ c: (Int, Int, Int)) -> Bool { c.2 > 190 && c.2 - c.0 > 60 && c.1 > 100 }
@@ -69,21 +75,36 @@ Task {
                 while x < min(f.x + f.w - 2, cx + half * 1.5) {
                     let c = rgb(x, y)
                     if c.0 > 225 && c.1 > 165 && c.1 < 235 && c.2 < 110 { lemon += 1; sum += y - f.y }
-                    if y < rim - 9 * k && abs(c.0 - 111) < 32 && abs(c.1 - 203) < 26 && c.2 > 230 { drops += 1 }
+                    if y < rim - 9 * k && c.2 > 200 && c.2 - c.0 > 45 && c.1 > 150 { drops += 1 }
                     x += 1
                 }
                 y += 1
             }
-            let v = [surface(cx - half * 0.45), surface(cx + half * 0.25), lemon < 12 ? 0 : lemon, lemon < 12 ? 0 : Int(sum / Double(lemon) * 10), drops < 4 ? 0 : drops]
-            if let old = last[f.name], zip(old, v).allSatisfy({ abs($0 - $1) <= 3 }) { continue }
-            last[f.name] = v
-            let near = taps.last { started + t > $0 - 1.5 } ?? from
-            print(String(format: "BEWEGUNG %@ t%+.2f  Wasser links %.1f rechts %.1f  Zitrone %d px bei %.1f  Tropfen %d", f.name, started + t - near, Double(v[0]) / 10, Double(v[1]) / 10, v[2], Double(v[3]) / 10, v[4]))
-            if v[2] > 0 { moving[f.name, default: []].insert(v[3] / 20) }
+            seen[tap, default: [:]][f.name, default: []].append(Frame(t: t, left: surface(cx - half * 0.45), right: surface(cx + half * 0.25), lemon: lemon < 12 ? 0 : lemon, at: lemon < 12 ? 0 : Int(sum / Double(lemon) * 10), drops: drops))
         }
         CVPixelBufferUnlockBaseAddress(px, .readOnly)
     }
-    print("BEWEGUNG Bilder \(frames), Zitrone an verschiedenen Stellen: \(moving.mapValues(\.count))")
     done.signal()
 }
 done.wait()
+// END VIDEO
+
+for tap in order {
+    for (name, frames) in (seen[tap] ?? [:]).sorted(by: { $0.key < $1.key }) {
+        let first = frames[0], what = "BEWEGUNG \(tap.round) \(tap.nr) \(name)"
+        guard let start = frames.first(where: { abs($0.left - first.left) > 8 || abs($0.right - first.right) > 8 || abs($0.lemon - first.lemon) > 20 }) else { print("\(what): nichts bewegt (\(frames.count) Bilder)"); continue }
+        var last = first, lines = 0
+        for f in frames where f.t >= start.t - 0.05 && f.t < start.t + 3 {
+            guard max(abs(f.left - last.left), abs(f.right - last.right), abs(f.at - last.at)) > 3 || abs(f.lemon - last.lemon) > 12 || abs(f.drops - last.drops) > 3 else { continue }
+            last = f
+            lines += 1
+            if tap.nr == "2" ? lines <= 45 : lines <= 6 {
+                print(String(format: "%@ %+.2f  Wasser %.1f/%.1f  Zitrone %d bei %.1f  Tropfen %d", what, f.t - start.t, Double(f.left) / 10, Double(f.right) / 10, f.lemon, Double(f.at) / 10, f.drops))
+            }
+        }
+        let with = frames.filter { $0.lemon > 0 && $0.t < start.t + 3 }, still = with.last?.at ?? 0
+        let moved = with.last { abs($0.at - still) > 5 }, calm = frames.map(\.drops).min() ?? 0, wet = frames.filter { $0.drops > calm + 5 && $0.t < start.t + 3 }
+        print(String(format: "%@: erste Änderung %.1f s nach dem Tipp, Bilder in 3 s: %d, Zitrone an %d Stellen, bewegt sich bis %+.2f s, Tropfen in %d Bildern (höchstens %d)", what, start.t - tap.at,
+                     frames.filter { $0.t >= start.t && $0.t < start.t + 3 }.count, Set(with.map { $0.at / 10 }).count, moved.map { $0.t - start.t } ?? 0, wet.count, wet.map { $0.drops - calm }.max() ?? 0))
+    }
+}
