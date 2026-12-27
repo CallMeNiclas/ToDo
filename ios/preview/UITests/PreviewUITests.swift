@@ -147,12 +147,29 @@ final class PreviewUITests: XCTestCase {
         for i in 1...2 {
             print("WASSER tipp \(i) \(Date().timeIntervalSince1970)")
             button.tap()
+            let want = i == 1 ? ["2,25", "von 2,5 l", "von 2,5 Liter"] : ["Geschafft", "Ziel erreicht"], start = Date()
+            var seen: [String] = []
+            for _ in 0..<40 {
+                usleep(500_000)
+                seen = labels(springboard)
+                if want.allSatisfy(seen.contains) && (i > 1 || seen.filter { $0 == "2,25" }.count > 1) { break }
+            }
+            print("WASSER danach \(i) nach \(String(format: "%.1f", Date().timeIntervalSince(start))) s: \(seen.filter { $0.contains("2,") || $0.contains("Geschafft") || $0.contains("Ziel") || $0.contains("Tage") })")
+            for w in want { XCTAssertTrue(seen.contains(w), "nach Tipp \(i) fehlt '\(w)'") }
             sleep(5)
             shot("wasser-\(i)")
-            print("WASSER danach \(i) \(springboard.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.contains("2,") || $0.contains("Geschafft") || $0.contains("Ziel") || $0.contains("Tage") })")
         }
-        XCTAssertTrue(springboard.staticTexts["Geschafft"].exists, "Ziel nicht erreicht")
-        XCTAssertTrue(springboard.staticTexts["Ziel erreicht"].exists, "das zweite Widget zieht nicht nach")
+    }
+
+    /// All texts on the screen from one snapshot: asking element by element fails when the widget changes in between.
+    private func labels(_ app: XCUIApplication) -> [String] {
+        guard let root = try? app.snapshot() else { return [] }
+        var all: [String] = [], open: [XCUIElementSnapshot] = [root]
+        while let e = open.popLast() {
+            if !e.label.isEmpty { all.append(e.label) }
+            open += e.children
+        }
+        return all
     }
 
     private func tapWhenOpen(_ e: XCUIElement) {

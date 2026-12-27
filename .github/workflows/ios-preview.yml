@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   app: # does the app itself still build? (the pictures only need the widgets)
+    if: ${{ !contains(inputs.nur, 'test4Water') }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15-intel]
+        # the Home Screen test needs the fast kind: on Intel iOS answers too slowly
+        mac: ${{ fromJSON(contains(inputs.nur, 'test4Water') && '["macos-26"]' || '["macos-26", "macos-15-intel"]') }}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:
