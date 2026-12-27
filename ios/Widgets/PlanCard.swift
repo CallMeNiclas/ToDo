@@ -41,7 +41,7 @@ struct PlanCard: View {
     var look = Look()
 
     private let axis: CGFloat = 36
-    private let gutter: CGFloat = 12
+    private let gutter: CGFloat = 6
     private let note: CGFloat = 12 // line for „+3 später“
     private let row: CGFloat = 27  // one row of tasks without a time
 
@@ -122,7 +122,6 @@ struct PlanCard: View {
             }
             ForEach(plan.cards, id: \.id) { c in
                 if let t = days.tasks[c.id] {
-                    Capsule().fill(look.tone(t)).frame(width: 3, height: c.barHeight).offset(x: axis + left + 5, y: c.barY)
                     PlanTask(task: t, height: c.height).frame(width: right, height: c.height).offset(x: axis + left + gutter, y: c.y)
                 }
             }

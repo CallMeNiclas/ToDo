@@ -42,8 +42,6 @@ struct PlanLayout: Equatable {
         var id: String
         var y: CGFloat
         var height: CGFloat
-        var barY: CGFloat  // the bar stays at the real time, the card moves down when there is no room
-        var barHeight: CGFloat
     }
 
     var lines: [Line] = []
@@ -170,7 +168,6 @@ struct PlanLayout: Equatable {
         cards += day.cards.map { c in
             var c = c
             c.y += y
-            c.barY += y
             return c
         }
         height += day.height
@@ -278,7 +275,7 @@ struct PlanLayout: Equatable {
                                      gone: running.contains(e.id) ? min(height, max(0, CGFloat(now - e.start) * scale - 1)) : 0))
         }
         plan.cards = placed.map {
-            Card(id: $0.id, y: at($0.top) + 1, height: $0.height, barY: at($0.start) + 1, barHeight: max(3, $0.length * scale - 2))
+            Card(id: $0.id, y: at($0.top) + 1, height: $0.height)
         }
         return plan
     }
