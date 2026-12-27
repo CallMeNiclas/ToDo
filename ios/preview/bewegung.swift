@@ -38,6 +38,7 @@ guard !taps.isEmpty, !widgets.isEmpty else { print("BEWEGUNG nichts zu messen");
 
 struct Frame { var t: Double, left: Int, right: Int, lemon: Int, at: Int, drops: Int }
 var seen: [Tap: [String: [Frame]]] = [:]
+var bad = false
 let order = taps.sorted { $0.at < $1.at }
 
 // VIDEO
@@ -104,9 +105,12 @@ for tap in order {
         }
         let tilt = frames.filter { $0.t >= start.t && $0.t < start.t + 1.5 && $0.left > 0 && $0.right > 0 }.map { $0.left - $0.right }
         print(String(format: "%@: schwappt von %.1f bis %.1f Punkte (links tiefer als rechts)", what, Double(tilt.min() ?? 0) / 10, Double(tilt.max() ?? 0) / 10))
+        let deep = frames.filter { $0.t >= start.t - 0.2 && $0.t < start.t + 2 }.map { max($0.left, $0.right) }.max() ?? 0
+        if deep > max(first.left, first.right) + 80 { print("\(what): FEHLER, das Wasser sackt auf \(Double(deep) / 10) ab (vorher \(Double(max(first.left, first.right)) / 10))"); bad = true }
         let with = frames.filter { $0.lemon > 0 && $0.t < start.t + 3 }, still = with.last?.at ?? 0
         let moved = with.last { abs($0.at - still) > 5 }, calm = frames.map(\.drops).min() ?? 0, wet = frames.filter { $0.drops > calm + 5 && $0.t < start.t + 3 }
         print(String(format: "%@: erste Änderung %.1f s nach dem Tipp, Bilder in 3 s: %d, Zitrone an %d Stellen, bewegt sich bis %+.2f s, Tropfen in %d Bildern (höchstens %d)", what, start.t - tap.at,
                      frames.filter { $0.t >= start.t && $0.t < start.t + 3 }.count, Set(with.map { $0.at / 10 }).count, moved.map { $0.t - start.t } ?? 0, wet.count, wet.map { $0.drops - calm }.max() ?? 0))
     }
 }
+if bad { exit(1) }

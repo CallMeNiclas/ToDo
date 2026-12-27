@@ -242,7 +242,8 @@ struct WaterGlass: View {
     // MARK: water
 
     private var water: some View {
-        ZStack(alignment: .top) {
+        let rise = ani(.spring(response: 0.6, dampingFraction: 0.62))
+        return ZStack(alignment: .top) {
             Rectangle()
                 .fill(look.flat ? AnyShapeStyle(Color.white.opacity(0.4)) : AnyShapeStyle(LinearGradient(
                     stops: [.init(color: Color(hex: 0x5cc8ff), location: 0), .init(color: Color(hex: 0x2790f2), location: 0.3), .init(color: Color(hex: 0x1150b8), location: 0.75)],
@@ -255,13 +256,16 @@ struct WaterGlass: View {
                 .overlay { Ellipse().fill(Color.white.opacity(0.5)).frame(width: w * 0.42, height: 4.6 * k).offset(x: -w * 0.1, y: -0.8 * k) }
                 .frame(width: w - 7 * k, height: 11.5 * k)
                 .scaleEffect(x: narrow, y: 1)
+                .animation(rise, value: p) // its own, or the wild curve below would take hold of it
                 .offset(y: -4.7 * k)
         }
-        // one swing to each side: the angle itself hardly changes, the curve goes 40 times as far on the way
+        // one swing to each side: the angle itself hardly changes, the curve goes 40 times as far on the way.
+        // geometryGroup() keeps this curve away from the height, else the water leaves the glass
         .rotationEffect(.degrees(p * 0.6), anchor: .top)
         .animation(ani(.timingCurve(0.25, 150, 0.6, -150, duration: 0.9)), value: p)
+        .geometryGroup()
         .offset(y: y)
-        .animation(ani(.spring(response: 0.6, dampingFraction: 0.62)), value: p)
+        .animation(rise, value: p)
     }
 
     private static let bubbles: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
