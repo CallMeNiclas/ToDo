@@ -6,8 +6,9 @@ import WidgetKit
 // The server sends finished texts and amounts (widgetWater in src/habits.js), this file only draws them.
 //
 // iOS animates a widget only when its content changes, for two seconds at most, and only moves, turns, sizes and opacity:
-// none of our code runs meanwhile. So all motion below follows from one change of `p` and `done`; a way there and back
-// (waves, drops) is made of two moves with different timing that cancel each other out in the end.
+// none of our code runs meanwhile. So all motion below follows from one change of `p` and `done`.
+// There and back again (measured in the simulator, 27.12.2026): two moves on top of each other that cancel out are not played at all.
+// It works with geometryGroup() between them (drops) or with one curve that shoots far beyond its small target (waves).
 
 // MARK: data
 
@@ -37,6 +38,12 @@ extension WidgetData {
 
 extension WidgetStore {
     private static let tapKey = "waterAt"
+
+    /// When iOS last asked for the water widget.
+    static var waterLoaded: Double {
+        get { UserDefaults.standard.double(forKey: "waterLoaded") }
+        set { UserDefaults.standard.set(newValue, forKey: "waterLoaded") }
+    }
 
     /// The server's answer to a tap goes straight into the picture, without asking again.
     static func tapped(_ water: WidgetWater) {
@@ -90,7 +97,13 @@ struct WaterAddIntent: AppIntent {
         do { answer = try await send() } catch let e as URLError where e.code == .networkConnectionLost { answer = try await send() }
         if let w = (try? JSONDecoder().decode(WaterAnswer.self, from: answer))?.water { WidgetStore.tapped(w) }
         #endif
-        // iOS reloads all water widgets by itself (small and medium). Asking for it here as well would load them twice, and the second time cuts the animation off
+        // iOS reloads all water widgets by itself (small and medium). Asking for it here as well would load them twice, and the second time
+        // cuts the animation off. Only if nothing was loaded after a while (seen once when everything was very slow) we ask for it
+        let tapped = Date().timeIntervalSince1970
+        Task.detached {
+            try? await Task.sleep(for: .seconds(3))
+            if WidgetStore.waterLoaded < tapped { Widgets.reload(Widgets.water) }
+        }
         return .result()
     }
 }
@@ -106,6 +119,7 @@ struct WaterProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
+        WidgetStore.waterLoaded = Date().timeIntervalSince1970
         Task {
             var data = WidgetStore.afterTap, signedIn = true
             if data == nil { (data, signedIn) = await WidgetStore.fetch() }
@@ -243,11 +257,9 @@ struct WaterGlass: View {
                 .scaleEffect(x: narrow, y: 1)
                 .offset(y: -4.7 * k)
         }
-        // one swing to the side and back
-        .rotationEffect(.degrees(p * 45), anchor: .top)
-        .animation(ani(.easeOut(duration: 0.24)), value: p)
-        .rotationEffect(.degrees(p * -45), anchor: .top)
-        .animation(ani(.spring(response: 0.42, dampingFraction: 0.38).delay(0.1)), value: p)
+        // one swing to each side: the angle itself hardly changes, the curve goes 40 times as far on the way
+        .rotationEffect(.degrees(p * 0.6), anchor: .top)
+        .animation(ani(.timingCurve(0.25, 150, 0.6, -150, duration: 0.9)), value: p)
         .offset(y: y)
         .animation(ani(.spring(response: 0.6, dampingFraction: 0.62)), value: p)
     }
@@ -280,20 +292,19 @@ struct WaterGlass: View {
     }
 
     /// The lemon makes the water splash: up quickly and back into the glass. Before and after that the drops are hidden behind the water.
-    /// (Not by opacity 0 at the end: iOS leaves such a part out of the widget at once, without playing its animation.)
     private var splash: some View {
         ForEach(0..<9) { i in
             let side = CGFloat(i - 4), up = CGFloat(18 + (i * 17) % 22) * k, d = (7 - CGFloat(i % 3) * 1.3) * k
             DropShape().fill(Color(hex: 0x6fcbff))
                 .frame(width: d, height: d * 1.35)
-                .offset(x: side * 3 * k, y: done ? -4 * k : y + 14 * k)
-                .animation(ani(.linear(duration: 0.1).delay(0.56)), value: done)
-                .offset(x: done ? side * 2.4 * k : 0)
-                .animation(ani(.easeOut(duration: 0.75).delay(0.62)), value: done)
-                .offset(y: done ? -up : 0)
-                .animation(ani(.easeOut(duration: 0.34).delay(0.62)), value: done)
+                .offset(x: side * (done ? 5.4 : 3) * k, y: done ? 24 * k : y + 14 * k)
+                .animation(ani(.easeOut(duration: 0.75).delay(0.56)), value: done)
+                .geometryGroup()
+                .offset(y: done ? -up - 28 * k : 0)
+                .animation(ani(.easeOut(duration: 0.38).delay(0.56)), value: done)
+                .geometryGroup()
                 .offset(y: done ? up + 28 * k : 0)
-                .animation(ani(.easeIn(duration: 0.42).delay(0.9)), value: done)
+                .animation(ani(.easeIn(duration: 0.42).delay(0.94)), value: done)
                 .opacity(p < 0.3 ? 0 : 1) // too little water to hide behind
         }
     }

@@ -80,7 +80,7 @@ Task {
                 }
                 y += 1
             }
-            seen[tap, default: [:]][f.name, default: []].append(Frame(t: t, left: surface(cx - half * 0.45), right: surface(cx + half * 0.25), lemon: lemon < 12 ? 0 : lemon, at: lemon < 12 ? 0 : Int(sum / Double(lemon) * 10), drops: drops))
+            seen[tap, default: [:]][f.name, default: []].append(Frame(t: t, left: surface(cx - half * 0.68), right: surface(cx + half * 0.68), lemon: lemon < 12 ? 0 : lemon, at: lemon < 12 ? 0 : Int(sum / Double(lemon) * 10), drops: drops))
         }
         CVPixelBufferUnlockBaseAddress(px, .readOnly)
     }
@@ -98,10 +98,12 @@ for tap in order {
             guard max(abs(f.left - last.left), abs(f.right - last.right), abs(f.at - last.at)) > 3 || abs(f.lemon - last.lemon) > 12 || abs(f.drops - last.drops) > 3 else { continue }
             last = f
             lines += 1
-            if tap.nr == "2" ? lines <= 40 : lines <= 4 {
+            if tap.nr == "2" ? lines <= 40 : lines <= 14 {
                 print(String(format: "%@ %+.2f  Wasser %.1f/%.1f  Zitrone %d bei %.1f  Tropfen %d", what, f.t - start.t, Double(f.left) / 10, Double(f.right) / 10, f.lemon, Double(f.at) / 10, f.drops))
             }
         }
+        let tilt = frames.filter { $0.t >= start.t && $0.t < start.t + 1.5 && $0.left > 0 && $0.right > 0 }.map { $0.left - $0.right }
+        print(String(format: "%@: schwappt von %.1f bis %.1f Punkte (links tiefer als rechts)", what, Double(tilt.min() ?? 0) / 10, Double(tilt.max() ?? 0) / 10))
         let with = frames.filter { $0.lemon > 0 && $0.t < start.t + 3 }, still = with.last?.at ?? 0
         let moved = with.last { abs($0.at - still) > 5 }, calm = frames.map(\.drops).min() ?? 0, wet = frames.filter { $0.drops > calm + 5 && $0.t < start.t + 3 }
         print(String(format: "%@: erste Änderung %.1f s nach dem Tipp, Bilder in 3 s: %d, Zitrone an %d Stellen, bewegt sich bis %+.2f s, Tropfen in %d Bildern (höchstens %d)", what, start.t - tap.at,
