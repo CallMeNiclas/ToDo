@@ -5,13 +5,14 @@ import * as RULES from './rules.js';
 import { art as drawArt, leaf } from './icons.js';
 import * as HABITS from './habits.js';
 import * as DAY from './plan.js';
+import * as NOTES from './notes.js';
 import { weekStart, periodOf, goalOn, periodState, habitState, lastPeriods, countedPeriods, runs, guessIcon } from './habits.js';
 
 // ================================================================ state & helpers
 const { hm, clockOf, minOf, bedPlan, nightOf } = HABITS, mins = minOf;
 const { planSplit, planLayout, dropTime, TIGHT, PX } = DAY; // not by name: right after an update an older plan.js can still be cached
 const S = {
-  tasks: [], projects: [], notes: [], notesFrom: '', headings: [], filters: [], places: [], habits: [], breaks: [], settings: {}, today: '', doneToday: 0, doneMin: 0, doneIn: {},
+  tasks: [], projects: [], notes: [], notesFrom: '', noteLabels: [], headings: [], filters: [], places: [], habits: [], breaks: [], settings: {}, today: '', doneToday: 0, doneMin: 0, doneIn: {},
   google: false, vapid: '', email: '', route: { name: 'today' }, expanded: null, tagFilter: null,
 };
 const $ = (s, el = document) => el.querySelector(s);
@@ -137,7 +138,7 @@ async function request(path, { method = 'GET', body } = {}) {
     else showLogin();
   }
   if (!res.ok) throw Object.assign(new Error(res.status === 401 ? 'Nicht angemeldet' : data?.error || 'Fehler ' + res.status), { status: res.status });
-  if (NATIVE && method !== 'GET' && !/^\/notes(\/\w+)?$/.test(path)) bridge({ type: 'changed' }); // widgets refresh, notes are not in them
+  if (NATIVE && method !== 'GET' && !/^\/notes(\/\w+(\/restore)?)?$/.test(path)) bridge({ type: 'changed' }); // widgets refresh, notes are not in them
   return data;
 }
 /** Says what went wrong. */
@@ -159,9 +160,10 @@ function applyBootstrap(b) {
     tasks: b.tasks, projects: b.projects, headings: b.headings || [], filters: b.filters || [], places: b.places,
     settings: b.settings, today: b.today, doneToday: b.doneToday, doneMin: b.doneMin || 0, doneIn: b.doneIn || {}, google: b.googleConnected, calWrite: !!b.calWrite, vapid: b.vapidPublicKey, email: b.email,
     focus: b.focus ?? null, focusSkew: b.now ? b.now - Date.now() : 0,
-    liveTasks: b.liveTasks || [], habits: b.habits || [], breaks: b.breaks || [], health: b.health || null, missionsDone: b.missionsDone || [], notes: b.notes || [], notesFrom: b.notesFrom || b.today,
+    liveTasks: b.liveTasks || [], habits: b.habits || [], breaks: b.breaks || [], health: b.health || null, missionsDone: b.missionsDone || [], notes: b.notes || [], notesFrom: b.notesFrom || b.today, noteLabels: b.noteLabels || [],
   });
   for (const q of queue) replay(q);
+  keepNote();
 }
 let synced = ''; // what the last sync said, to see whether anything is new
 /** The state of the last sync, for a start without waiting for the network. */
@@ -209,6 +211,7 @@ async function boot() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) { updateReady = true; reloadIfQuiet(); } });
   }
   bindGlobal();
+  saveDraft();
   route();
   if (quick || queue.length) refresh();
   ensurePush();
@@ -269,9 +272,11 @@ const SEND = {
   check: (q) => api(`/tasks/${q.id}/check`, { method: 'POST', body: { checked: q.checked } }),
   delete: (q) => api('/tasks/' + q.id, { method: 'DELETE' }),
   habit: (q) => api(`/habits/${q.id}/log`, { method: 'POST', body: q.add === undefined ? { day: q.day, value: q.value } : { day: q.day, add: q.add, key: q.key } }),
-  noteAdd: (q) => api('/notes', { method: 'POST', body: { id: q.id, day: q.day, text: q.text } }),
+  noteAdd: (q) => api('/notes', { method: 'POST', body: { id: q.id, day: q.day, text: q.text, parent: q.parent, after: q.after, labels: q.labels } }),
   note: (q) => api('/notes/' + q.id, { method: 'PATCH', body: q.patch }),
   noteDel: (q) => api('/notes/' + q.id, { method: 'DELETE' }),
+  noteUndel: (q) => api(`/notes/${q.id}/restore`, { method: 'POST', body: {} }),
+  noteLabel: (q) => api('/notes/labels', { method: 'PUT', body: q.body }),
   noteTo: (q) => api(`/notes/${q.id}/convert`, { method: 'POST', body: q.body }),
   noteBack: (q) => api(`/notes/${q.id}/revert`, { method: 'POST', body: {} }),
 };
@@ -292,7 +297,9 @@ function replay(q) {
 }
 function replayNote(q) {
   const n = noteById(q.id);
-  if (q.op === 'noteAdd') { if (!n) S.notes.push(q.note); }
+  if (q.op === 'noteLabel') applyLabel(q.body);
+  else if (q.op === 'noteAdd') { if (!n) putNote(q.note, q.after); }
+  else if (q.op === 'noteUndel') { if (!n) q.notes.forEach((x, i) => putNote(x, i ? null : q.after)); }
   else if (!n) { /* deleted elsewhere */ }
   else if (q.op === 'note') setNote(q.id, q.patch);
   else if (q.op === 'noteDel') dropNote(q.id);
@@ -1190,25 +1197,54 @@ function viewAnytime() {
   const list = tagFiltered(all);
   page(header(li('anytime'), 'Jederzeit') + tagBar(all) + (list.length ? groupedByProject(list, { star: true }) : emptyState('layers', 'var(--teal)', 'Keine Aufgaben')));
 }
-// ================================================================ notes („Notizen“): loose points per day that are not tasks yet; they count nowhere
-/** S.notes = everything that is open and the last two weeks (since S.notesFrom). NT: older days that were looked at, the row that is open, the one just turned into something, … */
-const NT = { old: new Map(), days: new Set(), open: null, made: null, show: null, more: null, redraw: false, commit: 0, edit: 0 };
+// ================================================================ notes („Notizen“): a sheet to scribble on per day, for what is no task yet; it counts nowhere
+/**
+ * S.notes = the last two weeks (since S.notesFrom) and every day with something open, S.noteLabels = their labels. A line can have a page of its own: the lines written under it (`parent`).
+ * NT: days further back that were looked at; the line being written on (open, its text while typing, fresh = not sent yet, title = on its own page); the one just turned into something; …
+ */
+const NT = { old: new Map(), days: new Set(), labels: new Set(), open: null, text: null, fresh: null, title: false, made: null, show: null, more: null, from: null, redraw: false, commit: 0, edit: 0 };
 const noteById = (id) => S.notes.find((n) => n.id === id) || NT.old.get(id);
-/** Days in S.notes are complete from S.notesFrom on, earlier ones once they have been loaded. */
-const notesOn = (day) => (NT.days.has(day) && day < S.notesFrom ? [...NT.old.values()].map((n) => S.notes.find((x) => x.id === n.id) || n) : S.notes).filter((n) => n.day === day);
-const openBefore = () => S.notes.filter((n) => n.status === 'open' && n.day < S.today).sort((a, b) => b.day.localeCompare(a.day));
+/** Everything on that day's sheet and on the pages of its lines. Days in S.notes are complete from S.notesFrom on, earlier ones once they have been loaded. */
+const dayNotes = (day) => (NT.days.has(day) && day < S.notesFrom ? [...NT.old.values()].map((n) => S.notes.find((x) => x.id === n.id) || n) : S.notes).filter((n) => n.day === day);
+const notesOn = (day) => dayNotes(day).filter((n) => !n.parent);
+const under = (n) => dayNotes(n.day).filter((x) => x.parent === n.id);
+/** A line and everything written under it. */
+function noteTree(n) { const all = dayNotes(n.day), out = [n]; for (const x of out) out.push(...all.filter((k) => k.parent === x.id)); return out; }
 const openNote = (n) => n.status === 'open';
+const openBefore = () => S.notes.filter((n) => openNote(n) && !n.parent && n.day < S.today).sort((a, b) => b.day.localeCompare(a.day));
 const dayLeaf = (d) => `<span class="leaf"><b>${WD[isoWeekday(d)].toUpperCase()}</b>${+d.slice(8, 10)}</span>`;
 const dayName = (d) => (d === S.today ? 'Heute' : d === addDays(S.today, -1) ? 'Gestern' : WDL[isoWeekday(d)]);
 /** „26. Dez.“ or „26. Dez. 2025“ */
 const dayMonth = (d) => fmtDate(d).split(', ')[1];
+/** „27. Dezember“, with the weekday if the name of the day does not say it. */
+const dayFull = (d) => `${d >= addDays(S.today, -1) ? WDL[isoWeekday(d)] + ', ' : ''}${+d.slice(8, 10)}. ${MON[+d.slice(5, 7) - 1]}${d.slice(0, 4) === S.today.slice(0, 4) ? '' : ' ' + d.slice(0, 4)}`;
+const dayHash = (d) => (d >= S.today ? '#/notes' : '#/notes/' + d);
 
+/** Into the lists: at the end of the day, or behind the line `after` ('' = in front of everything). */
+function putNote(n, after = null) {
+  const put = (list) => { const i = after === '' ? 0 : list.findIndex((x) => x.id === after) + 1 || list.length; list.splice(i, 0, n); return list; };
+  put(S.notes);
+  if (NT.days.has(n.day)) NT.old = new Map(put([...NT.old.values()]).map((x) => [x.id, x]));
+}
 function setNote(id, patch) {
   const old = NT.old.get(id), n = S.notes.find((x) => x.id === id);
   for (const x of [old, n]) if (x) { Object.assign(x, patch); if (patch.status === 'open') { delete x.ref; delete x.closed_at; } }
-  if (old && !n && old.status === 'open') S.notes.unshift(old); // an old point is open again: it belongs to „Noch offen“
+  if (old && !n && openNote(old) && !old.parent) S.notes.unshift(old); // an old point is open again: it belongs to „Noch offen“
 }
-function dropNote(id) { S.notes = S.notes.filter((n) => n.id !== id); NT.old.delete(id); }
+/** Out of the lists with everything under it. Returns what went and the line in front of it. */
+function dropNote(id) {
+  const n = noteById(id);
+  if (!n) return { gone: [], after: null };
+  const gone = noteTree(n), ids = new Set(gone.map((x) => x.id)), list = S.notes.includes(n) ? S.notes : [...NT.old.values()], after = list[list.indexOf(n) - 1]?.id || '';
+  S.notes = S.notes.filter((x) => !ids.has(x.id));
+  for (const x of ids) NT.old.delete(x);
+  return { gone, after };
+}
+/** After a sync: the line under the cursor is as it is on the screen. */
+function keepNote() {
+  if (NT.fresh && !noteById(NT.fresh.note.id)) putNote(NT.fresh.note, NT.fresh.after);
+  if (NT.open && NT.text) setNote(NT.open, { text: NT.text });
+}
 /** Notes always take the way through the queue: on the device before the first try, sent one after the other. */
 function queueNote(q) {
   const last = queue.at(-1);
@@ -1218,66 +1254,168 @@ function queueNote(q) {
   sync();
 }
 function changeNote(id, patch) { setNote(id, patch); queueNote({ op: 'note', id, patch }); }
+const queueNew = (n, after) => queueNote({ op: 'noteAdd', id: n.id, day: n.day, text: n.text, parent: n.parent, labels: n.labels, after: after || undefined, note: { ...n } });
 
+// ---- labels: only for notes, the tags of tasks have nothing to do with them
+const labelColor = (name) => NOTES.findLabel(S.noteLabels, name)?.color || '#8e8e96';
+const labelTag = (name) => `<button class="ntag" data-nlabel="${esc(name)}" style="--c:${esc(labelColor(name))}">${esc(name)}</button>`;
+/** What saveLabel in src/notes.js does, for what is on the device. */
+function applyLabel({ name, color, to, gone }) {
+  const old = NOTES.findLabel(S.noteLabels, name), next = gone ? null : to || old?.name || name;
+  if (old && next !== old.name) for (const n of new Set([...S.notes, ...NT.old.values()])) if (n.labels?.includes(old.name)) n.labels = [...new Set(n.labels.flatMap((l) => (l !== old.name ? [l] : gone ? [] : [next])))];
+  if (gone || (old && S.noteLabels.some((l) => l !== old && l.name === next))) S.noteLabels = S.noteLabels.filter((l) => l !== old);
+  else if (old) old.name = next;
+  const now = !gone && S.noteLabels.find((l) => l.name === next);
+  if (now) now.color = color || now.color; else if (!gone) S.noteLabels.push({ name: next, color: color || NOTES.freeColor(S.noteLabels) });
+}
+function setLabel(body) { applyLabel(body); queueNote({ op: 'noteLabel', id: 'label', body }); }
+/** The labels as they are written; new ones are made on the way. */
+function useLabels(names) {
+  const own = NOTES.ownNames(S.noteLabels, names);
+  for (const name of own) if (!NOTES.findLabel(S.noteLabels, name)) { setLabel({ name, color: NOTES.freeColor(S.noteLabels) }); toast(`Neues Label „${name}“`); $('.flt')?.replaceWith(html(labelBar())); }
+  return own;
+}
+const html = (str) => { const t = document.createElement('template'); t.innerHTML = str; return t.content.firstElementChild; };
+const labelBar = (on = /^label\/(.+)/.exec(S.route.arg)?.[1] || '') => `<div class="flt">${S.noteLabels.length ? `<a class="${on ? '' : 'on'}" href="#/notes">Alle</a>` : ''}${S.noteLabels.map((l) => `<a class="lab${l.name === on ? ' on' : ''}" href="#/notes/label/${encodeURIComponent(l.name)}" style="--c:${esc(l.color)}">${esc(l.name)}</a>`).join('')}<button data-nlabel="" aria-label="Neues Label">${ic('plus')}${S.noteLabels.length ? '' : 'Label'}</button></div>`;
+/** Labels of one note: tap to put on or take off. */
+function pickLabels(n) {
+  const draw = () => {
+    const on = noteById(n.id)?.labels || [];
+    return `<h3>Label</h3><div class="pop-task">${esc(n.text)}</div>${S.noteLabels.map((l) => `<button class="pop-item${on.includes(l.name) ? ' on' : ''}" data-l="${esc(l.name)}"><i class="ldot" style="--c:${esc(l.color)}"></i>${esc(l.name)}${on.includes(l.name) ? `<span class="sub">${ic('check', 'color:var(--blue)')}</span>` : ''}</button>`).join('')}
+      <div class="pop-row"><input class="field" data-lnew maxlength="30" enterkeyhint="done" placeholder="Neues Label"><button class="btn blue" data-close>Fertig</button></div>`;
+  };
+  const el = pop(draw());
+  const put = (labels) => { haptic('select'); changeNote(n.id, { labels }); el.innerHTML = draw(); drawNotes(); };
+  const add = () => { const v = NOTES.cleanLabel($('[data-lnew]', el).value); if (v) put(useLabels([...(noteById(n.id)?.labels || []), v])); return !!v; };
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!add()) closePop(); } });
+  el.addEventListener('click', (e) => {
+    const l = e.target.closest('[data-l]')?.dataset.l, on = noteById(n.id)?.labels || [];
+    if (l) put(on.includes(l) ? on.filter((x) => x !== l) : [...on, l]);
+    else if (e.target.closest('[data-close]')) { add(); closePop(); }
+  });
+}
+/** Makes a new label or changes one: name, colour, delete. */
+function editLabel(name = '') {
+  const l = name ? NOTES.findLabel(S.noteLabels, name) : { name: '', color: NOTES.freeColor(S.noteLabels) };
+  if (!l) return;
+  let { color } = l;
+  const el = pop(`${sheetHead(name ? 'Label ändern' : 'Neues Label', 'Sichern')}<div class="lb-ed"><input class="field" maxlength="30" enterkeyhint="done" placeholder="Name, z. B. Idee" value="${esc(l.name)}" aria-label="Name"><div class="lcols">${NOTES.LABEL_COLORS.map(([c, n]) => `<button data-c="${c}" style="--c:${c}" aria-label="${n}" class="${c === color ? 'on' : ''}"></button>`).join('')}</div>${name ? `<button class="btn red" data-del>${ic('trash')}Label löschen</button>` : ''}</div>`);
+  const inp = $('input', el), again = (to) => { closePop(); if (name) history.replaceState(null, '', to ? '#/notes/label/' + encodeURIComponent(to) : '#/notes'); route(); };
+  const save = () => {
+    const to = NOTES.cleanLabel(inp.value), same = to && NOTES.findLabel(S.noteLabels, to);
+    if (!to) return inp.focus();
+    if (same && same !== l && (!name || !confirm(`„${same.name}“ gibt es schon. Beide Labels zusammenlegen?`))) return name ? undefined : toast('Dieses Label gibt es schon');
+    haptic();
+    setLabel(name ? { name, to: same && same !== l ? same.name : to, color } : { name: to, color });
+    if (!name) toast(`Label „${to}“ ist da. Zum Vergeben auf einen Punkt tippen`);
+    return again(to);
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+  el.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-c]');
+    if (c) { color = c.dataset.c; haptic('select'); $$('[data-c]', el).forEach((b) => b.classList.toggle('on', b === c)); }
+    else if (e.target.closest('[data-ok]')) save();
+    else if (e.target.closest('[data-close]')) closePop();
+    else if (e.target.closest('[data-del]') && confirm(`Label „${name}“ löschen? Die Notizen bleiben.`)) { setLabel({ name, gone: true }); again(''); }
+  });
+  if (!name) inp.focus();
+}
+
+// ---- drawing
 /** What a point became, as it is now. */
 function noteRef(n) {
   if (n.status === 'project') { const p = project(n.ref.id); return p ? { text: `Projekt · ${p.name}`, href: `#/project/${p.id}`, icon: pie(p.color || 'var(--blue)', 0, 0) } : { text: 'Projekt gelöscht', gone: true }; }
   const t = byId(n.ref.id);
-  if (t) return { text: `To-do · ${t.due_date ? relShort(t.due_date) : t.project_id === 'inbox' ? 'Inbox' : project(t.project_id)?.name || ''}`, href: `#/task/${t.id}` };
-  return n.ref.gone ? { text: 'To-do gelöscht', gone: true } : { text: 'To-do · erledigt', href: '#/logbook', icon: ic('check') };
+  if (t) return { text: `To-do · ${t.due_date ? relShort(t.due_date) : t.project_id === 'inbox' ? 'Inbox' : project(t.project_id)?.name || ''}`, href: `#/task/${t.id}`, task: t };
+  return n.ref.gone ? { text: 'To-do gelöscht', gone: true } : { text: 'To-do · erledigt', href: '#/logbook', icon: ic('check'), done: true };
 }
-const NOTE_MARK = { done: 'check', dropped: 'x', task: 'move', project: 'move' };
-const noteBtn = (k, icon, label, cls = '') => `<button class="na${cls}" data-nact="${k}">${icon ? ic(icon) : ''}${label}</button>`;
-/** The buttons under a point that was tapped. */
-function noteActions(n, ref) {
-  if (openNote(n)) return noteBtn('task', 'move', 'To-do', ' blue') + noteBtn('project', 'move', 'Projekt') + noteBtn('drop', 'x', 'Verwerfen');
-  const fresh = NT.made === n.id ? noteBtn('back', '', 'Rückgängig') : '';
-  if (n.status === 'task' && byId(n.ref.id)) return noteBtn('today', '', 'Heute') + noteBtn('tomorrow', '', 'Morgen') + noteBtn('date', 'cal', 'Datum') + fresh;
-  return fresh || (!ref || ref.gone || n.status === 'task' ? noteBtn('open', '', 'Wieder öffnen') : '') + noteBtn('del', 'trash', 'Löschen');
+/** Labels, what it became and, right after that, the buttons for the day. */
+function noteExtras(n) {
+  const ref = n.ref && noteRef(n), btn = (k, label) => `<button class="na" data-nact="${k}">${label}</button>`;
+  return (n.labels || []).map((l) => ' ' + labelTag(l)).join('') + (ref ? `<a class="lk${ref.gone ? ' gone' : ''}"${ref.href ? ` href="${ref.href}"` : ''}>${ref.icon || ''}${esc(ref.text)}</a>` : '')
+    + (NT.made === n.id && ref ? `<div class="ax">${ref.task ? btn('today', 'Heute') + btn('tomorrow', 'Morgen') + btn('date', 'Datum') : ''}${btn('back', 'Rückgängig')}</div>` : '');
 }
-function noteRow(n, showDay = false) {
-  const open = NT.open === n.id, ref = n.ref ? noteRef(n) : null, mark = NOTE_MARK[n.status];
-  const label = openNote(n) ? 'Abhaken' : n.ref ? 'Umgewandelt' : 'Wieder öffnen';
-  return `<div class="nt ${n.status}${n.who === 'claude' ? ' cl' : ''}${open ? ' ed' : ''}" data-note="${n.id}">
-    <button class="mk" data-ntick aria-label="${label}">${mark ? ic(mark) : n.who === 'claude' ? '<svg class="i" viewBox="0 0 24 24"><path d="M12 2c1.2 6.4 3.6 8.8 10 10-6.4 1.2-8.8 3.6-10 10-1.2-6.4-3.6-8.8-10-10 6.4-1.2 8.8-3.6 10-10z" fill="currentColor" stroke="none"/></svg>' : ''}</button>
-    <div class="bd">${open && openNote(n) ? `<textarea rows="1" data-ntext="${n.id}" enterkeyhint="done" aria-label="Notiz ändern">${esc(n.text)}</textarea>` : `<span class="tx">${esc(n.text)}</span>`}${ref ? `<a class="lk${ref.gone ? ' gone' : ''}"${ref.href ? ` href="${ref.href}"` : ''}>${ref.icon || ''}${esc(ref.text)}</a>` : ''}</div>
-    ${n.who === 'claude' ? '<em class="by">Claude</em>' : ''}${showDay ? `<small>${daysBetween(n.day, S.today) < 7 ? `${WD[isoWeekday(n.day)]}, ${+n.day.slice(8, 10)}.` : dayMonth(n.day)}</small>` : ''}
-    ${open ? `<div class="ax">${noteActions(n, ref)}</div>` : ''}</div>`;
+const STAR = '<svg class="i" viewBox="0 0 24 24"><path d="M12 2c1.2 6.4 3.6 8.8 10 10-6.4 1.2-8.8 3.6-10 10-1.2-6.4-3.6-8.8-10-10 6.4-1.2 8.8-3.6 10-10z" fill="currentColor" stroke="none"/></svg>';
+const dayShort = (d) => (daysBetween(d, S.today) < 7 ? `${WD[isoWeekday(d)]}, ${+d.slice(8, 10)}.` : dayMonth(d));
+/** One line. opts: day = say which day it is from, up = say which line it is written under. */
+function noteRow(n, opts = {}) {
+  const edit = NT.open === n.id && !NT.title, lines = under(n).length, up = opts.up && n.parent && noteById(n.parent);
+  return `<div class="nt is-${n.status}${n.who === 'claude' ? ' cl' : ''}" data-note="${n.id}"><button class="mk" aria-label="Was tun mit dieser Notiz?" aria-haspopup="menu">${n.who === 'claude' ? STAR : ''}</button>
+    <div class="bd">${up ? `<small class="up">zu: ${esc(up.text)}</small>` : ''}${edit ? `<textarea rows="1" data-ntext="${n.id}" enterkeyhint="enter" aria-label="Notiz">${esc(n.text)}</textarea>` : `<span class="tx">${esc(n.text)}</span>`}${noteExtras(n)}</div>
+    ${n.who === 'claude' ? '<em class="by">Claude</em>' : ''}<a class="go${lines ? ' has' : ''}" href="#/notes/p/${n.id}" aria-label="Seite zu dieser Notiz"><span>${[opts.day && dayShort(n.day), countText(lines, 'Zeile', 'Zeilen')].filter(Boolean).join(' · ')}</span>${ic('right')}</a></div>`;
 }
-const noteRows = (list, showDay) => list.map((n) => noteRow(n, showDay)).join('');
+const noteRows = (list, opts) => list.map((n) => noteRow(n, opts)).join('');
+const labelled = (name) => { const has = (n) => n.labels?.includes(name); return [...new Map([...[...NT.old.values()].filter((n) => n.day < S.notesFrom), ...S.notes].filter(has).map((n) => [n.id, n])).values()]; };
 const BOX_MAX = 8; // points in the box in Heute, the rest is on the page
 /** The parts of the pages that change with every point. They are drawn on their own, so that the field below them keeps the cursor. */
 const NOTE_PART = {
-  day: (day) => noteRows(notesOn(day)) || (day === S.today ? '' : `<div class="nt-0">${NT.days.has(day) || day >= S.notesFrom ? 'Keine Notizen an diesem Tag' : 'Lädt …'}</div>`),
-  older: () => noteRows(openBefore(), true),
+  day: (day) => noteRows(notesOn(day)) || (NT.days.has(day) || day >= S.notesFrom ? '' : '<div class="nt-0">Lädt …</div>'),
+  page: (id) => { const n = noteById(id); return n ? noteRows(under(n)) : ''; },
+  meta: (id) => { const n = noteById(id); return n ? `${noteExtras(n)}${n.labels?.length ? '' : ` <button class="ntag add" data-nact="label">${ic('plus')}Label</button>`}<span class="wh">${n.who === 'claude' ? 'Claude' : 'Notiz'} ${n.day >= addDays(S.today, -1) ? 'von ' + dayName(n.day).toLowerCase() : 'vom ' + dayMonth(n.day)}${dateOf(new Date(n.created_at)) === n.day ? ', ' + timeOf(n.created_at) : ''}${{ done: ' · erledigt', dropped: ' · verworfen' }[n.status] || ''}</span>` : ''; },
+  label: (name) => { const l = labelled(name); return [...new Set(l.map((n) => n.day))].sort().reverse().map((d) => `<a class="dsep" href="${dayHash(d)}">${d >= addDays(S.today, -1) ? dayName(d) : dayName(d) + ', ' + dayFull(d)}</a>${noteRows(l.filter((n) => n.day === d), { up: true })}`).join('') || `<div class="nt-0">${NT.labels.has(name) ? `Noch keine Notiz mit diesem Label. Schreib „#${esc(name)}“ in eine Zeile oder tippe auf ihren Punkt.` : 'Lädt …'}</div>`; },
+  labelN: (name) => countText(labelled(name).length, 'Notiz', 'Notizen'),
+  older: () => noteRows(openBefore(), { day: true }),
   olderN: () => countText(openBefore().length, 'Punkt', 'Punkte'),
   box: () => noteRows(notesOn(S.today).slice(-BOX_MAX)),
   boxN: () => { const n = notesOn(S.today).filter(openNote).length; return n ? `${n} offen` : ''; },
   foot: () => { const old = openBefore().length, more = notesOn(S.today).length - BOX_MAX, txt = [more > 0 && `${more} weitere von heute`, old && `${old} offen aus den Vortagen`].filter(Boolean).join(' · '); return txt ? `<a class="nmore" href="#/notes"><span>${txt}</span><b>Alle ansehen</b></a>` : ''; },
   sum: (day) => { const l = notesOn(day), n = l.filter(openNote).length; return [countText(l.length, 'Punkt', 'Punkte'), n && `${n} offen`].filter(Boolean).join(' · '); },
 };
-const notePart = (k, day = '', tag = 'div') => `<${tag} data-npart="${k}" data-day="${day}">${NOTE_PART[k](day)}</${tag}>`;
+const notePart = (k, arg = '', tag = 'div') => `<${tag} data-npart="${k}" data-arg="${esc(arg)}">${NOTE_PART[k](arg)}</${tag}>`;
 function drawNotes() {
   for (const el of $$('[data-npart]')) {
-    const html = NOTE_PART[el.dataset.npart](el.dataset.day);
-    if (el._html === html) continue;
-    el.innerHTML = el._html = html;
-    if (el.dataset.npart === 'older') el.closest('.sec').hidden = !html;
+    const now = NOTE_PART[el.dataset.npart](el.dataset.arg);
+    if (el._html === now) continue;
+    el.innerHTML = el._html = now;
+    if (el.dataset.npart === 'older') el.closest('.paper').hidden = !now;
   }
   $$('.nt textarea').forEach(autosize);
 }
-const noteField = () => `<div class="nin"><span class="mk">${ic('plus')}</span><textarea rows="1" data-nnew placeholder="Neuer Punkt" enterkeyhint="enter" aria-label="Neuer Punkt">${esc(store.get('noteDraft', ''))}</textarea></div>`;
-const noteTyping = () => document.activeElement?.matches?.('[data-nnew], [data-ntext]');
+/** Where new lines go: a day ('' = today, also after midnight) or the page of a line. */
+const samePlace = (a, b) => a.day === b.day && a.parent === b.parent;
+const placeOf = (t) => ({ day: t.dataset.day, parent: t.dataset.parent });
+const noteField = (at = {}) => {
+  const place = { day: '', parent: '', ...at }, draft = store.get('noteDraft', null);
+  return `<div class="nin"><textarea rows="1" data-nnew data-day="${place.day}" data-parent="${place.parent}" placeholder="Schreib einfach los …" enterkeyhint="enter" aria-label="Neue Zeile">${draft?.text && samePlace(draft, place) ? esc(draft.text) : ''}</textarea></div>`;
+};
+const noteTyping = () => document.activeElement?.matches?.('[data-nnew], [data-ntext], [data-ntitle]');
 
 /** The box at the very end of Heute, apart from everything else. */
-const noteBox = () => (S.tagFilter ? '' : `<div class="nsep">${secCard('notes', 'Notizen', notePart('boxN', '', 'span'), notePart('box') + noteField() + notePart('foot'), { href: '#/notes' })}</div>`);
+const noteBox = () => (S.tagFilter ? '' : `<div class="nsep">${secCard('notes', 'Notizen', notePart('boxN', '', 'span'), notePart('box') + noteField() + notePart('foot'), { href: '#/notes', cls: ' paper' })}</div>`);
 function viewNotes() {
-  const arg = S.route.arg, day = /^\d{4}-\d{2}-\d{2}$/.test(arg || '') && arg < S.today ? arg : S.today, now = day === S.today;
-  const card = `<div class="sec crd nday-c"><div class="dh">${dayLeaf(day)}<div><b>${dayName(day)}</b><small>${WDL[isoWeekday(day)]}, ${+day.slice(8, 10)}. ${MON[+day.slice(5, 7) - 1]}${day.slice(0, 4) === S.today.slice(0, 4) ? '' : ' ' + day.slice(0, 4)}</small></div>
-    <button class="iconbtn" data-nday="-1" aria-label="Früherer Tag">${ic('left')}</button><button class="iconbtn" data-nday="1" aria-label="Späterer Tag"${now ? ' disabled' : ''}>${ic('right')}</button></div>${notePart('day', day)}${now ? noteField() : ''}</div>`;
-  page(header(li('notes'), 'Notizen') + two([[card, 0], [now && openBefore().length && `<div class="sec crd"><div class="sec-h">Noch offen<span class="meta">${notePart('olderN', '', 'span')}</span></div>${notePart('older')}</div>`, 1]]));
-  if (day < S.notesFrom && !NT.days.has(day)) loadNotes(`day=${day}`, day).then(() => { drawNotes(); showNote(); }, () => { const el = $('[data-npart="day"]'); if (el && !notesOn(day).length) el.innerHTML = '<div class="nt-0">Dieser Tag lässt sich nur mit Internet laden</div>'; });
-  showNote();
+  const arg = S.route.arg || '', [, kind, rest] = /^(p|label)\/(.+)$/.exec(arg) || [];
+  if (kind) return (kind === 'p' ? viewNotePage : viewNoteLabel)(rest);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(arg) && arg < S.today ? arg : S.today, now = day === S.today, older = now && openBefore().length;
+  const sheet = `<div class="paper sheet${older ? ' short' : ''}"><div class="nd"><b>${dayName(day)}</b><span>${dayFull(day)}</span><button class="iconbtn" data-nday="-1" aria-label="Früherer Tag">${ic('left')}</button><button class="iconbtn" data-nday="1" aria-label="Späterer Tag"${now ? ' disabled' : ''}>${ic('right')}</button></div>${notePart('day', day)}${noteField({ day: now ? '' : day })}</div>`;
+  page(header(li('notes'), 'Notizen') + labelBar() + two([[sheet, 0], [older && `<div class="paper"><div class="nd"><b>Noch offen</b><span>${notePart('olderN', '', 'span')}</span></div>${notePart('older')}</div>`, 1]]));
+  if (day < S.notesFrom && !NT.days.has(day)) loadNotes(`day=${day}`, day).then(noteShown, () => { const el = $('[data-npart="day"]'); if (el && !notesOn(day).length) el.innerHTML = '<div class="nt-0">Dieser Tag lässt sich nur mit Internet laden</div>'; });
+  return showNote();
+}
+/** The page of one line: what is written under it. */
+function viewNotePage(id) {
+  const n = noteById(id);
+  if (!n) {
+    page(header(li('notes'), 'Notizen') + '<div class="paper sheet"><div class="nt-0">Lädt …</div></div>');
+    return void loadNotes('id=' + encodeURIComponent(id)).then(() => { if (S.route.arg === 'p/' + id) { if (noteById(id)) render(); else go('#/notes'); } }, () => { const el = $('.paper .nt-0'); if (el) el.textContent = net.online ? 'Diese Notiz gibt es nicht mehr' : 'Diese Notiz lässt sich nur mit Internet laden'; });
+  }
+  const up = noteUp(n);
+  $('#topbar .back').outerHTML = `<button class="back" data-nup>${ic('left')}<span>${esc(up.name)}</span></button>`;
+  page(`<button class="nup" data-nup>${ic('left')}${esc(up.name)}</button><div class="paper sheet sub${n.who === 'claude' ? ' cl' : ''}" data-npage="${n.id}"><div class="nh"><textarea rows="1" data-ntitle="${n.id}" enterkeyhint="next" aria-label="Notiz">${esc(n.text)}</textarea><button class="iconbtn" data-nmenu aria-label="Was tun mit dieser Notiz?" aria-haspopup="menu">${ic('more')}</button></div>${notePart('meta', n.id)}${notePart('page', n.id)}${noteField({ day: n.day, parent: n.id })}</div>`);
+  return showNote();
+}
+/** Where the way back from a line's page leads: to the line above it, else to where Nic came from. */
+function noteUp(n) {
+  const above = n.parent && noteById(n.parent), cut = (s) => (s.length > 24 ? s.slice(0, 23).trimEnd() + '…' : s);
+  if (above) return { name: cut(above.text), hash: '#/notes/p/' + above.id };
+  return NT.from || { name: 'Notizen', hash: dayHash(n.day) };
+}
+/** All lines with one label, day by day. */
+function viewNoteLabel(name) {
+  const l = NOTES.findLabel(S.noteLabels, name);
+  if (!l) return page(header(li('notes'), 'Notizen') + labelBar() + `<div class="paper sheet"><div class="nt-0">Das Label „${esc(name)}“ gibt es nicht</div></div>`); // or not yet: the first sync draws again
+  page(header(li('notes'), 'Notizen') + labelBar(l.name) + `<div class="paper sheet"><div class="nd"><b>${esc(l.name)}</b><span>${notePart('labelN', l.name, 'span')}</span><button class="na" data-nlabedit="${esc(l.name)}">Ändern</button></div>${notePart('label', l.name)}</div>`);
+  $('.flt .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  if (!NT.labels.has(l.name)) loadNotes('label=' + encodeURIComponent(l.name)).then(() => { NT.labels.add(l.name); noteShown(); }, () => { NT.labels.add(l.name); drawNotes(); });
 }
 /** Loads whole days. Returns their notes. */
 async function loadNotes(query, day) {
@@ -1286,6 +1424,7 @@ async function loadNotes(query, day) {
   for (const n of r.notes) { NT.days.add(n.day); if (!NT.old.has(n.id) || !queue.some((q) => q.id === n.id)) NT.old.set(n.id, n); }
   return r;
 }
+function noteShown() { drawNotes(); showNote(); }
 /** After a tap on a search result: the point is in view and lights up. */
 function showNote() {
   const el = NT.show && $(`[data-note="${NT.show}"]`);
@@ -1305,7 +1444,7 @@ async function turnDay(btn) {
     if (!to) return void toast('Davor gibt es keine Notizen');
   }
   haptic('select');
-  history.replaceState(null, '', to >= S.today ? '#/notes' : '#/notes/' + to);
+  history.replaceState(null, '', dayHash(to));
   route();
 }
 /** Third tab of the logbook: all days with notes. */
@@ -1313,7 +1452,7 @@ async function viewNoteLog() {
   const draw = () => {
     if (S.route.name !== 'notelog') return;
     const days = [...new Set([...S.notes.filter((n) => n.day >= S.notesFrom), ...NT.old.values()].map((n) => n.day))].filter((d) => d >= (NT.more?.from || S.notesFrom)).sort().reverse();
-    page(header(li('logbook'), 'Logbuch') + lbTabs('notelog') + zigzag(days.map((d) => `<div class="sec crd"><a class="dh" href="#/notes${d === S.today ? '' : '/' + d}">${dayLeaf(d)}<div><b>${dayName(d)}</b><small>${d >= addDays(S.today, -1) ? '' : dayMonth(d) + ' · '}${notePart('sum', d, 'span')}</small></div>${ic('right')}</a>${notePart('day', d)}</div>`))
+    page(header(li('logbook'), 'Logbuch') + lbTabs('notelog') + zigzag(days.map((d) => `<div class="paper"><a class="dh" href="${dayHash(d)}">${dayLeaf(d)}<div><b>${dayName(d)}</b><small>${d >= addDays(S.today, -1) ? '' : dayMonth(d) + ' · '}${notePart('sum', d, 'span')}</small></div>${ic('right')}</a>${notePart('day', d)}</div>`))
       + (days.length ? '' : emptyState('list', 'var(--yellow)', NT.more ? 'Noch keine Notizen' : 'Lädt …')) + (NT.more?.more ? '<button class="btn nt-more" data-nmore>Ältere laden</button>' : ''));
   };
   draw();
@@ -1325,99 +1464,131 @@ async function moreNotes() {
 }
 
 // ---- writing
-/** New points, one per line. */
-function addNotes(text) {
-  const lines = text.split(/\n+/).map((l) => l.replace(/^\s*[-–•*]\s+/, '').trim()).filter(Boolean);
-  for (const line of lines) {
-    const n = { id: newId(), day: S.today, text: line.slice(0, 1000), who: 'nic', status: 'open', created_at: new Date().toISOString() };
-    S.notes.push(n);
-    queueNote({ op: 'noteAdd', id: n.id, day: n.day, text: n.text, note: n });
+const oneLine = (v) => v.replace(/\s*\n+\s*/g, ' ').trim().slice(0, 1000);
+/** New lines at a place, behind the line `after` or at the end. Returns the last one. */
+function addNotes(text, at, after = null) {
+  let n = null;
+  for (const line of text.split(/\n+/).map((l) => l.replace(/^\s*[-–•*]\s+/, '').trim()).filter(Boolean)) {
+    const { text: rest, labels } = NOTES.hashtags(line);
+    n = { id: newId(), day: at.day || S.today, text: rest.slice(0, 1000), who: 'nic', status: 'open', created_at: new Date().toISOString(), ...(at.parent && { parent: at.parent }), ...(labels.length && { labels: useLabels(labels) }) };
+    putNote(n, after);
+    queueNew(n, after);
+    if (after) after = n.id;
   }
-  return lines.length;
+  return n;
 }
-/** Takes what is in the field. The field stays where it is on the screen, so the next point can follow at once. */
-function commitNew(inp, text = inp.value) {
+/** Text that was never finished because the app was closed: it becomes a line where it was written. */
+function saveDraft() {
+  const d = store.get('noteDraft', null), draft = typeof d === 'string' ? { text: d, day: '', parent: '' } : d;
+  store.set('noteDraft', null);
+  if (draft?.text?.trim()) addNotes(draft.text, draft);
+}
+/** Takes what is in the field. The field stays where it is on the screen, so the next line can follow at once. */
+function commitNew(inp, text = inp.value, at = placeOf(inp)) {
   clearTimeout(NT.commit);
-  store.set('noteDraft', '');
+  store.set('noteDraft', null);
   if (inp.isConnected && inp.value === text) { inp.value = ''; autosize(inp); }
   const y = inp.isConnected && inp.getBoundingClientRect().top;
-  if (!addNotes(text)) return;
+  if (!addNotes(text, at)) return;
   haptic('select');
   drawNotes();
   if (inp.isConnected) $('#main').scrollTop += inp.getBoundingClientRect().top - y;
 }
-function openNoteRow(id, focus = matchMedia('(pointer: fine)').matches) {
+/** Writing goes on in a line, at `pos` (default: its end). */
+function openNoteRow(id, pos = null) {
   closeNoteRow();
   NT.open = id;
+  $('[data-nnew]')?.focus({ preventScroll: true }); // the keyboard stays while the line becomes a field
   drawNotes();
-  const t = focus && $(`[data-ntext="${id}"]`);
-  if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+  const t = $(`[data-ntext="${id}"]`);
+  if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(pos ?? t.value.length, pos ?? t.value.length); t.scrollIntoView({ block: 'nearest' }); }
 }
-/** Closes the open point; one without any text left is deleted. */
+/** A new line behind another one, with the cursor in it. It exists for the server once there is something in it. */
+function freshLine(n) {
+  closeNoteRow();
+  const note = { id: newId(), day: n.day, text: '', who: 'nic', status: 'open', created_at: new Date().toISOString(), ...(n.parent && { parent: n.parent }) };
+  putNote(note, n.id);
+  openNoteRow(note.id);
+  NT.fresh = { note, after: n.id };
+}
+/** Done with the open line: #labels are taken out of the text; one without any text left goes. */
 function closeNoteRow() {
-  const id = NT.open;
+  const id = NT.open, n = id && noteById(id);
   if (!id) return;
   flushNote();
-  Object.assign(NT, { open: null, made: null });
-  const n = noteById(id);
-  if (n && openNote(n) && n.blank) deleteNote(n);
+  const blank = NT.text === '', { fresh, title } = NT;
+  Object.assign(NT, { open: null, text: null, fresh: null, title: false });
+  if (n && fresh) dropNote(id);
+  else if (n && blank && !title) deleteNote(n);
+  else if (n) {
+    const { text, labels } = NOTES.hashtags(n.text);
+    if (labels.length) changeNote(id, { text, labels: useLabels([...(n.labels || []), ...labels]) });
+    const t = title && $('[data-ntitle]');
+    if (t) { t.value = n.text; autosize(t); }
+  }
   drawNotes();
 }
 function flushNote() {
   clearTimeout(NT.edit);
-  const n = NT.open && noteById(NT.open);
-  if (n?.dirty) { delete n.dirty; if (!n.blank) queueNote({ op: 'note', id: n.id, patch: { text: n.text } }); }
+  const { open: id, text, fresh } = NT;
+  if (!id || !text || !noteById(id)) return;
+  NT.text = NT.fresh = null;
+  if (fresh) queueNew(noteById(id), fresh.after); else queueNote({ op: 'note', id, patch: { text } });
 }
 function typeNote(t) {
-  const n = noteById(t.dataset.ntext), v = t.value.replace(/\s*\n+\s*/g, ' ');
-  if (!n) return;
-  n.blank = !v.trim();
-  if (!n.blank) setNote(n.id, { text: v.trim().slice(0, 1000), dirty: true });
+  NT.text = oneLine(t.value);
+  if (NT.text) setNote(NT.open, { text: NT.text });
   clearTimeout(NT.edit);
   NT.edit = setTimeout(flushNote, 800);
 }
+/** Enter in a line: what is behind the cursor becomes the next one. */
+function splitNote(t) {
+  const id = t.dataset.ntext, part = t.closest('[data-npart]').dataset.npart, a = oneLine(t.value.slice(0, t.selectionStart)), b = oneLine(t.value.slice(t.selectionEnd)), row = t.closest('.nt');
+  if (!a || !['day', 'page', 'box'].includes(part)) return closeNoteRow();
+  if (b) { t.value = a; typeNote(t); }
+  const last = !row.nextElementSibling;
+  closeNoteRow();
+  const n = noteById(id);
+  if (b) { const next = addNotes(b, { day: n.day, parent: n.parent }, id); haptic('select'); return openNoteRow(next.id, 0); }
+  if (last && $('[data-nnew]')) return $('[data-nnew]').focus();
+  return freshLine(n);
+}
+/** Backspace in an empty line: it goes, the cursor is at the end of the line above. */
+function lineAbove(t) {
+  const row = t.closest('.nt') || t.closest('.nin').previousElementSibling?.lastElementChild, above = t.dataset.ntext ? row.previousElementSibling : row, n = above?.dataset.note && noteById(above.dataset.note);
+  closeNoteRow();
+  if (n && openNote(n)) openNoteRow(n.id); else $('[data-nnew]')?.focus();
+}
 function deleteNote(n) {
-  const { blank: _b, dirty: _d, ...note } = n;
-  dropNote(n.id);
-  NT.open = null;
+  const { gone, after } = dropNote(n.id), back = S.route.arg === 'p/' + n.id && noteUp(n), more = gone.length - 1;
+  if (NT.open === n.id) Object.assign(NT, { open: null, text: null, fresh: null });
   queueNote({ op: 'noteDel', id: n.id });
-  drawNotes();
-  toast('Punkt gelöscht', 'Rückgängig', () => {
-    const back = { ...note, id: newId() }; // a new one: the server has forgotten the old one
-    S.notes.push(back);
-    queueNote({ op: 'noteAdd', id: back.id, day: back.day, text: back.text, note: back });
-    if (['done', 'dropped'].includes(back.status)) queueNote({ op: 'note', id: back.id, patch: { status: back.status } });
-    drawNotes();
+  if (back) go(back.hash); else drawNotes();
+  toast(more ? `Notiz mit ${countText(more, 'Zeile', 'Zeilen')} gelöscht` : 'Notiz gelöscht', 'Rückgängig', () => {
+    gone.forEach((x, i) => putNote(x, i ? null : after));
+    queueNote({ op: 'noteUndel', id: n.id, notes: gone, after });
+    if (back) go('#/notes/p/' + n.id); else drawNotes();
   });
 }
-function tickNote(n) {
-  if (n.ref) return openNoteRow(n.id);
-  haptic();
-  flushNote();
-  if (NT.open === n.id) NT.open = null;
-  changeNote(n.id, { status: openNote(n) ? 'done' : 'open' });
-  drawNotes();
-}
-/** The point becomes a task or a project: here at once, on the server when there is a connection. */
+/** The point becomes a task or a project, with what is written under it as its notes: here at once, on the server when there is a connection. */
 function convertNote(n, to, area = null) {
-  flushNote();
-  const id = newId(), text = n.text;
+  const id = newId(), { text } = n, more = (cut) => [text.length > cut && text, NOTES.linesUnder(n.id, dayNotes(n.day)).join('\n')].filter(Boolean).join('\n\n');
   let q;
   if (to === 'task') {
-    const task = localTask(id, { title: text.length > 200 ? text.slice(0, 199) + '…' : text, notes: text.length > 200 ? text : '' });
+    const task = localTask(id, { title: text.length > 200 ? text.slice(0, 199) + '…' : text, notes: more(200) });
     applyLocal(task, { due_date: null });
     S.tasks.push(task);
     q = { task, body: { to, task: { id } } };
   } else {
     const list = RULES.AREA_COLORS || [['#3478f6']], color = list[S.projects.length % list.length][0];
-    const p = { id, name: text.slice(0, 100), color, area_id: area }, local = { id, name: p.name, color, sort: 1e6, parent_id: area, is_main: 0, notes: text.length > 100 ? text : '' };
+    const p = { id, name: text.slice(0, 100), color, area_id: area }, local = { id, name: p.name, color, sort: 1e6, parent_id: area, is_main: 0, notes: more(100) };
     S.projects.push(local);
     q = { project: local, body: { to, project: p } };
   }
   const ref = { id, title: text, done: false, gone: false };
   setNote(n.id, { status: to, ref });
   queueNote({ op: 'noteTo', id: n.id, made: id, ref, ...q });
-  Object.assign(NT, { open: n.id, made: n.id });
+  NT.made = n.id;
   haptic('success');
   drawNotes(); renderSide();
 }
@@ -1427,22 +1598,49 @@ function pickArea(n) {
   const el = pop(`<h3>Projekt in welchem Bereich?</h3><div class="pop-task">${esc(n.text)}</div>${areas().map((a) => `<button class="pop-item" data-a="${a.id}">${li('areaShut')}${esc(a.name)}</button>`).join('')}<button class="pop-item" data-a="">${ic('x', 'color:var(--muted)')}Ohne Bereich</button>`);
   el.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) { closePop(); convertNote(n, 'project', b.dataset.a || null); } });
 }
+const TODO = '<svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="m8.5 12.2 2.5 2.5 4.7-5.2"/></svg>';
+const HALF = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
+/** The menu at a bullet point. */
+function noteMenu(n, btn) {
+  const ref = n.ref && noteRef(n), item = (k, icon, label, sub = '', cls = '') => `<button data-nact="${k}" role="menuitem"${cls && ` class="${cls}"`}>${icon.startsWith('<') ? icon : ic(icon)}${label}${sub && `<small>${esc(sub)}</small>`}</button>`;
+  const first = openNote(n) ? item('task', TODO, 'Zu To-do machen') + item('project', HALF, 'Zu Projekt machen')
+    : ref?.href ? item('goto', 'move', ref.task ? 'To-do öffnen' : ref.done ? 'Im Logbuch ansehen' : 'Projekt öffnen') + (ref.task ? item('date', 'cal', 'Datum', ref.task.due_date ? relShort(ref.task.due_date) : 'keins') : item('open', 'repeat', 'Wieder öffnen')) : item('open', 'repeat', 'Wieder öffnen');
+  const wrap = html(`<div class="scrim nmenu"><div class="men" role="menu">${first}${item('label', 'tag', 'Label', (n.labels || []).join(', '))}${openNote(n) ? item('done', 'check', 'Erledigt', '', 'gap') + item('drop', 'x', 'Verwerfen') : ''}${item('del', 'trash', n.ref ? 'Notiz löschen' : 'Löschen', '', 'gap red')}</div></div>`), men = wrap.firstElementChild;
+  closePop(true);
+  document.body.append(wrap);
+  btn.closest('.nt')?.classList.add('hot');
+  const b = btn.getBoundingClientRect(), row = btn.closest('.nt')?.getBoundingClientRect() || b, h = men.offsetHeight, below = Math.max(b.bottom, row.bottom) + 6, room = window.innerHeight - 12;
+  men.style.left = Math.max(10, Math.min(b.left - 6, window.innerWidth - men.offsetWidth - 10)) + 'px';
+  men.style.top = (below + h <= room ? below : row.top - 6 - h >= 12 ? row.top - 6 - h : Math.max(12, room - h)) + 'px';
+  haptic('select');
+  wrap.addEventListener('click', (e) => { const k = e.target.closest('[data-nact]')?.dataset.nact; if (!k && men.contains(e.target)) return; closePop(true); if (k) noteAct(noteById(n.id) || n, k); });
+}
 function noteAct(n, k) {
   const t = n.ref && byId(n.ref.id);
   if (k === 'task') return convertNote(n, 'task');
   if (k === 'project') return pickArea(n);
-  if (k === 'today' || k === 'tomorrow') { haptic(); closeNoteRow(); return void saveTask(t.id, { when: k === 'today' ? 'today' : addDays(S.today, 1) }); }
+  if (k === 'label') return pickLabels(n);
+  if (k === 'goto') return go(noteRef(n).href);
+  if (k === 'today' || k === 'tomorrow') { haptic(); NT.made = null; drawNotes(); return void saveTask(t.id, { when: k === 'today' ? 'today' : addDays(S.today, 1) }); }
   if (k === 'date') return openWhen(t);
-  if (k === 'del') return deleteNote(n);
+  if (k === 'del') { haptic(); return deleteNote(n); }
   haptic();
   if (k === 'back') { dropMade(n); setNote(n.id, { status: 'open' }); queueNote({ op: 'noteBack', id: n.id }); NT.made = null; drawNotes(); return renderSide(); }
-  flushNote();
-  NT.open = null;
-  changeNote(n.id, { status: k === 'drop' ? 'dropped' : 'open' });
+  changeNote(n.id, { status: { done: 'done', drop: 'dropped' }[k] || 'open' });
   return drawNotes();
 }
+/** The page of a line. An empty one is there to write on: the keyboard only comes up during the tap. */
+function openNotePage(id) {
+  const n = noteById(id), from = { name: 'today' === S.route.name ? 'Heute' : S.route.name === 'notelog' ? 'Logbuch' : 'Notizen', hash: location.hash };
+  if (!S.route.arg?.startsWith('p/')) NT.from = from;
+  history.pushState(null, '', '#/notes/p/' + id);
+  route();
+  if (n && !under(n).length) $('[data-nnew]')?.focus({ preventScroll: true });
+}
+/** The place in the text that was tapped. */
+function tapped(e) { const r = document.caretRangeFromPoint?.(e.clientX, e.clientY); return r?.startContainer.nodeType === 3 && r.startContainer.parentElement.matches('.tx') ? r.startOffset : null; }
 /** Clicks on anything of a note. True if it was one. */
-function noteClick(el) {
+function noteClick(el, e) {
   const nav = el.closest('.nav-item[href="#/notes"]');
   if (nav) { // from the menu to write: draw at once, the keyboard only comes up during the tap
     if (location.hash !== '#/notes') history.pushState(null, '', '#/notes');
@@ -1454,42 +1652,60 @@ function noteClick(el) {
   if (turn) { turnDay(turn); return true; }
   const more = el.closest('[data-nmore]');
   if (more) { busy(more, moreNotes).then(() => render()); return true; }
-  if (el.closest('.nin')) { $('[data-nnew]').focus(); return true; }
-  const row = el.closest('[data-note]'), n = row && noteById(row.dataset.note);
-  if (!n) { if (NT.open) closeNoteRow(); return false; }
-  if (el.closest('a.lk[href]')) return false;
-  const act = el.closest('[data-nact]');
-  if (act) noteAct(n, act.dataset.nact);
-  else if (el.closest('[data-ntick]')) tickNote(n);
-  else if (NT.open !== n.id) openNoteRow(n.id);
-  else if (!el.closest('textarea, .ax')) closeNoteRow();
-  return true;
+  const lab = el.closest('[data-nlabel], [data-nlabedit]');
+  if (lab) { closeNoteRow(); if (lab.dataset.nlabel) go('#/notes/label/' + encodeURIComponent(lab.dataset.nlabel)); else editLabel(lab.dataset.nlabedit); return true; }
+  const sub = el.closest('[data-npage]'), row = el.closest('[data-note]'), act = el.closest('[data-nact]'), n = noteById(row?.dataset.note || sub?.dataset.npage);
+  if (el.closest('[data-nup]')) { const p = $('[data-npage]'); closeNoteRow(); go(noteUp(noteById(p.dataset.npage)).hash); return true; }
+  if (NT.made && !act) { NT.made = null; drawNotes(); }
+  if (n && act) { noteAct(n, act.dataset.nact); return true; }
+  if (sub && el.closest('[data-nmenu]')) { closeNoteRow(); if (noteById(n.id)) noteMenu(n, el.closest('[data-nmenu]')); return true; }
+  if (row && n) {
+    if (el.closest('a.lk[href]')) return false;
+    if (el.closest('.go')) { closeNoteRow(); openNotePage(n.id); return true; }
+    if (el.closest('textarea')) return true;
+    if (el.closest('.mk') || !openNote(n)) { closeNoteRow(); const b = $(`[data-note="${n.id}"] .mk`); if (b) noteMenu(noteById(n.id), b); return true; }
+    if (NT.open !== n.id) openNoteRow(n.id, tapped(e)); else $(`[data-ntext="${n.id}"]`)?.focus();
+    return true;
+  }
+  if (el.closest('[data-ntitle]')) return true;
+  const field = el.closest('.sheet, .nin')?.parentElement.querySelector('[data-nnew]');
+  if (field && !el.closest('a, button')) { closeNoteRow(); field.focus(); return true; } // anywhere on the empty sheet
+  closeNoteRow();
+  return false;
 }
 function noteKey(e) {
-  const t = e.target, isNew = t.dataset.nnew !== undefined;
-  if (!isNew && !t.dataset.ntext) return false;
-  if (e.key === 'Escape') { e.stopPropagation(); t.blur(); if (!isNew) closeNoteRow(); return true; }
+  const t = e.target, isNew = t.dataset.nnew !== undefined, title = !!t.dataset.ntitle;
+  if (!isNew && !title && !t.dataset.ntext) return false;
+  if (e.key === 'Escape') { e.stopPropagation(); t.blur(); closeNoteRow(); return true; }
+  if (e.key === 'Backspace' && !t.value && !title && !e.repeat) { e.preventDefault(); lineAbove(t); return true; }
   if (e.key !== 'Enter' || e.isComposing) return true;
   e.preventDefault();
-  if (!isNew) { t.blur(); closeNoteRow(); } else if (t.value.trim()) commitNew(t); else t.blur();
+  if (title) { closeNoteRow(); $('[data-nnew]').focus(); } else if (!isNew) splitNote(t); else if (t.value.trim()) commitNew(t); else t.blur();
   return true;
 }
 function noteInput(t) {
   autosize(t);
-  if (t.dataset.ntext) return typeNote(t);
+  if (t.dataset.ntext || t.dataset.ntitle) return typeNote(t);
   if (t.value.includes('\n')) { // pasted lines, or a keyboard that only sends the line break
     const cut = t.value.lastIndexOf('\n'), rest = t.value.slice(cut + 1);
     commitNew(t, t.value.slice(0, cut));
     t.value = rest;
     autosize(t);
   }
-  return store.set('noteDraft', t.value);
+  return store.set('noteDraft', { ...placeOf(t), text: t.value });
 }
-/** The field was left with something in it: it becomes a point, after the tap that took the cursor away has done its work. */
+function noteFocus(t) { if (t.dataset.ntitle && NT.open !== t.dataset.ntitle) { closeNoteRow(); Object.assign(NT, { open: t.dataset.ntitle, title: true }); } }
+/** The cursor has left a line. What is in the field becomes a line, after the tap that took the cursor away has done its work. */
 function noteLeft(t) {
   if (document.activeElement === t) return; // only the window lost the focus
-  const text = t.value;
-  if (text.trim()) NT.commit = setTimeout(() => { const f = $('[data-nnew]') || t; if (document.activeElement === f) return; commitNew(f, text); if (f.value === text) f.value = ''; }, 200);
+  const { value: text, dataset: { ntext, ntitle } } = t, at = placeOf(t), id = ntext || ntitle;
+  if (id) { flushNote(); setTimeout(() => { if (NT.open === id && !noteTyping()) closeNoteRow(); }, 200); }
+  else if (text.trim()) NT.commit = setTimeout(() => {
+    const f = $('[data-nnew]'), same = f && samePlace(placeOf(f), at);
+    if (same && document.activeElement === f) return;
+    commitNew(same ? f : t, text, at);
+    if (same && f.value === text) f.value = '';
+  }, 200);
   if (NT.redraw) setTimeout(() => { if (!noteTyping()) { NT.redraw = false; render(); } }, 250);
 }
 
@@ -1695,7 +1911,7 @@ function cardActions(t, w, cl) {
 /** Which task a picker belongs to – shown under every picker title. */
 const popHead = (title, t) => `<h3>${title}</h3>${t?.title !== undefined ? `<div class="pop-task">${esc(t.title || 'Neue Aufgabe')}</div>` : ''}`;
 function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
-function autosizeAll() { $$('.card textarea, .proj-notes, .nt textarea, .nin textarea').forEach(autosize); }
+function autosizeAll() { $$('.card textarea, .proj-notes, .nt textarea, .nin textarea, .nh textarea').forEach(autosize); }
 
 function expand(id) {
   if (S.expanded === id) return;
@@ -1997,6 +2213,7 @@ function sheetSwipe(el, onClose = () => closePop(true)) {
 function closePop(now) {
   const s = $('.scrim');
   if (!s) return;
+  $('.nt.hot')?.classList.remove('hot');
   if (now === true || calm()) s.remove(); else { s.className = 'scrim-out'; setTimeout(() => s.remove(), 170); }
 }
 
@@ -3397,6 +3614,8 @@ function omniInit() {
       root.style.setProperty('--vvh', Math.round(vv.height) + 'px');
       root.style.setProperty('--vvtop', Math.round(vv.offsetTop) + 'px');
       root.classList.toggle('kb', kb > 60);
+      const under = kb > 60 && noteTyping() ? document.activeElement.getBoundingClientRect().bottom + 16 - vv.offsetTop - vv.height : 0;
+      if (under > 0) $('#main').scrollTop += under; // the line that is written on stays above the keyboard
     };
     vv.addEventListener('resize', upd);
     vv.addEventListener('scroll', upd);
@@ -3415,7 +3634,7 @@ function whenText(w) {
 /** Notes that match: the loaded ones at once, older ones as soon as the server has answered. */
 function foundNotes(raw, words) {
   if (raw.length < 2) return [];
-  const key = words.join(' '), hit = (n) => words.every((w) => n.text.toLowerCase().includes(w));
+  const key = words.join(' '), hit = (n) => NOTES.noteHit(n, words, n.under ? { text: n.under } : n.parent && noteById(n.parent));
   if (OMNI.key !== key) {
     Object.assign(OMNI, { key, found: (OMNI.found || []).filter(hit) });
     clearTimeout(OMNI.timer);
@@ -3428,6 +3647,12 @@ function foundNotes(raw, words) {
   }
   const all = new Map([...OMNI.found, ...NT.old.values(), ...S.notes].map((n) => [n.id, n]));
   return [...all.values()].filter(hit).sort((a, b) => openNote(b) - openNote(a) || b.day.localeCompare(a.day)).slice(0, 8);
+}
+/** A line on a page of its own shows the line above it and where the words are. */
+function foundNote(n, words) {
+  const up = n.under || (n.parent && noteById(n.parent)?.text), first = Math.min(...words.map((w) => n.text.toLowerCase().indexOf(w)).filter((i) => i >= 0), n.text.length), at = first > 40 && first < n.text.length ? n.text.lastIndexOf(' ', first - 20) + 1 : 0;
+  const bits = [esc(relShort(n.day)), n.who === 'claude' && 'Claude', n.status !== 'open' && ({ done: 'erledigt', dropped: 'verworfen' }[n.status] || 'umgewandelt'), up && `darin: „${at ? '… ' : ''}${hl(n.text.slice(at, at + 90), words)}${n.text.length > at + 90 ? ' …' : ''}“`].filter(Boolean);
+  return `<span class="t">${hl(up || n.text, words)}${(n.labels || []).map((l) => ` <span class="ntag" style="--c:${esc(labelColor(l))}">${hl(l, words)}</span>`).join('')}</span><span class="m">${bits.join('<span class="dot">·</span>')}</span>`;
 }
 function omniRender() {
   const inp = $('#omni-in'), panel = $('#omni-panel');
@@ -3451,6 +3676,7 @@ function omniRender() {
     ...S.projects.filter((p) => p.id !== 'inbox').map((p) => ({ name: projectPath(p.id), href: `#/${p.is_main ? 'area' : 'project'}/${p.id}`, icon: p.is_main ? li('areaOpen') : pie(p.color || 'var(--blue)', 0, 0) })),
     ...S.filters.map((f) => ({ name: f.name, href: '#/filter/' + f.id, icon: ic('funnel', `color:${esc(f.color)}`) })),
     ...allLabels().map((l) => ({ name: l, href: '#/tag/' + encodeURIComponent(l), icon: ic('tag', 'color:var(--muted)') })),
+    ...S.noteLabels.map((l) => ({ name: l.name, sub: 'Label der Notizen', href: '#/notes/label/' + encodeURIComponent(l.name), icon: `<i class="ldot" style="--c:${esc(l.color)}"></i>` })),
   ].filter((l) => has(l.name)).slice(0, 4);
   const inTitle = (t) => has(t.title);
   const tasks = sortTasks(top().filter((t) => has(`${t.title} ${t.notes || ''} ${t.labels.join(' ')} ${projectPath(t.project_id)}`))).sort((a, b) => inTitle(b) - inTitle(a)).slice(0, 25);
@@ -3463,16 +3689,16 @@ function omniRender() {
   if (!p.project_id && !d.project_id && !p.due_date && !p.when && !d.when) chips.push('Inbox');
   let i = 0;
   let list = '';
-  if (lists.length) list += `<div class="omni-sec">Listen</div>` + lists.map((l) => `<button class="omni-item" data-oi="${i++}">${l.icon}<span class="tx"><span class="t">${hl(l.name, words)}</span></span></button>`).join('');
+  if (lists.length) list += `<div class="omni-sec">Listen</div>` + lists.map((l) => `<button class="omni-item" data-oi="${i++}">${l.icon}<span class="tx"><span class="t">${hl(l.name, words)}</span>${l.sub ? `<span class="m">${l.sub}</span>` : ''}</span></button>`).join('');
   list += `<div class="omni-sec">${tasks.length ? 'Aufgaben' : lists.length || notes.length ? 'Keine passende Aufgabe' : 'Nichts gefunden'}</div>`;
   list += tasks.map((t) => {
     const w = whenLabel(t);
     const meta = [t.project_id && t.project_id !== 'inbox' ? esc(projectPath(t.project_id)) : 'Inbox', w ? `${ic(w.icon)}${esc(w.text)}` : ''].filter(Boolean).join('<span class="dot">·</span>');
     return `<button class="omni-item" data-oi="${i++}"><span class="ocb p${t.priority}"></span><span class="tx"><span class="t">${hl(t.title, words)}</span><span class="m">${meta}</span></span></button>`;
   }).join('');
-  if (notes.length) list += `<div class="omni-sec">Notizen</div>` + notes.map((n) => `<button class="omni-item" data-oi="${i++}">${li('notes')}<span class="tx"><span class="t">${hl(n.text, words)}</span><span class="m">${esc(relShort(n.day))}${n.who === 'claude' ? '<span class="dot">·</span>Claude' : ''}${n.status === 'open' ? '' : `<span class="dot">·</span>${{ done: 'abgehakt', dropped: 'verworfen' }[n.status] || 'umgewandelt'}`}</span></span></button>`).join('');
+  if (notes.length) list += `<div class="omni-sec">Notizen</div>` + notes.map((n) => `<button class="omni-item note" data-oi="${i++}">${li('notes')}<span class="tx">${foundNote(n, words)}</span></button>`).join('');
   const create = `<button class="omni-item omni-new" data-oi="${i}"><span class="plus">${ic('plus')}</span><span class="tx"><span class="t">„${esc(p.title || raw)}“ hinzufügen</span>${chips.length ? `<span class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</span>` : ''}</span><span class="key">↵</span></button>`;
-  OMNI.items = [...lists.map((l) => ({ href: l.href })), ...tasks.map((t) => ({ href: '#/task/' + t.id })), ...notes.map((n) => ({ href: n.day >= S.today ? '#/notes' : '#/notes/' + n.day, note: n.id })), { create: true }];
+  OMNI.items = [...lists.map((l) => ({ href: l.href })), ...tasks.map((t) => ({ href: '#/task/' + t.id })), ...notes.map((n) => ({ href: n.parent ? '#/notes/p/' + n.parent : dayHash(n.day), note: n.id })), { create: true }];
   if (OMNI.active < 0 || OMNI.active >= OMNI.items.length) OMNI.active = OMNI.items.length - 1;
   panel.innerHTML = `<div class="omni-list">${list}</div><div class="omni-foot">${create}</div>`;
   $$('[data-oi]', panel).forEach((b, k) => b.classList.toggle('on', k === OMNI.active));
@@ -4215,7 +4441,7 @@ function bindGlobal() {
 
   document.addEventListener('input', (e) => {
     const t = e.target;
-    if (t.dataset.nnew !== undefined || t.dataset.ntext) return noteInput(t);
+    if (t.dataset.nnew !== undefined || t.dataset.ntext || t.dataset.ntitle) return noteInput(t);
     if (t.dataset.edit && S.expanded) { autosize(t); queueEdit(S.expanded, t.dataset.edit, t.dataset.edit === 'title' ? t.value.replace(/\n/g, ' ') : t.value); }
     if (t.dataset.projNotes) {
       autosize(t);
@@ -4233,7 +4459,8 @@ function bindGlobal() {
       try { await putSettings({ [k]: t.value }); toast('Gespeichert'); } catch (err) { t.value = S.settings[k] ?? ''; oops(err); }
     }
   });
-  document.addEventListener('focusout', (e) => { if (e.target.dataset?.nnew !== undefined) noteLeft(e.target); else if (e.target.dataset?.ntext) flushNote(); });
+  document.addEventListener('focusin', (e) => noteFocus(e.target));
+  document.addEventListener('focusout', (e) => { if (e.target.matches?.('[data-nnew], [data-ntext], [data-ntitle]')) noteLeft(e.target); });
   document.addEventListener('keydown', async (e) => {
     const t = e.target;
     if (noteKey(e)) return;
@@ -4264,7 +4491,7 @@ function bindGlobal() {
     if (within('.scrim, .scrim-out, .toast')) return; // they handle their own clicks
     if (el.closest('[data-sync]')) return syncNow();
     if (habitClick(el)) return;
-    if (noteClick(el)) return void e.preventDefault();
+    if (noteClick(el, e)) return void e.preventDefault();
     if (el.closest('[data-collapse]')) { e.preventDefault(); return collapse(); }
     const fold = el.closest('[data-fold]');
     if (fold) return toggleFold(fold);

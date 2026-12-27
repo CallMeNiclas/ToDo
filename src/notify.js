@@ -13,6 +13,7 @@ import { sendPushover, cleanupReceipts, getPushover } from './pushover.js';
 import { generateVapidKeys, sendPush } from './push.js';
 import { localNow } from './time.js';
 import { nativeAlert, badgeCount } from './native.js';
+import { purgeNotes } from './notes.js';
 import { timeSpan } from '../public/js/rules.js';
 
 let vapidKeys = null; // never change: read once per Worker instance
@@ -188,6 +189,7 @@ export async function runDueNotifications(env) {
       env.DB.prepare('DELETE FROM push_log WHERE at < ?').bind(new Date(now.getTime() - 14 * 86400000).toISOString()),
     ]);
     await cleanupReceipts(env);
+    await purgeNotes(env, now);
   }
 }
 

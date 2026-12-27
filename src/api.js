@@ -47,12 +47,12 @@ export async function handleApi(request, env) {
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
         listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
         canMoveEvents(env), T.doneByProject(env),
-        N.recentNotes(env, today).catch((e) => { console.error('notes', e); return { from: today, notes: [] }; }),
+        N.recentNotes(env, today).catch((e) => { console.error('notes', e); return { from: today, notes: [], labels: [] }; }),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday: done.n, doneMin: done.min, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
-        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done), doneIn, notes: notes.notes, notesFrom: notes.from,
+        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done), doneIn, notes: notes.notes, notesFrom: notes.from, noteLabels: notes.labels,
       });
     }
 
@@ -97,14 +97,16 @@ export async function handleApi(request, env) {
     if (path === '/notes' && method === 'GET') {
       const q = Object.fromEntries(url.searchParams);
       if ('log' in q) return json(await N.noteLog(env, q.log));
-      return json({ notes: await (q.q ? N.searchNotes(env, q.q) : q.before ? N.notesBefore(env, q.before) : q.after ? N.notesAfter(env, q.after) : N.notesOf(env, q.day || localNow(env.TIMEZONE).date)) });
+      return json({ notes: await (q.q ? N.searchNotes(env, q.q) : q.id ? N.notesWith(env, q.id) : q.label ? N.notesLabelled(env, q.label) : q.before ? N.notesBefore(env, q.before) : q.after ? N.notesAfter(env, q.after) : N.notesOf(env, q.day || localNow(env.TIMEZONE).date)) });
     }
+    if (path === '/notes/labels' && method === 'PUT') return json(await N.saveLabel(env, body));
     if (path === '/notes' && method === 'POST') return json(await N.createNote(env, body), 201);
     if ((r = m(/^\/notes\/([\w-]+)$/))) {
       if (method === 'PATCH') return json(await N.updateNote(env, r[1], body));
       if (method === 'DELETE') return json(await N.deleteNote(env, r[1]));
     }
-    if ((r = m(/^\/notes\/([\w-]+)\/(convert|revert)$/)) && method === 'POST') {
+    if ((r = m(/^\/notes\/([\w-]+)\/(convert|revert|restore)$/)) && method === 'POST') {
+      if (r[2] === 'restore') return json(await N.restoreNote(env, r[1]));
       const res = await (r[2] === 'convert' ? N.convertNote(env, r[1], body) : N.revertNote(env, r[1]));
       if (res.task) await later(env, taskChanged(env, res.task.id, { inApp }));
       return json(res);

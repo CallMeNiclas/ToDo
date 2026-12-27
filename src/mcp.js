@@ -139,23 +139,23 @@ const TOOLS = [
   },
   {
     name: 'get_notes',
-    description: 'Notizen („Daily Notes“) lesen: lose Punkte je Tag, die noch keine Aufgaben sind. Ohne Angabe: die Punkte von heute und alle offenen aus den Vortagen. day = ein Tag, from_date/to_date = Zeitraum, open = nur offene (allein: alle offenen, egal von wann), search = Text in allen Notizen. by = wer den Punkt eingetragen hat; status: open, done (abgehakt), dropped (verworfen), task/project (umgewandelt, mit became).',
-    inputSchema: { type: 'object', properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, from_date: { type: 'string' }, to_date: { type: 'string' }, open: { type: 'boolean' }, search: { type: 'string' } } },
+    description: 'Notizen („Daily Notes“) lesen: ein Schmierblatt je Tag mit losen Punkten, die noch keine Aufgaben sind. Jeder Punkt kann eine eigene Seite haben, was dort steht, kommt als lines mit. labels sind eigene Labels der Notizen, nicht die der Aufgaben. Ohne Angabe: die Punkte von heute und alle offenen aus den Vortagen. day = ein Tag, from_date/to_date = Zeitraum, open = nur offene (allein: alle offenen, egal von wann), label = nur Punkte mit diesem Label, search = Text und Labels in allen Notizen (under = der Punkt, auf dessen Seite der Treffer steht). by = wer den Punkt eingetragen hat; status: open, done (abgehakt), dropped (verworfen), task/project (umgewandelt, mit became).',
+    inputSchema: { type: 'object', properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, from_date: { type: 'string' }, to_date: { type: 'string' }, open: { type: 'boolean' }, label: { type: 'string' }, search: { type: 'string' } } },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'add_notes',
-    description: 'Punkte in die Notizen eintragen, z. B. Halbgares aus einem Gehirndump. Ein kurzer Gedanke je Punkt, ohne Priorität, Datum oder Dauer. Sie sind in der App als „Claude“ gekennzeichnet. Was klar eine Aufgabe ist, gehört in add_tasks. Einen Punkt, der wortgleich schon offen ist, gibt es kein zweites Mal.',
-    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { text: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD, Standard heute, nicht in der Zukunft' } }, required: ['text'] } } }, required: ['notes'] },
+    description: 'Punkte in die Notizen eintragen, z. B. Halbgares aus einem Gehirndump. Ein kurzer Gedanke je Punkt, ohne Priorität, Datum oder Dauer. Mit parent_id auf die Seite eines vorhandenen Punkts, z. B. für Einzelheiten dazu. labels = Labels der Notizen; vorhandene bevorzugen (stehen in get_notes), neue entstehen von selbst. Sie sind in der App als „Claude“ gekennzeichnet. Was klar eine Aufgabe ist, gehört in add_tasks. Einen Punkt, der wortgleich schon offen ist, gibt es kein zweites Mal.',
+    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { text: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD, Standard heute, nicht in der Zukunft' }, parent_id: { type: 'string', description: 'ID des Punkts, auf dessen Seite es gehört' }, labels: { type: 'array', items: { type: 'string' } } }, required: ['text'] } } }, required: ['notes'] },
   },
   {
     name: 'update_notes',
-    description: 'Notizen ändern: text, day oder status (open = wieder offen, done = abgehakt, dropped = verworfen). Abhaken und verwerfen nur, wenn Nic es im Gespräch gesagt oder bestätigt hat.',
-    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, day: { type: 'string' }, status: { type: 'string', enum: ['open', 'done', 'dropped'] } }, required: ['id'] } } }, required: ['notes'] },
+    description: 'Notizen ändern: text, labels (ersetzt alle, [] = keine), day oder status (open = wieder offen, done = abgehakt, dropped = verworfen). Abhaken und verwerfen nur, wenn Nic es im Gespräch gesagt oder bestätigt hat.',
+    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, day: { type: 'string' }, labels: { type: 'array', items: { type: 'string' } }, status: { type: 'string', enum: ['open', 'done', 'dropped'] } }, required: ['id'] } } }, required: ['notes'] },
   },
   {
     name: 'convert_notes',
-    description: 'Notizen in eine Aufgabe (to "task") oder ein Projekt (to "project") umwandeln. Erst vorschlagen und nur nach Nics Zusage ausführen. Der Punkt bleibt mit Verweis sichtbar. Aufgabe: Felder wie bei add_tasks, title ist ohne Angabe der Text der Notiz, ohne project landet sie in der Inbox. Projekt: name (ohne Angabe der Text) und area (Bereich).',
+    description: 'Notizen in eine Aufgabe (to "task") oder ein Projekt (to "project") umwandeln. Erst vorschlagen und nur nach Nics Zusage ausführen. Der Punkt bleibt mit Verweis sichtbar. Aufgabe: Felder wie bei add_tasks, title ist ohne Angabe der Text der Notiz, ohne project landet sie in der Inbox. Was auf der Seite des Punkts steht, kommt in die Notizen der Aufgabe oder des Projekts. Projekt: name (ohne Angabe der Text) und area (Bereich).',
     inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string', description: 'ID der Notiz' }, to: { type: 'string', enum: ['task', 'project'] }, name: { type: 'string', description: 'Name des Projekts' }, area: { type: ['string', 'null'], description: 'Bereich des Projekts' }, ...taskFields }, required: ['id', 'to'] } } }, required: ['notes'] },
   },
   { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
@@ -260,7 +260,11 @@ function subtree(c, id) {
   return new Set([id, ...c.projects.filter((p) => p.parent_id === id).map((p) => p.id)]);
 }
 
-const noteView = (n) => ({ id: n.id, day: n.day, text: n.text, status: n.status, by: n.who, ...(n.ref && { became: { type: n.status, id: n.ref.id, title: n.ref.title, ...(n.ref.done && { completed: true }), ...(n.ref.gone && { deleted: true }) } }) });
+const noteView = (n) => ({ id: n.id, day: n.day, text: n.text, status: n.status, by: n.who, ...(n.labels && { labels: n.labels }), ...(n.under && { under: { id: n.parent, text: n.under } }), ...(n.ref && { became: { type: n.status, id: n.ref.id, title: n.ref.title, ...(n.ref.done && { completed: true }), ...(n.ref.gone && { deleted: true }) } }) });
+/** The points of whole days, each with what is written under it. */
+function notePages(list, parent) {
+  return list.filter((n) => n.parent === parent).map((n) => { const lines = notePages(list, n.id).map(({ day: _d, ...l }) => l); return { ...noteView(n), ...(lines.length && { lines }) }; });
+}
 /** The same for each of `items`; what the user got wrong is listed and does not stop the rest. */
 async function each(items, work) {
   const done = [], failures = [];
@@ -483,27 +487,30 @@ export async function callTool(env, name, a = {}) {
     }
     case 'get_notes': {
       for (const k of ['day', 'from_date', 'to_date']) if (a[k] && !DATE_RE.test(a[k])) throw new T.InputError(`${k}: Format YYYY-MM-DD`);
-      const some = (list) => (a.open ? list.filter((n) => n.status === 'open') : list).map(noteView);
-      if (a.search) return { today: c.today, notes: some((await N.searchNotes(env, a.search, 200)).filter((n) => (!a.day || n.day === a.day) && (!a.from_date || n.day >= a.from_date) && (!a.to_date || n.day <= a.to_date))) };
-      if (a.day) return { today: c.today, day: a.day, notes: some(await N.notesOf(env, a.day)) };
-      if (a.from_date || a.to_date) return { today: c.today, notes: some(await N.notesBetween(env, a.from_date || '0000-00-00', a.to_date || c.today)) };
-      const open = await N.openNotes(env);
-      if (a.open) return { today: c.today, notes: open.map(noteView) };
-      return { today: c.today, notes_today: (await N.notesOf(env, c.today)).map(noteView), open_earlier: open.filter((n) => n.day < c.today).map(noteView) };
+      const some = (list) => list.filter((n) => (!a.open || n.status === 'open') && (!a.label || n.labels?.some((l) => l.toLowerCase() === a.label.toLowerCase())) && (!a.day || n.day === a.day) && (!a.from_date || n.day >= a.from_date) && (!a.to_date || n.day <= a.to_date));
+      const { notes: recent, labels } = await N.recentNotes(env, c.today), out = { today: c.today, labels: labels.map((l) => l.name) };
+      if (a.search) return { ...out, notes: some(await N.searchNotes(env, a.search, 200)).map(noteView) };
+      if (a.label) { const all = await N.notesLabelled(env, a.label), byId = new Map(all.map((n) => [n.id, n])); return { ...out, notes: some(all).map((n) => { const lines = notePages(all, n.id); return { ...noteView({ ...n, under: byId.get(n.parent)?.text }), ...(lines.length && { lines }) }; }) }; }
+      if (a.day) return { ...out, day: a.day, notes: some(notePages(await N.notesOf(env, a.day))) };
+      if (a.from_date || a.to_date) return { ...out, notes: some(notePages(await N.notesBetween(env, a.from_date || '0000-00-00', a.to_date || c.today))) };
+      const pages = notePages(recent), open = pages.filter((n) => n.status === 'open');
+      if (a.open) return { ...out, notes: open };
+      return { ...out, notes_today: pages.filter((n) => n.day === c.today), open_earlier: open.filter((n) => n.day < c.today) };
     }
     case 'add_notes': {
       const norm = (t) => String(t ?? '').trim().replace(/\s+/g, ' ').toLowerCase(), open = await N.openNotes(env);
       const { done, failures } = await each(a.notes, async (x) => {
-        const same = norm(x.text) && open.find((n) => norm(n.text) === norm(x.text));
+        const page = x.parent_id && (await N.notesWith(env, x.parent_id)).filter((n) => n.parent === x.parent_id);
+        const same = norm(x.text) && (page || open).find((n) => norm(n.text) === norm(x.text));
         if (same) return { ...noteView(same), already_there: true };
-        const n = await N.createNote(env, { text: x.text, day: x.day }, 'claude');
-        open.push(n);
+        const n = await N.createNote(env, { text: x.text, day: x.day, parent: x.parent_id, labels: x.labels }, 'claude');
+        if (!page) open.push(n);
         return noteView(n);
       });
       return { created: done, failures };
     }
     case 'update_notes': {
-      const { done, failures } = await each(a.notes, async ({ id, text, day, status }) => noteView(await N.updateNote(env, id, { text, day, status })));
+      const { done, failures } = await each(a.notes, async ({ id, text, day, labels, status }) => noteView(await N.updateNote(env, id, { text, day, labels, status })));
       return { updated: done, failures };
     }
     case 'convert_notes': {
