@@ -2,7 +2,7 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday, DATE_RE, TIME_RE } from './time.js';
-import { LOG_DAYS, quota, habitState, breakOn, goalOn, met, round, periodOf, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
+import { LOG_DAYS, quota, habitState, breakOn, goalOn, met, round, periodOf, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, addsUp, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
 import { bedMoved, byHand } from './health.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 
@@ -98,6 +98,7 @@ function clean(env, input, old) {
   if (has('opts')) {
     const o = input.opts || {}, time = (k) => { if (!TIME_RE.test(o[k])) throw new InputError('Uhrzeit als HH:MM angeben'); return o[k]; };
     c.opts = { ...old?.opts };
+    if (o.add !== undefined) c.opts.add = !!o.add; // entries come on top (rule: addsUp)
     if (o.widget !== undefined) c.opts.widget = !!o.widget; // on top of the iPhone widget „Heute“, for all kinds; unset = yes
     if ((old?.kind || c.kind) === 'sleep') {
       for (const k of ['wake', 'wake_we']) if (o[k] !== undefined) c.opts[k] = time(k);
@@ -237,13 +238,22 @@ export async function writeHealth(env, h, list) {
   await refreshRun(env, h.id);
 }
 
-/** Enters the value of a day (default today): 1/0 for a tick, the day's total for a number, minutes for focus. */
-export async function logHabit(env, id, { day, value, start, end } = {}) {
+/** Enters the value of a day (default today): 1/0 for a tick, the day's total for a number, minutes for focus.
+ *  `add` instead of value = this much on top (below zero takes it back); with a `key` an entry that is sent twice counts once. */
+export async function logHabit(env, id, { day, value, start, end, add, key } = {}) {
   const today = localNow(env.TIMEZONE).date;
   day ||= today;
   if (!DATE_RE.test(day) || day > today || day < addDays(today, -366)) throw new InputError('Tag ungültig');
   const h = await getHabit(env, id, { full: true });
   if (h.kind === 'sleep') return logNight(env, h, day, { value, start, end });
+  if (add !== undefined && add !== null && add !== '') {
+    if (h.kind !== 'number') throw new InputError('Dazuzählen geht nur bei Zahlen');
+    const [old = 0, , note] = h.log[day] || [], keys = note?.startsWith('+') ? note.slice(1).split(',') : [];
+    if (keys.includes(key)) return recent(env, h);
+    const n = typeof add === 'number' && add < 0 ? -parseNumber(-add) : parseNumber(add);
+    if (/^\w{6,20}$/.test(key || '')) keys.push(key);
+    return writeDay(env, h, day, Math.max(0, round(old + n)), h.focus[day] || 0, ['health', 'm'].includes(note) ? 'm' : keys.length ? '+' + keys.slice(-12).join(',') : null);
+  }
   if (value === undefined || value === null || value === '') throw new InputError('Wert fehlt'); // 0 deletes, nothing must not
   const v = h.kind === 'check' ? (value && value !== '0' ? 1 : 0) : parseNumber(value);
   // changed by hand after Health had raised it: that is the last word (src/health.js)
@@ -282,7 +292,9 @@ export async function snoozeHabit(env, id, minutes = 60) {
 // ---------------------------------------------------------------- iPhone widget (ios/Widgets/HabitWidget.swift only draws this)
 // Same rules as the card in „Heute“: todayHabits, habDone, habSub and habRing in public/js/app.js.
 const WD = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const widgetIcon = (h) => (HABIT_ICONS.includes(h.icon) ? h.icon : 'habits');
+const widgetIcon = (h) => (h.icon === 'glass' ? 'drop' : HABIT_ICONS.includes(h.icon) ? h.icon : 'habits');
+/** The water glass comes in five heights (`glass` 0–4); apps before build 130 do not know it and show the drop. */
+const widgetGlass = (h, st) => (h.icon !== 'glass' ? {} : { glass: st.done ? 4 : st.goal && st.value ? Math.min(3, Math.max(1, Math.round((st.value / st.goal) * 4))) : 0 });
 const isDone = (h, st) => st.done || (h.period === 'week' && h.kind === 'check' && st.dayValue > 0);
 const inToday = (h, st, day) => h.in_today && !st.rest && (h.period === 'day' || st.dayValue > 0 || (!st.done && (!h.days.length || h.days.includes(isoWeekday(day)))));
 
@@ -300,7 +312,7 @@ function widgetFace(h, day, tz) {
 export function widgetHabits(list, day, tz) {
   // last night comes last: nothing to do about it any more, the widget does not count it either
   return [...list.filter((h) => h.kind !== 'sleep'), ...list.filter((h) => h.kind === 'sleep')].map((h) => [h, habitState(h, day)]).filter(([h, st]) => inToday(h, st, day)).map(([h, st]) => ({
-    id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, widget: h.opts.widget !== false, ...widgetFace(h, day, tz),
+    id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, widget: h.opts.widget !== false, ...widgetGlass(h, st), ...widgetFace(h, day, tz),
     flip: h.kind === 'check' ? widgetFace({ ...h, log: { ...h.log, [day]: [st.dayValue ? 0 : 1, null] } }, day, tz) : null,
   }));
 }
@@ -313,7 +325,7 @@ export function widgetChart(list, day) {
   const all = lastPeriods(h, day, week ? 5 : 7), max = Math.max(st.goal, ...all.map((x) => x.value)) || 1, known = all.filter((x) => !x.off && !x.pause);
   const u = h.kind === 'focus' ? 'Min.' : h.kind === 'check' ? '' : h.unit && h.unit !== h.name ? h.unit : '';
   return {
-    name: h.name, icon: widgetIcon(h), color: h.color, dots,
+    name: h.name, icon: widgetIcon(h), ...widgetGlass(h, st), color: h.color, dots,
     value: nf(dots ? known.filter((x) => x.done).length : st.value),
     goal: dots ? `von ${known.length} ${known.length === 1 ? 'Tag' : 'Tagen'}` : [st.goal ? `von ${nf(st.goal)}` : '', u, week ? 'diese Woche' : ''].filter(Boolean).join(' '),
     streak: st.streak ? `${st.streak} ${week ? (st.streak === 1 ? 'Woche' : 'Wochen') : st.streak === 1 ? 'Tag' : 'Tage'}` : null,
@@ -327,8 +339,10 @@ const unit = (h) => (h.kind === 'focus' ? 'Min.' : h.unit);
 /** Text of a reminder; nth = which one of today's reminders this is. */
 function reminderText(h, st, nth = 1) {
   const week = h.period === 'week', span = week ? 'diese Woche' : 'heute';
+  const u = h.unit && h.unit !== h.name ? ' ' + h.unit : '';
+  if (addsUp(h) && st.goal > 0) return { title: `${h.name}: noch ${nf(st.left)}${u}`, body: st.value ? `${week ? 'Diese Woche' : 'Heute'}: ${nf(st.value)} von ${nf(st.goal)}${u}` : `${week ? 'Diese Woche' : 'Heute'} noch nichts eingetragen` };
   if (h.kind === 'number' && st.goal > 0) {
-    if (!st.value) return { title: h.name, body: `Wie viele sind es bis jetzt? Ziel: ${nf(st.goal)}${h.unit && h.unit !== h.name ? ' ' + h.unit : ''}` };
+    if (!st.value) return { title: h.name, body: `Wie viele sind es bis jetzt? Ziel: ${nf(st.goal)}${u}` };
     return { title: `${h.name}: noch ${nf(st.left)}`, body: `${week ? 'Diese Woche' : 'Letzter Stand'}: ${nf(st.value)} von ${nf(st.goal)}` };
   }
   if (h.kind === 'number') return { title: h.name, body: `${week ? 'Diese Woche' : 'Heute'} noch nicht eingetragen` };
@@ -361,7 +375,7 @@ export async function habitCron(env, deliver, log, at = new Date()) {
     const h = await getHabit(env, id), st = habitState(h, now.date);
     if (!isOpen(h, st)) return;
     const t = reminderText(h, st, nth);
-    const res = await deliver(env, { ...t, tag: 'habit-' + id, path: '/#/habits/' + id, habitId: id, category: { check: 'HABIT_CHECK', number: 'HABIT_NUMBER', focus: 'HABIT_FOCUS' }[h.kind] });
+    const res = await deliver(env, { ...t, tag: 'habit-' + id, path: '/#/habits/' + id, habitId: id, category: { check: 'HABIT_CHECK', number: 'HABIT_NUMBER', add: 'HABIT_ADD', focus: 'HABIT_FOCUS' }[addsUp(h) ? 'add' : h.kind] });
     await log(env, 'Habit: ' + t.title, res);
     if (!res.ok && res.retryable) await env.DB.prepare('UPDATE habit_items SET snooze_at = ? WHERE id = ? AND snooze_at IS NULL').bind(new Date(at.getTime() + 3 * 60000).toISOString(), id).run();
   }));
@@ -471,7 +485,7 @@ export function habitView(h, today) {
   }
   return {
     id: h.id, name: h.name, category: h.category || undefined, kind: h.kind, period: h.period,
-    value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`, ...facts,
+    value: st.value, goal: st.goal || undefined, unit: unit(h) || undefined, adds_up: addsUp(h) || undefined, done: st.done, streak: `${st.streak} ${week ? 'Wochen' : 'Tage'}`, ...facts,
     reminders: h.times.length ? h.times : undefined, days: h.days.length ? h.days : undefined, focus_min: h.focus_min || undefined,
     show_in_today: h.in_today ? undefined : false, show_in_widget: h.opts.widget === false ? false : undefined,
   };

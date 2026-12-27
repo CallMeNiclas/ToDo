@@ -83,7 +83,7 @@ Object.defineProperty(P, 'today', {
 const ic = (n, style = '') => `<svg class="i" viewBox="0 0 24 24" ${style ? `style="${style}"` : ''}>${P[n]}</svg>`;
 const LISTS = { inbox: 'Inbox', overview: 'Overview', today: 'Heute', upcoming: 'Geplant', anytime: 'Jederzeit', notes: 'Notizen', logbook: 'Logbuch', stats: 'Statistik', habits: 'Habits', focus: 'Fokus' };
 /** Icon of a list, for the menu, page headers and search. Areas: `areaOpen` / `areaShut`. */
-const art = (n, today) => { try { return drawArt(n, today); } catch { return drawArt('pin', today); } }; // an old cached icons.js right after an update
+const art = (n, today, y) => { try { return drawArt(n, today, y); } catch { return drawArt('pin', today); } }; // an old cached icons.js right after an update
 const li = (k) => (k === 'today' ? leaf(S.today) : art(k === 'stats' ? 'logbook' : k, S.today));
 function pie(color, done, total, size = 18) {
   const r = 7, c = 2 * Math.PI * r, pct = total ? done / total : 0;
@@ -268,7 +268,7 @@ const SEND = {
   complete: (q) => api(`/tasks/${q.id}/complete`, { method: 'POST', body: { due_date: q.due } }),
   check: (q) => api(`/tasks/${q.id}/check`, { method: 'POST', body: { checked: q.checked } }),
   delete: (q) => api('/tasks/' + q.id, { method: 'DELETE' }),
-  habit: (q) => api(`/habits/${q.id}/log`, { method: 'POST', body: { day: q.day, value: q.value } }),
+  habit: (q) => api(`/habits/${q.id}/log`, { method: 'POST', body: q.add === undefined ? { day: q.day, value: q.value } : { day: q.day, add: q.add, key: q.key } }),
   noteAdd: (q) => api('/notes', { method: 'POST', body: { id: q.id, day: q.day, text: q.text } }),
   note: (q) => api('/notes/' + q.id, { method: 'PATCH', body: q.patch }),
   noteDel: (q) => api('/notes/' + q.id, { method: 'DELETE' }),
@@ -280,7 +280,11 @@ function replay(q) {
   const t = byId(q.id);
   if (q.op.startsWith('note')) return replayNote(q);
   if (q.op === 'create') { if (!t) S.tasks.push(q.task); }
-  else if (q.op === 'habit') { if (habit(q.id)) setHabitDay(habit(q.id), q.day, q.value); }
+  else if (q.op === 'habit') {
+    const h = habit(q.id), [v = 0, , note] = h?.log[q.day] || [];
+    if (h && q.add === undefined) setHabitDay(h, q.day, q.value);
+    else if (h && !note?.includes(q.key)) setHabitDay(h, q.day, sumUp(v, q.add)); // unless the server has it already
+  }
   else if (t && q.op === 'update') applyLocal(t, { ...q.patch });
   else if (t && q.op === 'complete') { if (!q.due || t.due_date === q.due) completeLocal(t); }
   else if (t && q.op === 'check') t.completed_at = q.checked ? new Date().toISOString() : null;
@@ -305,7 +309,7 @@ function enqueue(q) {
   if (!queue.length) toast('Hier gespeichert, wird später übertragen');
   else if (queue.every((x) => x.live)) q.live = true; // follows a note that is on its way
   retrySoon();
-  if (q.op === 'habit') queue = queue.filter((x) => !(x.op === 'habit' && x.id === q.id && x.day === q.day)); // the latest value of a day counts
+  if (q.op === 'habit' && q.add === undefined) queue = queue.filter((x) => !(x.op === 'habit' && x.id === q.id && x.day === q.day)); // the latest value of a day counts
   const last = queue.at(-1), text = (p) => Object.keys(p).every((k) => k === 'title' || k === 'notes');
   if (q.op === 'update' && last?.op === 'update' && last.id === q.id && !net.syncing && text(q.patch) && text(last.patch)) Object.assign(last.patch, q.patch); // while typing
   else queue.push(q);
@@ -2574,8 +2578,21 @@ const HAB_MIN = [5, 10, 15, 20, 25, 30, 45, 60, 90];
 const CK = '<svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.5L19 7.5"/></svg>';
 const habit = (id) => S.habits.find((h) => h.id === id);
 const hst = (h) => habitState(h, S.today);
-const habArt = (h) => art(HAB_ICONS.includes(h.icon) ? h.icon : 'habits', S.today);
+/** Icon of a habit. The glass shows how far the day is and is filled up when something was added (POUR, animation in app.css). */
+function habArt(h) {
+  if (h.icon !== 'glass' || !HAB_ICONS.includes('glass')) return art(HAB_ICONS.includes(h.icon) ? h.icon : 'habits', S.today);
+  const y = waterY(h), wait = POUR.at - Date.now();
+  if (POUR.id !== h.id || wait < -2400 || POUR.y === y) return art('glass', S.today, y);
+  return art('glass', S.today, y).replace('class="art"', `class="art pour${POUR.y < y ? ' sink' : ''}" style="--y0:${POUR.y}px;--y1:${y}px;--d:${wait}ms"`); // drawn again halfway: goes on where it was
+}
+let POUR = { id: '', y: 0, at: 0 };
+/** Height of the water in the drawing: 33 = empty, 10.5 = goal reached. */
+const waterY = (h) => { const s = hst(h), p = s.done ? 1 : s.goal ? s.value / s.goal : 0; return p ? Math.round((33 - 22.5 * Math.max(.08, p)) * 10) / 10 : 34; };
 // the rules are in js/habits.js; an older copy of that file may still be in the cache right after an update
+const adds = (h) => !!HABITS.addsUp?.(h);
+const sumUp = (a, b) => Math.max(0, HABITS.round(a + b));
+const unitShort = (h) => (/^liter$/i.test(h.unit) ? 'l' : habUnit(h));
+const amount = (h, n) => `${nfd(n)}${unitShort(h) ? ' ' + unitShort(h) : ''}`;
 const nightNote = (h, day) => HABITS.nightOfNote?.(h.log[day]?.[2], h.log[day]?.[0]) || null;
 /** Asleep and awake of a day: ['22:58', '06:46'] or null. */
 const nightTimes = (h, day) => { const n = nightNote(h, day); return n?.start ? [n.start, n.end] : null; };
@@ -2643,23 +2660,47 @@ const putHabit = (h) => { const i = S.habits.findIndex((x) => x.id === h.id); if
 function setHabitDay(h, day, value) {
   if (value > 0) h.log[day] = [value, h.log[day]?.[1] || (day === S.today ? new Date().toISOString() : null)]; else delete h.log[day];
 }
-/** Enters a day's value: shown at once, saved after. */
-async function habitLog(id, value, day = S.today) {
-  const h = habit(id), before = h.log[day], was = periodState(h, periodOf(h, day)).done;
+/** One more glass: goes on top of what the day has. The server adds too, so entries from two devices both count. */
+const habitAdd = (id, n, day = S.today) => habitLog(id, sumUp(habit(id).log[day]?.[0] || 0, n), day, n);
+const logs = { last: Promise.resolve(), n: {} }; // one after the other, in the order they were entered
+/** Enters a day's value: shown at once, saved after. `add` = only this much was new. */
+async function habitLog(id, value, day = S.today, add = undefined) {
+  const h = habit(id), before = h.log[day], was = periodState(h, periodOf(h, day)).done, nth = logs.n[id] = (logs.n[id] || 0) + 1;
+  if (h.icon === 'glass' && day === S.today) POUR = { id, y: waterY(h), at: Date.now() + 160 }; // the sheet has to go first
   setHabitDay(h, day, value);
   render();
-  const r = await send({ op: 'habit', id, day, value }, () => { if (before) h.log[day] = before; else delete h.log[day]; });
+  const r = await (logs.last = logs.last.then(() => send({ op: 'habit', id, day, value, ...(add !== undefined && { add, key: newId().slice(0, 8) }) }, () => { if (before) h.log[day] = before; else delete h.log[day]; })));
   if (!r) return;
-  if (r !== 'later') { putHabit(r); store.set('stats', null); render(); }
+  if (r !== 'later' && nth === logs.n[id]) { putHabit(r); store.set('stats', null); render(); } // a newer entry is on its way otherwise
   const done = !was && periodState(habit(id), periodOf(h, day)).done;
   haptic(done ? 'success' : 'medium');
   const n = hst(habit(id)).streak, when = day === S.today ? '' : ` · ${relShort(day)}`;
-  const text = done ? `🎉 ${h.name} geschafft${n > 1 ? ` · ${streakText(h, n)} in Folge` : when}` : h.kind === 'check' ? (value ? `${h.name} erledigt${when}` : `${h.name} wieder offen${when}`) : value ? `${h.name}: ${nfd(value)}${habUnit(h) ? ' ' + habUnit(h) : ''}${when}` : `${h.name}: Eintrag gelöscht${when}`;
-  toast(text, 'Rückgängig', () => habitLog(id, before?.[0] || 0, day));
+  const text = done ? `🎉 ${h.name} geschafft${n > 1 ? ` · ${streakText(h, n)} in Folge` : when}` : add !== undefined ? `${add < 0 ? '–' : '+'} ${amount(h, Math.abs(add))}${day === S.today ? ' · heute' : when + ':'} ${amount(h, habit(id).log[day]?.[0] || 0)}` : h.kind === 'check' ? (value ? `${h.name} erledigt${when}` : `${h.name} wieder offen${when}`) : value ? `${h.name}: ${nfd(value)}${habUnit(h) ? ' ' + habUnit(h) : ''}${when}` : `${h.name}: Eintrag gelöscht${when}`;
+  toast(text, 'Rückgängig', () => (add === undefined ? habitLog(id, before?.[0] || 0, day) : habitAdd(id, -add, day)));
 }
 
-/** Sheet to enter a number (today or an earlier day). */
-function openHabitLog(h, day = S.today) {
+/** Sheet for habits that add up: one tap on an amount and it is entered. */
+function openHabitAdd(h, day = S.today) {
+  const cur = h.log[day]?.[0] || 0, goal = h.period === 'day' ? goalOn(h, day) : 0, u = habUnit(h) ? ' ' + esc(habUnit(h)) : '';
+  const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${esc(h.name)}</b><small>${day === S.today ? 'Heute' : esc(relShort(day))} · ${nfd(cur)}${goal ? ` von ${nfd(goal)}` : ''}${u}</small></div></div>
+    <div class="hl-g">${HABITS.amounts(h, goal).map((n) => `<button data-plus="${n}">+ ${nfd(n)}</button>`).join('')}</div>
+    <div class="hl-o"><label class="hl-in"><input id="hl-v" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="Andere Menge" aria-label="Andere Menge">${u ? `<span>${u}</span>` : ''}</label><button class="btn blue" data-ok>Dazu</button></div>
+    <div class="hl-foot">${cur ? '<button class="btn" data-set>Stand ändern</button>' : ''}<button class="btn" data-close>Abbrechen</button></div>`, { wide: true });
+  el.classList.add('hl');
+  const inp = $('#hl-v', el), plus = (n) => { closePop(); habitAdd(h.id, n, day); };
+  const save = () => { const n = numOf(inp.value.replace(/\s/g, '')); if (n > 0) plus(n); else inp.focus(); };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-plus]');
+    if (b) return plus(+b.dataset.plus);
+    if (e.target.closest('[data-ok]')) return save();
+    if (e.target.closest('[data-set]')) { closePop(); return openHabitLog(h, day, true); }
+    if (e.target.closest('[data-close]')) closePop();
+  });
+}
+/** Sheet to enter a number (today or an earlier day). `whole` = the day's number itself, also for habits that add up. */
+function openHabitLog(h, day = S.today, whole = false) {
+  if (!whole && adds(h)) return openHabitAdd(h, day);
   const cur = h.log[day]?.[0] || 0, goal = h.period === 'day' ? goalOn(h, day) : 0, unit = habUnit(h) || (h.kind === 'number' ? h.unit : '');
   const step = goal ? [500, 250, 100, 50, 25, 10, 5, 2, 1].find((x) => x <= goal / 12) || 0 : 0; // 8.000 → + 500 / 1.000 / 2.000
   const el = pop(`<div class="hl-h" style="--c:${esc(h.color)}"><span class="hc-ic">${habArt(h)}</span><div><b>${esc(h.name)}</b><small>${day === S.today ? 'Heute' : esc(relShort(day))}${goal ? ` · Ziel ${nfd(goal)}` : ''}</small></div></div>
@@ -2868,8 +2909,9 @@ function habitCard(h) {
   let body = '';
   if (num) {
     const last = Object.keys(h.log).sort().at(-1);
-    body = `<div class="hc-big"><b>${s.goal ? nfd(s.value) : last ? nfd(h.log[last][0]) : '–'}</b><span>${s.goal ? `von ${nfd(s.goal)}${unit ? ' ' + esc(unit) : ''}` : [esc(unit), last && (last === S.today ? 'heute' : relShort(last))].filter(Boolean).join(' · ')}</span>${h.focus_min && !s.done ? start : ''}<button class="btn blue" data-hab="${h.id}">${s.goal ? 'Stand eintragen' : 'Eintragen'}</button></div>`;
+    body = `<div class="hc-big"><b>${s.goal ? nfd(s.value) : last ? nfd(h.log[last][0]) : '–'}</b><span>${s.goal ? `von ${nfd(s.goal)}${unit ? ' ' + esc(unit) : ''}` : [esc(unit), last && (last === S.today ? 'heute' : relShort(last))].filter(Boolean).join(' · ')}</span>${h.focus_min && !s.done ? start : ''}<button class="btn blue" data-hab="${h.id}">${s.goal && !adds(h) ? 'Stand eintragen' : 'Eintragen'}</button></div>`;
     if (s.goal) body += `<div class="hc-bar"><i style="width:${Math.min(100, (s.value / s.goal) * 100)}%"></i></div>`;
+    if (adds(h)) { const l = HABITS.amounts(h, s.goal); body += `<div class="hc-more">${(l.length > 3 ? [l[1], l[2], l[3]] : l).map((n) => `<button class="c-chip" data-hadd="${h.id}|${n}">+ ${nfd(n)}</button>`).join('')}</div>`; }
   }
   body += week || num ? habitBars(h) : habitDots(h);
   const past = lastPeriods(h, S.today, week ? 5 : 7).filter((p) => p.value && (!p.current || p.done));
@@ -3034,6 +3076,8 @@ function openHabit(h, preset = null) {
   d.goal_we = last?.we || ''; d.we = !!last?.we;
   const canWe = () => d.kind !== 'check' && d.period === 'day';
   d.widget = h?.opts?.widget !== false;
+  d.add = h?.opts?.add; // unset = as name and unit suggest
+  const sums = () => adds({ kind: d.kind, name: d.name, unit: d.unit, opts: { add: d.add } });
   const steps = () => !!h && d.kind === 'number' && d.period === 'day' && (canHealth() || healthOn()) && /schritt|steps/i.test(d.name + d.unit); // the only number Health is asked for
   const icon = () => d.icon || guessIcon(d.name) || 'habits';
   const minBare = (id, v) => minSel(id, v).replace(/^<span[^>]*>|<\/span>$/g, '').replace(' class="field"', '');
@@ -3065,7 +3109,7 @@ function openHabit(h, preset = null) {
       ${sheetRow('tag', 'Kategorie', `<div class="ts-chips" id="he-cats">${catChips()}</div>`)}
       ${sheetRow('clip', 'Was zählt?', sheetSeg('kind', [['check', 'Abhaken'], ['number', 'Zahl'], ['focus', 'Fokuszeit'], ...(!h && !preset && !S.habits.some((x) => x.kind === 'sleep') ? [['sleep', 'Schlaf']] : [])], d.kind, { lock: locked }))}
       ${sheetRow('repeat', 'Wie oft?', sheetSeg('period', [['day', 'Täglich'], ['week', 'Wöchentlich']], d.period, { lock: locked }) + (locked ? '<div class="ts-hint">Art und Rhythmus stehen fest, sobald es Einträge gibt.</div>' : ''))}
-      ${goalRow}${canWe() ? sheetRow('sunrise', 'Am Wochenende anders', sheetTgl('we', d.we, 'Am Wochenende anders'), false) : ''}${week ? sheetRow('upcoming', 'An welchen Tagen?', `<div class="he-days">${WD.slice(1).map((w, i) => { const on = weekdays().includes(i + 1); return `<button class="${on ? 'on' : ''}" data-wday="${i + 1}" aria-pressed="${on}">${w}</button>`; }).join('')}</div><div class="ts-hint">${daysHint()}</div>`) : ''}${h && d.kind !== 'check' ? `<div class="ts-row he-hint"><div class="ts-hint">Ein neues Ziel gilt ab ${d.period === 'week' ? 'dieser Woche' : 'heute'}, Vergangenes bleibt.</div></div>` : ''}
+      ${goalRow}${d.kind === 'number' && !steps() ? `${sheetRow('glass', 'Einträge zusammenzählen', sheetTgl('add', sums(), 'Einträge zusammenzählen'), false)}<div class="ts-row he-hint"><div class="ts-hint">${sums() ? 'Jeder Eintrag kommt dazu, wie bei Gläsern Wasser.' : 'Du trägst den ganzen Stand ein, wie bei Schritten.'}</div></div>` : ''}${canWe() ? sheetRow('sunrise', 'Am Wochenende anders', sheetTgl('we', d.we, 'Am Wochenende anders'), false) : ''}${week ? sheetRow('upcoming', 'An welchen Tagen?', `<div class="he-days">${WD.slice(1).map((w, i) => { const on = weekdays().includes(i + 1); return `<button class="${on ? 'on' : ''}" data-wday="${i + 1}" aria-pressed="${on}">${w}</button>`; }).join('')}</div><div class="ts-hint">${daysHint()}</div>`) : ''}${h && d.kind !== 'check' ? `<div class="ts-row he-hint"><div class="ts-hint">Ein neues Ziel gilt ab ${d.period === 'week' ? 'dieser Woche' : 'heute'}, Vergangenes bleibt.</div></div>` : ''}
     </div>
     <div class="ts-list">
       ${sheetRow('bell', 'Erinnern', `<div class="ts-chips">${timeChips()}<label class="c-chip add ts-pick" id="he-tadd"><span>+ Uhrzeit</span><input type="time" id="he-time" aria-label="Uhrzeit hinzufügen"></label></div>
@@ -3125,7 +3169,7 @@ function openHabit(h, preset = null) {
     addTime();
     if (newCat) addCat();
     if (!d.name.trim()) { redraw(); $('#he-name', el).focus(); return toast('Bitte einen Namen eingeben'); }
-    const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, ...(canWe() && { goal_we: d.we && d.goal_we ? d.goal_we : null }), unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today, opts: { widget: d.widget, ...(steps() && { sync: d.sync }) } };
+    const body = { name: d.name.trim(), icon: icon(), category: d.category, color: d.color, kind: d.kind, period: d.period, goal: d.kind === 'check' && d.period === 'day' ? 1 : d.goal, ...(canWe() && { goal_we: d.we && d.goal_we ? d.goal_we : null }), unit: d.kind === 'number' ? d.unit : '', times: d.times, days: d.period === 'week' ? d.days : [], focus_min: d.kind === 'focus' ? null : d.focus_min, in_today: d.in_today, opts: { widget: d.widget, ...(d.kind === 'number' && d.add !== undefined && { add: d.add }), ...(steps() && { sync: d.sync }) } };
     return busy(btn, async () => {
       putHabit(await api(h ? '/habits/' + h.id : '/habits', { method: h ? 'PATCH' : 'POST', body }));
       if (preset) {
@@ -3154,7 +3198,7 @@ function openHabit(h, preset = null) {
     if (t('[data-n]')) { d.goal = +t('[data-n]').dataset.n; if (d.goal > d.days.length) d.days = []; return redraw(); } // more often than on the chosen days
     if (t('[data-tdel]')) { d.times = d.times.filter((x) => x !== t('[data-tdel]').dataset.tdel); return redraw(); }
     if (t('[data-wday]')) { const n = +t('[data-wday]').dataset.wday, cur = weekdays(); d.days = cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].sort(); if (d.kind === 'check') d.goal = d.days.length || 1; return redraw(); }
-    if (t('[data-tog]')) { const k = t('[data-tog]').dataset.tog; if (k === 'today') { d.in_today = !d.in_today; return redraw(); } if (k === 'we') { d.we = !d.we; if (d.we && !d.goal_we) d.goal_we = lessGoal({ ...d, goals: [{ goal: typeof d.goal === 'number' ? d.goal : numOf(d.goal) || 0 }] }); return redraw(); } if (k === 'widget') d.widget = !d.widget; else drop = !drop; const b = t('[data-tog]'); return flip(b, !b.classList.contains('on')); }
+    if (t('[data-tog]')) { const k = t('[data-tog]').dataset.tog; if (k === 'today') { d.in_today = !d.in_today; return redraw(); } if (k === 'we') { d.we = !d.we; if (d.we && !d.goal_we) d.goal_we = lessGoal({ ...d, goals: [{ goal: typeof d.goal === 'number' ? d.goal : numOf(d.goal) || 0 }] }); return redraw(); } if (k === 'add') { d.add = !sums(); return redraw(); } if (k === 'widget') d.widget = !d.widget; else drop = !drop; const b = t('[data-tog]'); return flip(b, !b.classList.contains('on')); }
     if (t('[data-up]')) { if (await habitUp(h)) redraw(); return; }
     if (t('[data-del]')) habitDelete(h);
   });
@@ -3178,6 +3222,7 @@ function habitClick(el) {
   let x;
   if ((x = hit('hab'))) { habitTap(x.hab); return true; }
   if ((x = hit('hfocus'))) { habitFocus(x.hfocus); return true; }
+  if ((x = hit('hadd'))) { const [id, n] = x.hadd.split('|'); habitAdd(id, +n); return true; }
   if ((x = hit('shab'))) { statsHab = x.shab; drawStats(); return true; }
   if (el.closest('[data-health]')) { connectHealth(); return true; }
   if (hit('hnew')) { openHabit(null); return true; }

@@ -123,7 +123,7 @@ struct HabitStrip: View {
     }
 
     private func icon(_ h: WidgetHabit) -> some View {
-        Art(h.icon, 24)
+        Art(h.art, 24)
             .overlay(alignment: .bottomTrailing) { TickBadge(color: Color(css: h.color), size: 15, onPage: onPage).offset(x: 6, y: 4) }
             .accessibilityLabel("\(h.name) geschafft")
     }

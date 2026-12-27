@@ -105,7 +105,7 @@ export function taskTone(t, projects) {
 // ---- habits: categories, their colours (checked for colour blindness) and the icons to choose from
 export const HABIT_CATS = [['Bewegung', '#2fa858'], ['Supplements', '#d9781c'], ['Kopf', '#4a8cf7']];
 export const HABIT_MORE = ['#a463d6', '#d9483b', '#1a9c96', '#b8860b', '#d64f8c', '#6a6fd6']; // for own categories
-export const HABIT_ICONS = ['habits', 'shoe', 'dumbbell', 'heart', 'drink', 'pill', 'drop', 'scale', 'reader', 'anytime', 'moon', 'sunrise', 'target', 'clock', 'spark', 'cup'];
+export const HABIT_ICONS = ['habits', 'shoe', 'dumbbell', 'heart', 'drink', 'glass', 'pill', 'drop', 'scale', 'reader', 'anytime', 'moon', 'sunrise', 'target', 'clock', 'spark', 'cup'];
 /** [name, colour] of a category: as it already exists, else with the first colour that is still free. */
 export function habitCategory(category, habits) {
   const cats = new Map(HABIT_CATS);

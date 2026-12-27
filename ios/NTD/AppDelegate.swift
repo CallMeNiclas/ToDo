@@ -15,9 +15,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let habitDone = UNNotificationAction(identifier: "HABIT_DONE", title: "Erledigt", options: [])
         let habitFocus = UNNotificationAction(identifier: "HABIT_START", title: "Fokus starten", options: [])
         let habitValue = UNTextInputNotificationAction(identifier: "HABIT_VALUE", title: "Stand eintragen", options: [], textInputButtonTitle: "Sichern", textInputPlaceholder: "Stand von heute")
+        let habitAdd = UNTextInputNotificationAction(identifier: "HABIT_PLUS", title: "Dazuzählen", options: [], textInputButtonTitle: "Sichern", textInputPlaceholder: "Menge, z. B. 0,25")
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "HABIT_CHECK", actions: [habitDone, habitLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "HABIT_NUMBER", actions: [habitValue, habitLater], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: "HABIT_ADD", actions: [habitAdd, habitLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "HABIT_FOCUS", actions: [habitFocus, habitLater], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: "TASK", actions: [done, later, tomorrow], intentIdentifiers: [], options: []),
         ])
@@ -78,11 +80,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     try await API.request("/native/snooze", method: "POST", body: ["task_id": taskId, "until": action == "LATER" ? "hour" : "tomorrow"])
                 case "HABIT_DONE":
                     try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": 1])
-                case "HABIT_VALUE":
+                case "HABIT_VALUE", "HABIT_PLUS":
                     // „6.900 Schritte“ is fine too: only the number counts, the server reads 6.900, 6900 and 82,4
                     let number = typed.filter { "0123456789.,".contains($0) }
                     if number.isEmpty { throw APIError(status: 0, message: "Bitte eine Zahl eintragen.") }
-                    try await API.request("/habits/\(habitId)/log", method: "POST", body: ["value": number])
+                    try await API.request("/habits/\(habitId)/log", method: "POST", body: [action == "HABIT_PLUS" ? "add" : "value": number])
                 case "HABIT_LATER":
                     try await API.request("/habits/\(habitId)/snooze", method: "POST", body: [:])
                 case "HABIT_START":

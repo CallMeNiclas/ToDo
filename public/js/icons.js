@@ -121,6 +121,12 @@ const ART = {
     <g transform="rotate(-28 20 20)"><rect x="9" y="17.3" width="22" height="5.4" rx="1.5" fill="url(#b{i})"/><rect x="6.5" y="8.5" width="7" height="23" rx="2.8" fill="url(#a{i})"/><rect x="26.5" y="8.5" width="7" height="23" rx="2.8" fill="url(#a{i})"/><rect x="1.5" y="12.5" width="5.6" height="15" rx="2.4" fill="url(#a{i})"/><rect x="32.9" y="12.5" width="5.6" height="15" rx="2.4" fill="url(#a{i})"/><g stroke="#fff" stroke-width="1.5" stroke-linecap="round" opacity=".5"><path d="M8.8 11.5v7M28.8 11.5v7M3.6 15v4M35 15v4"/></g></g>`,
   drop: `<defs><linearGradient id="a{i}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#9fdcff"/><stop offset=".5" stop-color="#2f9df0"/><stop offset="1" stop-color="#1259b5"/></linearGradient></defs>
     <path d="M20 1.5C15 9 7.5 16.5 7.5 25a12.5 12.5 0 0 0 25 0C32.5 16.5 25 9 20 1.5z" fill="url(#a{i})"/><path d="M12.5 24.5a7.8 7.8 0 0 0 6 7.8" stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".75"/><path d="M19 8c-2.5 3.7-5 6.7-6 10" stroke="#fff" stroke-width="1.8" stroke-linecap="round" fill="none" opacity=".5"/>`,
+  // water glass: {y} = height of the surface (33 empty … 10.5 full); with the class „pour“ it is filled up (app.css)
+  glass: `<defs><linearGradient id="a{i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5cc3ff"/><stop offset="1" stop-color="#1a72e0"/></linearGradient><linearGradient id="b{i}" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#f2f8ff" stop-opacity=".8"/><stop offset=".45" stop-color="#cfe0f2" stop-opacity=".32"/><stop offset="1" stop-color="#a9bdd4" stop-opacity=".7"/></linearGradient><clipPath id="c{i}"><path d="M8.3 6.5h23.4L29.3 31.6a2.6 2.6 0 0 1-2.6 2.4H13.3a2.6 2.6 0 0 1-2.6-2.4z"/></clipPath></defs>
+    <path d="M5.5 3.5h29L31.6 34.5a4 4 0 0 1-4 3.6H12.4a4 4 0 0 1-4-3.6z" fill="url(#b{i})"/>
+    <g clip-path="url(#c{i})"><g class="gl-w" transform="translate(0 {y})"><path class="gl-1" d="M-24 1v-1q4-2.6 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0 8 0 8 0v1z" fill="#a6e0ff"/><path class="gl-2" d="M-28 1v-1q4-2.2 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0 8 0 8 0v1z" fill="#5cc3ff"/><rect x="0" y=".4" width="40" height="30" fill="url(#a{i})"/><g class="gl-b" fill="#d9f2ff" opacity="0"><circle cx="15.5" cy="14" r="1.3"/><circle cx="21" cy="17" r="1"/><circle cx="25" cy="13" r="1.2"/></g></g></g>
+    <path d="M5.5 3.5h29" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".85"/><path d="M11 9.5l1.8 20" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
+    <g class="gl-d" fill="#3fa9f5" opacity="0"><path d="M20-5c-1.7 2.6-3.1 4.3-3.1 6.1a3.1 3.1 0 0 0 6.2 0C23.1-.7 21.7-2.4 20-5z"/><path d="M20-5c-1.7 2.6-3.1 4.3-3.1 6.1a3.1 3.1 0 0 0 6.2 0C23.1-.7 21.7-2.4 20-5z"/></g>`,
   heart: `<defs><linearGradient id="a{i}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff9aa8"/><stop offset=".5" stop-color="#f2455d"/><stop offset="1" stop-color="#ab1631"/></linearGradient></defs>
     <path d="M20 36.5C9.5 29 2.5 22.5 2.5 14A9.5 9.5 0 0 1 12 4.5c3.4 0 6.3 1.7 8 4.5 1.7-2.8 4.6-4.5 8-4.5A9.5 9.5 0 0 1 37.5 14c0 8.5-7 15-17.5 22.5z" fill="url(#a{i})"/><path d="M7 14.5A5.5 5.5 0 0 1 12.3 9" stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".75"/>`,
   reader: `<defs><linearGradient id="a{i}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c98a5a"/><stop offset="1" stop-color="#7d4623"/></linearGradient><linearGradient id="b{i}" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#fff"/><stop offset="1" stop-color="#dcdfe8"/></linearGradient><linearGradient id="c{i}" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#cfd3de"/><stop offset=".25" stop-color="#fff"/></linearGradient></defs>
@@ -138,10 +144,10 @@ const ART = {
 };
 let uid = 0;
 
-/** Illustration by name; `today` (YYYY-MM-DD) sets the months on the calendar. */
-export const art = (name, today) => {
+/** Illustration by name; `today` (YYYY-MM-DD) sets the months on the calendar, `y` the water in the glass. */
+export const art = (name, today, y = 19) => {
   const m = +today.slice(5, 7) - 1;
-  return `<svg class="art" viewBox="0 0 40 40" aria-hidden="true">${ART[name].replace(/\{i\}/g, '_' + ++uid).replace('{m1}', MONTHS[(m + 1) % 12]).replace('{m2}', MONTHS[(m + 2) % 12])}</svg>`;
+  return `<svg class="art" viewBox="0 0 40 40" aria-hidden="true">${ART[name].replace(/\{i\}/g, '_' + ++uid).replace('{m1}', MONTHS[(m + 1) % 12]).replace('{m2}', MONTHS[(m + 2) % 12]).replace('{y}', y)}</svg>`;
 };
 
 /** Calendar leaf with a red strip: month on top, day number below. */

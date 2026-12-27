@@ -25,8 +25,10 @@ struct WidgetHabit: Codable, Hashable, Identifiable {
     var sub: String
     var flip: HabitFace? = nil   // right after the tap, only for habits to tick
     var widget: Bool? = nil      // chosen for the top of „Heute“ (DayGrid.swift), nil = yes
+    var glass: Int? = nil        // the water glass: 0 empty … 4 full
 
     var face: HabitFace { HabitFace(p: p, done: done, sub: sub) }
+    var art: String { glass.map { "glass\($0)" } ?? icon }
 }
 
 struct HabitChart: Codable, Hashable {
@@ -46,6 +48,9 @@ struct HabitChart: Codable, Hashable {
     var streak: String?
     var line: Double?     // height of the goal, 0…1
     var bars: [Bar]
+    var glass: Int? = nil // as in WidgetHabit
+
+    var art: String { glass.map { "glass\($0)" } ?? icon }
 }
 
 extension WidgetData {
@@ -121,7 +126,7 @@ struct HabitRing: View {
         let color = Color(css: habit.color)
         ZStack {
             Ring(share: face.p, color: color, width: size * 0.1)
-            Art(habit.icon, size * 0.52)
+            Art(habit.art, size * 0.52)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
@@ -233,7 +238,7 @@ struct HabitChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                Art(chart.icon, 19)
+                Art(chart.art, 19)
                 Text(chart.name).font(.system(size: 13.5, weight: .bold)).lineLimit(1)
                 Spacer(minLength: 6)
                 if let s = chart.streak { Text("🔥 \(s)").font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize() }

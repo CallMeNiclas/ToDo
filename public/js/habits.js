@@ -124,11 +124,21 @@ export function doneStarts(h) {
   return [...new Set(Object.keys(h.log).map((d) => periodOf(h, d)))].sort().filter((s) => periodState(h, s).done);
 }
 
+/** Every entry of the day comes on top (water: a glass at a time) instead of replacing the number (steps). opts.add = chosen by hand, otherwise it follows from name and unit. */
+export const addsUp = (h) => h.kind === 'number' && (h.opts?.add ?? /wasser|trinken|hydr|gl[aä]s|\b(ml|cl|l|liter)\b/i.test(`${h.name} ${h.unit || ''}`));
+/** Amounts to tap: glasses and bottles for litres, else steps that suit the goal. */
+export function amounts(h, goal) {
+  const f = /^(l|liter)$/i.test(h.unit) ? 1 : /^cl$/i.test(h.unit) ? 100 : /^ml$/i.test(h.unit) ? 1000 : 0;
+  if (f) return [.2, .25, .33, .5, .75, 1].map((x) => x * f);
+  const step = [500, 250, 100, 50, 25, 10, 5, 2, 1].find((x) => x <= goal / 12) || 1;
+  return [1, 2, 4].map((k) => k * step);
+}
+
 /** Icon that fits a habit's name, or '' when nothing matches. */
 const ICON_WORDS = [
   ['shoe', /schritt|gehen|spazier|lauf(en)?\b|jogg|wander/], ['drink', /\bag ?1\b|shake|smoothie|saft|tee\b|matcha/],
   ['pill', /vitamin|magnesium|omega|kreatin|creatin|tablette|supplement|medikament|zink|eisen/], ['scale', /wiegen|gewicht|waage/],
-  ['drop', /wasser|trinken|hydr/], ['dumbbell', /gym|kraft|training|workout|sport|liegest|push.?ups|plank|dehn|stretch|yoga/],
+  ['glass', /wasser|trinken|hydr/], ['dumbbell', /gym|kraft|training|workout|sport|liegest|push.?ups|plank|dehn|stretch|yoga/],
   ['reader', /lesen|buch|seiten|lernen|vokabel|sprache/], ['moon', /schlaf|bett|abendroutine/], ['sunrise', /aufstehen|morgenroutine|früh/],
   ['heart', /medit|atmen|atem|dankbar|puls|cardio|zahn|pflege/], ['anytime', /dump|idee|tagebuch|journal|brainstorm|reflex/],
 ];

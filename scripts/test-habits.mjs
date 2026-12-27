@@ -8,6 +8,7 @@ import * as R from '../public/js/habits.js';
 import { focusAction, focusCron } from '../src/focus.js';
 import { getStats, getWrapped } from '../src/stats.js';
 import { nativeAlert } from '../src/native.js';
+import { callTool } from '../src/mcp.js';
 import { createTask, updateTask, completeTask } from '../src/tasks.js';
 
 const at = (iso) => mock.timers.setTime(Date.parse(iso));
@@ -36,6 +37,24 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.equal(H.parseNumber('12.500,5'), 12500.5); assert.equal(H.parseNumber('7.5'), 7.5);
   for (const bad of ['', 'abc', '-3', '1e99']) assert.throws(() => H.parseNumber(bad));
   ok('Zahlen: 6.900 / 6900 / 82,4');
+}
+// water: entries add up, one that is sent twice counts once
+{
+  at('2026-12-24T08:00:00Z');
+  const w = await H.createHabit(env, { name: 'Wasser trinken', kind: 'number', goal: 2.5, unit: 'Liter' }), log = async (b) => (await H.logHabit(env, w.id, b)).log['2026-12-24']?.[0] || 0;
+  assert.equal(w.icon, 'glass'); assert.ok(R.addsUp(w)); assert.ok(!R.addsUp(await get('steps'))); assert.ok(!R.addsUp({ ...w, opts: { add: false } }));
+  assert.equal(await log({ add: .5, key: 'aaaaaaaa' }), .5); assert.equal(await log({ add: '0,25', key: 'bbbbbbbb' }), .75);
+  assert.equal(await log({ add: .25, key: 'bbbbbbbb' }), .75, 'zweimal gesendet'); assert.equal(await log({ add: .33 }), 1.08); assert.equal(await log({ add: -.33 }), .75);
+  assert.equal(await log({ add: .5, key: 'aaaaaaaa' }), .75, 'alte Schlüssel bleiben bekannt'); assert.equal(await log({ value: 1 }), 1); assert.equal(await log({ add: -5 }), 0);
+  await fails(H.logHabit(env, w.id, { add: 'viel' }), /Zahl/); await fails(H.logHabit(env, 'ag1', { add: 1 }), /nur bei Zahlen/);
+  const tile = async (v) => { await H.logHabit(env, w.id, { value: v }); const t = H.widgetHabits(await H.listHabits(env), '2026-12-24', 'Europe/Berlin').find((x) => x.id === w.id); return [t.icon, t.glass]; };
+  assert.deepEqual([await tile(0), await tile(.1), await tile(1.25), await tile(2.4), await tile(2.5)], [['drop', 0], ['drop', 1], ['drop', 2], ['drop', 3], ['drop', 4]]);
+  await H.updateHabit(env, w.id, { times: ['10:00'] }); await H.logHabit(env, w.id, { value: 0 });
+  assert.deepEqual(await cron('2026-12-24T09:00:00Z'), ['Wasser trinken: noch 2,5 Liter | Heute noch nichts eingetragen']); assert.equal(sent[0].category, 'HABIT_ADD');
+  await callTool(env, 'log_habit', { habit: 'Wasser trinken', add: .25 }); const v = await callTool(env, 'log_habit', { habit: 'Wasser trinken', add: .5 }); assert.deepEqual([v.value, v.adds_up], [.75, true]);
+  assert.equal((await callTool(env, 'manage_habit', { action: 'update', habit: 'Wasser trinken', adds_up: false })).adds_up, undefined);
+  await H.deleteHabit(env, w.id); at('2026-12-24T08:00:00Z');
+  ok('Wasser: Einträge zählen zusammen, doppelt Gesendetes einmal, Glas im Widget, Erinnerung, Claude');
 }
 // entries, done, streak
 {

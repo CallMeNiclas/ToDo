@@ -88,7 +88,7 @@ const TOOLS = [
   { name: 'list_calendar_events', description: 'Google-Kalender-Termine (nur lesen).', inputSchema: { type: 'object', properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } }, annotations: { readOnlyHint: true } },
   { name: 'get_stats', description: 'Statistik: erledigte Aufgaben heute, diese Woche, diesen Monat, dieses Jahr, gesamt sowie pro Monat. Dazu Fokuszeit (Pomodoro) in Minuten. Mit month (YYYY-MM) zusätzlich der Monatsrückblick (Wrapped): bester Tag, Top-Projekte, Tageszeit, Prio-1, Deadlines, Fokuszeit.', inputSchema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } } }, annotations: { readOnlyHint: true } },
   { name: 'get_habits', description: 'Habits mit Stand heute bzw. diese Woche, Ziel und Serie. Habits sind keine Aufgaben. Arten: check (abhaken), number (Tagesstand, z. B. Schritte), focus (Fokuszeit in Minuten), sleep (letzte Nacht aus Apple Health, Naps zählen mit).', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
-  { name: 'log_habit', description: 'Habit eintragen: abhaken (value 1, zurücknehmen 0), Tagesstand setzen (ganzer Stand des Tages, nicht der Zuwachs) oder Fokus-Minuten setzen. Ohne date gilt heute.', inputSchema: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, value: { type: 'number', default: 1 }, date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['habit'] } },
+  { name: 'log_habit', description: 'Habit eintragen: abhaken (value 1, zurücknehmen 0), Tagesstand setzen (value = ganzer Stand des Tages) oder Fokus-Minuten setzen. Kommt etwas dazu, z. B. ein Glas Wasser, add statt value nehmen (bei Habits mit adds_up der Normalfall, Einheit beachten: 250 ml = 0.25 bei Liter). Ohne date gilt heute.', inputSchema: { type: 'object', properties: { habit: { type: 'string', description: 'ID oder Name' }, value: { type: 'number', description: 'Beim Abhaken ohne Angabe 1' }, add: { type: 'number', description: 'Menge, die zum Stand des Tages dazukommt (nur kind number), negativ nimmt sie zurück' }, date: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['habit'] } },
   {
     name: 'manage_habit',
     description: 'Habit anlegen, ändern oder löschen. Vor dem Anlegen mit get_habits prüfen, ob es ihn schon gibt. Ein neues Ziel gilt ab heute, alte Tage behalten ihres. Art und Rhythmus stehen fest, sobald es Einträge gibt. Löschen nur auf ausdrücklichen Wunsch.',
@@ -105,6 +105,7 @@ const TOOLS = [
         wake: { type: 'string', description: 'Nur Schlaf: Aufstehen Mo–Fr (HH:MM), daraus und aus dem Ziel ergibt sich die Bettzeit' },
         wake_weekend: { type: 'string', description: 'Nur Schlaf: Aufstehen Sa und So (HH:MM)' },
         unit: { type: 'string', description: 'Einheit bei number, z. B. "Schritte", "kg", "ml"' },
+        adds_up: { type: 'boolean', description: 'Nur number: true = jeder Eintrag kommt zum Stand des Tages dazu (z. B. Wasser), false = der Eintrag ist der ganze Stand (z. B. Schritte). Sonst passend zu Name und Einheit gewählt' },
         category: { type: 'string', description: 'z. B. Bewegung, Supplements, Kopf oder eine eigene' },
         reminders: { type: 'array', items: { type: 'string' }, description: 'Uhrzeiten HH:MM (mehrere möglich, ersetzt bisherige). Erinnert wird nur, solange das Ziel offen ist.' },
         days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Nur wöchentlich: feste Wochentage (1 = Montag), leer = egal, an welchen. Nur an diesen Tagen steht er in „Heute“ und wird erinnert. Bei check das Ziel (goal) auf die Anzahl der Tage setzen, z. B. Mo–Fr = 5' },
@@ -440,8 +441,8 @@ export async function callTool(env, name, a = {}) {
     case 'log_habit': {
       const h = findHabit(await listHabits(env, c.today), a.habit);
       if (h.kind === 'sleep') throw new T.InputError('Schlaf kommt aus Apple Health und wird nicht eingetragen');
-      if (h.kind !== 'check' && a.value === undefined) throw new T.InputError('value fehlt (Stand des Tages)');
-      const logged = await logHabit(env, h.id, { day: a.date, value: a.value ?? 1 });
+      if (h.kind !== 'check' && a.value === undefined && a.add === undefined) throw new T.InputError('value (Stand des Tages) oder add (kommt dazu) fehlt');
+      const logged = await logHabit(env, h.id, { day: a.date, ...(a.add === undefined ? { value: a.value ?? 1 } : { add: a.add }) });
       await later(env, widgetsStale(env));
       return habitView(logged, c.today);
     }
@@ -463,11 +464,11 @@ export async function callTool(env, name, a = {}) {
     }
     case 'manage_habit': {
       const list = await listHabits(env, c.today);
-      let { action, habit, reminders, show_in_today: inToday, show_in_widget: widget, ...input } = a;
+      let { action, habit, reminders, show_in_today: inToday, show_in_widget: widget, adds_up: add, ...input } = a;
       if (reminders !== undefined) input.times = reminders;
       if (inToday !== undefined) input.in_today = inToday;
       const { goal_weekend: goalWe, wake, wake_weekend: wakeWe, ...rest } = input;
-      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe || widget !== undefined) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }), ...(widget !== undefined && { widget }) } }) };
+      input = { ...rest, ...(goalWe !== undefined && { goal_we: goalWe }), ...((wake || wakeWe || widget !== undefined || add !== undefined) && { opts: { ...(wake && { wake }), ...(wakeWe && { wake_we: wakeWe }), ...(widget !== undefined && { widget }), ...(add !== undefined && { add }) } }) };
       if (input.category) [input.category, input.color] = habitCategory(input.category, list);
       if (action === 'create') {
         if (list.some((x) => x.name.toLowerCase() === String(a.name || '').trim().toLowerCase())) throw new T.InputError(`Habit "${a.name}" gibt es schon`);
