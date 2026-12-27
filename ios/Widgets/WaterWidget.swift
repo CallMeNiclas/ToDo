@@ -6,8 +6,9 @@ import WidgetKit
 // The server sends finished texts and amounts (widgetWater in src/habits.js), this file only draws them.
 //
 // iOS animates a widget only when its content changes, for two seconds at most, and only moves, turns, sizes and opacity:
-// none of our code runs meanwhile. So all motion below follows from one change of `p` and `done`; a way there and back
-// (waves, drops) is made of two moves with different timing that cancel each other out in the end.
+// none of our code runs meanwhile. So all motion below follows from one change of `p` and `done`.
+// There and back again (measured in the simulator, 27.12.2026): two moves on top of each other that cancel out are not played at all.
+// It works with geometryGroup() between them (drops) or with one curve that shoots far beyond its small target (waves).
 
 // MARK: data
 
@@ -37,6 +38,12 @@ extension WidgetData {
 
 extension WidgetStore {
     private static let tapKey = "waterAt"
+
+    /// When iOS last asked for the water widget.
+    static var waterLoaded: Double {
+        get { UserDefaults.standard.double(forKey: "waterLoaded") }
+        set { UserDefaults.standard.set(newValue, forKey: "waterLoaded") }
+    }
 
     /// The server's answer to a tap goes straight into the picture, without asking again.
     static func tapped(_ water: WidgetWater) {
@@ -79,7 +86,8 @@ struct WaterAddIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         #if NTD_SAMPLE
         let d = UserDefaults.standard
-        d.set(d.double(forKey: "sampleWater") + amount, forKey: "sampleWater")
+        d.set(d.integer(forKey: "sampleWater") + 1, forKey: "sampleWater")
+        NSLog("NTDWASSER Tipp %.2f", amount)
         #else
         // the key makes the server count this tap once, even if its answer gets lost and we send it again
         let body: [String: Any] = ["add": amount, "key": String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)), "widget": true]
@@ -89,8 +97,13 @@ struct WaterAddIntent: AppIntent {
         do { answer = try await send() } catch let e as URLError where e.code == .networkConnectionLost { answer = try await send() }
         if let w = (try? JSONDecoder().decode(WaterAnswer.self, from: answer))?.water { WidgetStore.tapped(w) }
         #endif
-        // iOS reloads the tapped widget by itself. A second reload is only for another one next to it (small and medium)
-        if await Widgets.placed(Widgets.water) > 1 { Widgets.reload(Widgets.water) }
+        // iOS reloads all water widgets by itself (small and medium). Asking for it here as well would load them twice, and the second time
+        // cuts the animation off. Only if nothing was loaded after a while (seen once when everything was very slow) we ask for it
+        let tapped = Date().timeIntervalSince1970
+        Task.detached {
+            try? await Task.sleep(for: .seconds(3))
+            if WidgetStore.waterLoaded < tapped { Widgets.reload(Widgets.water) }
+        }
         return .result()
     }
 }
@@ -106,9 +119,13 @@ struct WaterProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
+        WidgetStore.waterLoaded = Date().timeIntervalSince1970
         Task {
             var data = WidgetStore.afterTap, signedIn = true
             if data == nil { (data, signedIn) = await WidgetStore.fetch() }
+            #if NTD_SAMPLE
+            NSLog("NTDWASSER lädt %@ mit %@", "\(context.family)", data?.water?.value ?? "-")
+            #endif
             let now = Date()
             let midnight = DayClock.calendar.startOfDay(for: now.addingTimeInterval(86_400))
             let next = min(now.addingTimeInterval(30 * 60), midnight.addingTimeInterval(60))
@@ -225,7 +242,8 @@ struct WaterGlass: View {
     // MARK: water
 
     private var water: some View {
-        ZStack(alignment: .top) {
+        let rise = ani(.spring(response: 0.6, dampingFraction: 0.62))
+        return ZStack(alignment: .top) {
             Rectangle()
                 .fill(look.flat ? AnyShapeStyle(Color.white.opacity(0.4)) : AnyShapeStyle(LinearGradient(
                     stops: [.init(color: Color(hex: 0x5cc8ff), location: 0), .init(color: Color(hex: 0x2790f2), location: 0.3), .init(color: Color(hex: 0x1150b8), location: 0.75)],
@@ -238,15 +256,16 @@ struct WaterGlass: View {
                 .overlay { Ellipse().fill(Color.white.opacity(0.5)).frame(width: w * 0.42, height: 4.6 * k).offset(x: -w * 0.1, y: -0.8 * k) }
                 .frame(width: w - 7 * k, height: 11.5 * k)
                 .scaleEffect(x: narrow, y: 1)
+                .animation(rise, value: p) // its own, or the wild curve below would take hold of it
                 .offset(y: -4.7 * k)
         }
-        // one swing to the side and back
-        .rotationEffect(.degrees(p * 45), anchor: .top)
-        .animation(ani(.easeOut(duration: 0.24)), value: p)
-        .rotationEffect(.degrees(p * -45), anchor: .top)
-        .animation(ani(.spring(response: 0.42, dampingFraction: 0.38).delay(0.1)), value: p)
+        // one swing to each side: the angle itself hardly changes, the curve goes 40 times as far on the way.
+        // geometryGroup() keeps this curve away from the height, else the water leaves the glass
+        .rotationEffect(.degrees(p * 0.6), anchor: .top)
+        .animation(ani(.timingCurve(0.25, 150, 0.6, -150, duration: 0.9)), value: p)
+        .geometryGroup()
         .offset(y: y)
-        .animation(ani(.spring(response: 0.6, dampingFraction: 0.62)), value: p)
+        .animation(rise, value: p)
     }
 
     private static let bubbles: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
@@ -276,22 +295,21 @@ struct WaterGlass: View {
             .offset(x: w / 2 - 4 * k, y: -width * 0.25 * k - k)
     }
 
-    /// The lemon makes the water splash: up quickly, down again, gone. Before that the drops wait unseen behind the water.
+    /// The lemon makes the water splash: up quickly and back into the glass. Before and after that the drops are hidden behind the water.
     private var splash: some View {
         ForEach(0..<9) { i in
-            let side = CGFloat(i - 4), up = CGFloat(46 + (i * 17) % 30) * k, d = (7 - CGFloat(i % 3) * 1.3) * k
+            let side = CGFloat(i - 4), up = CGFloat(18 + (i * 17) % 22) * k, d = (7 - CGFloat(i % 3) * 1.3) * k
             DropShape().fill(Color(hex: 0x6fcbff))
                 .frame(width: d, height: d * 1.35)
-                .offset(x: side * 3 * k, y: done ? -4 * k : y + 14 * k)
-                .animation(ani(.linear(duration: 0.1).delay(0.56)), value: done)
-                .offset(x: done ? side * 9 * k : 0)
-                .animation(ani(.easeOut(duration: 0.75).delay(0.62)), value: done)
-                .offset(y: done ? -up : 0)
-                .animation(ani(.easeOut(duration: 0.34).delay(0.62)), value: done)
-                .offset(y: done ? up + 26 * k : 0)
-                .animation(ani(.easeIn(duration: 0.5).delay(0.86)), value: done)
-                .opacity(done || p < 0.2 ? 0 : 1)
-                .animation(ani(.easeIn(duration: 0.3).delay(1.06)), value: done)
+                .offset(x: side * (done ? 5.4 : 3) * k, y: done ? 24 * k : y + 14 * k)
+                .animation(ani(.easeOut(duration: 0.75).delay(0.56)), value: done)
+                .geometryGroup()
+                .offset(y: done ? -up - 28 * k : 0)
+                .animation(ani(.easeOut(duration: 0.38).delay(0.56)), value: done)
+                .geometryGroup()
+                .offset(y: done ? up + 28 * k : 0)
+                .animation(ani(.easeIn(duration: 0.42).delay(0.94)), value: done)
+                .opacity(p < 0.3 ? 0 : 1) // too little water to hide behind
         }
     }
 

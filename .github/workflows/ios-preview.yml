@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   app: # does the app itself still build? (the pictures only need the widgets)
+    if: ${{ !contains(inputs.nur, 'test4Water') }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15-intel]
+        # the Home Screen test needs the fast kind: on Intel iOS answers too slowly
+        mac: ${{ fromJSON(contains(inputs.nur, 'test4Water') && '["macos-26"]' || '["macos-26", "macos-15-intel"]') }}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:
@@ -86,6 +88,8 @@ jobs:
         run: |
           cd ios/preview
           grep "WASSER" test.log | sort -u || true
+          # when does iOS load which widget after a tap?
+          xcrun simctl spawn "$DEV" log show --last 20m --style compact --predicate 'eventMessage CONTAINS "NTDWASSER"' | grep NTDWASSER | sed -E 's/^([^ ]+ [^ ]+).*NTDWASSER/\1/' | cut -c12-120 || true
           ls -l /tmp/ntd-shots/video.mp4; cat /tmp/ntd-rec.log
           swiftc -O bewegung.swift -o build/bewegung && build/bewegung /tmp/ntd-shots/video.mp4 test.log "$(cat rec.txt)"
           sleep 3

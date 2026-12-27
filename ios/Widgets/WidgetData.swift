@@ -165,7 +165,7 @@ enum WidgetStore {
     }
 
     #if NTD_SAMPLE // in the simulator the buttons work without a server
-    private static var waterLevel: Double { 2 + UserDefaults.standard.double(forKey: "sampleWater") }
+    private static var waterLevel: Double { [2, 2.25, 2.5][UserDefaults.standard.integer(forKey: "sampleWater") % 3] } // every tap one step, then from the start
     #else
     private static let waterLevel = 1.25
     #endif

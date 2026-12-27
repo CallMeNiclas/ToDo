@@ -30,13 +30,6 @@ enum Widgets {
 
     /// Something changed while the app is open: the water glass waits until the Home Screen is in sight (App.swift reloads everything then), or nobody would see it fill up.
     static func reloadBehindApp() { reload(today, plan, habits, focus) }
-
-    /// How many widgets of this kind are on the Home Screen.
-    static func placed(_ kind: String) async -> Int {
-        await withCheckedContinuation { done in
-            WidgetCenter.shared.getCurrentConfigurations { r in done.resume(returning: ((try? r.get()) ?? []).filter { $0.kind == kind }.count) }
-        }
-    }
 }
 
 enum Keychain {
