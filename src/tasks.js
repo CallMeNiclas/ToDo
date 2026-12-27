@@ -498,16 +498,18 @@ export async function listProjects(env) {
   return results.map((p) => ({ ...p, is_main: !!p.is_main, notes: p.notes || '' }));
 }
 /** kind: 'area' creates an area (is_main=1); otherwise a project (optionally inside area_id) */
-export async function createProject(env, { name, color, area_id, parent_id, kind, is_main, notes }) {
+export async function createProject(env, { id: own, name, color, area_id, parent_id, kind, is_main, notes }) {
   name = String(name || '').trim();
   if (!name) throw new InputError('Name fehlt');
+  const clientId = typeof own === 'string' && /^[a-f0-9]{16}$/.test(own) ? own : null, existing = clientId && (await listProjects(env)).find((p) => p.id === clientId);
+  if (existing) return existing; // idempotent offline sync
   const isArea = kind === 'area' || is_main ? 1 : 0;
   let parent = isArea ? null : area_id || parent_id || null;
   if (parent) {
     const a = await env.DB.prepare('SELECT id, is_main FROM projects WHERE id = ?').bind(parent).first();
     if (!a || !a.is_main) throw new InputError('Bereich nicht gefunden');
   }
-  const id = uid();
+  const id = clientId || uid();
   const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM projects').first();
   await env.DB.prepare('INSERT INTO projects (id, name, color, sort, parent_id, is_main, notes) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(id, name.slice(0, 100), normColor(color, max.s), max.s, parent, isArea, String(notes || '').slice(0, 5000)).run();

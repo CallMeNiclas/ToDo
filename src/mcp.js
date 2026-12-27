@@ -8,6 +8,7 @@ import { getStats, getWrapped, totals, focusTotals } from './stats.js';
 import { listHabits, logHabit, habitView, createHabit, updateHabit, deleteHabit } from './habits.js';
 import { listBreaks, saveBreak, endBreak } from './breaks.js';
 import { taskHistory } from './history.js';
+import * as N from './notes.js';
 import { isAnytime, isMission, missionDay, missionOk, TOP_N, byWhen, habitCategory, HABIT_ICONS } from '../public/js/rules.js';
 
 const PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -135,6 +136,27 @@ const TOOLS = [
       required: ['action'],
     },
   },
+  {
+    name: 'get_notes',
+    description: 'Notizen („Daily Notes“) lesen: lose Punkte je Tag, die noch keine Aufgaben sind. Ohne Angabe: die Punkte von heute und alle offenen aus den Vortagen. day = ein Tag, from_date/to_date = Zeitraum, open = nur offene (allein: alle offenen, egal von wann), search = Text in allen Notizen. by = wer den Punkt eingetragen hat; status: open, done (abgehakt), dropped (verworfen), task/project (umgewandelt, mit became).',
+    inputSchema: { type: 'object', properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, from_date: { type: 'string' }, to_date: { type: 'string' }, open: { type: 'boolean' }, search: { type: 'string' } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'add_notes',
+    description: 'Punkte in die Notizen eintragen, z. B. Halbgares aus einem Gehirndump. Ein kurzer Gedanke je Punkt, ohne Priorität, Datum oder Dauer. Sie sind in der App als „Claude“ gekennzeichnet. Was klar eine Aufgabe ist, gehört in add_tasks. Einen Punkt, der wortgleich schon offen ist, gibt es kein zweites Mal.',
+    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { text: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD, Standard heute, nicht in der Zukunft' } }, required: ['text'] } } }, required: ['notes'] },
+  },
+  {
+    name: 'update_notes',
+    description: 'Notizen ändern: text, day oder status (open = wieder offen, done = abgehakt, dropped = verworfen). Abhaken und verwerfen nur, wenn Nic es im Gespräch gesagt oder bestätigt hat.',
+    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, day: { type: 'string' }, status: { type: 'string', enum: ['open', 'done', 'dropped'] } }, required: ['id'] } } }, required: ['notes'] },
+  },
+  {
+    name: 'convert_notes',
+    description: 'Notizen in eine Aufgabe (to "task") oder ein Projekt (to "project") umwandeln. Erst vorschlagen und nur nach Nics Zusage ausführen. Der Punkt bleibt mit Verweis sichtbar. Aufgabe: Felder wie bei add_tasks, title ist ohne Angabe der Text der Notiz, ohne project landet sie in der Inbox. Projekt: name (ohne Angabe der Text) und area (Bereich).',
+    inputSchema: { type: 'object', properties: { notes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: { id: { type: 'string', description: 'ID der Notiz' }, to: { type: 'string', enum: ['task', 'project'] }, name: { type: 'string', description: 'Name des Projekts' }, area: { type: ['string', 'null'], description: 'Bereich des Projekts' }, ...taskFields }, required: ['id', 'to'] } } }, required: ['notes'] },
+  },
   { name: 'list_places', description: 'Orte für Standort-Erinnerungen.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'add_place', description: 'Ort anlegen (iPhone-Kurzbefehl-Automation nötig, siehe App-Einstellungen).', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
 ];
@@ -237,13 +259,26 @@ function subtree(c, id) {
   return new Set([id, ...c.projects.filter((p) => p.parent_id === id).map((p) => p.id)]);
 }
 
+const noteView = (n) => ({ id: n.id, day: n.day, text: n.text, status: n.status, by: n.who, ...(n.ref && { became: { type: n.status, id: n.ref.id, title: n.ref.title, ...(n.ref.done && { completed: true }), ...(n.ref.gone && { deleted: true }) } }) });
+/** The same for each of `items`; what the user got wrong is listed and does not stop the rest. */
+async function each(items, work) {
+  const done = [], failures = [];
+  for (const [index, item] of (items || []).entries()) {
+    try { done.push(await work(item)); } catch (e) {
+      if (!(e instanceof T.InputError)) throw e;
+      failures.push({ index, id: item.id, error: e.message });
+    }
+  }
+  return { done, failures };
+}
+
 // ---------- tools ----------
 export async function callTool(env, name, a = {}) {
   const c = await ctx(env);
   const top = (list) => list.filter((t) => !t.parent_id);
   switch (name) {
     case 'get_overview': {
-      const [all, missions, events, habits] = await Promise.all([T.listOpenTasks(env), T.listMissions(env, c.today), calendar(env, c.today, c.today), listHabits(env, c.today)]);
+      const [all, missions, events, habits, notes] = await Promise.all([T.listOpenTasks(env), T.listMissions(env, c.today), calendar(env, c.today, c.today), listHabits(env, c.today), N.openNotes(env)]);
       const open = top(all);
       const today = open.filter((t) => t.due_date && t.due_date <= c.today);
       return {
@@ -257,6 +292,7 @@ export async function callTool(env, name, a = {}) {
         inbox_count: open.filter((t) => t.project_id === 'inbox' && !t.due_date).length,
         calendar_today: events,
         habits: habits.map((h) => habitView(h, c.today)),
+        open_notes: { today: notes.filter((n) => n.day === c.today).length, earlier: notes.filter((n) => n.day < c.today).length },
       };
     }
     case 'get_week': {
@@ -444,6 +480,40 @@ export async function callTool(env, name, a = {}) {
       if (action === 'delete') { await deleteHabit(env, h.id); await later(env, widgetsStale(env)); return { deleted: h.name }; }
       throw new T.InputError('Unbekannte action');
     }
+    case 'get_notes': {
+      for (const k of ['day', 'from_date', 'to_date']) if (a[k] && !DATE_RE.test(a[k])) throw new T.InputError(`${k}: Format YYYY-MM-DD`);
+      const some = (list) => (a.open ? list.filter((n) => n.status === 'open') : list).map(noteView);
+      if (a.search) return { today: c.today, notes: some((await N.searchNotes(env, a.search, 200)).filter((n) => (!a.day || n.day === a.day) && (!a.from_date || n.day >= a.from_date) && (!a.to_date || n.day <= a.to_date))) };
+      if (a.day) return { today: c.today, day: a.day, notes: some(await N.notesOf(env, a.day)) };
+      if (a.from_date || a.to_date) return { today: c.today, notes: some(await N.notesBetween(env, a.from_date || '0000-00-00', a.to_date || c.today)) };
+      const open = await N.openNotes(env);
+      if (a.open) return { today: c.today, notes: open.map(noteView) };
+      return { today: c.today, notes_today: (await N.notesOf(env, c.today)).map(noteView), open_earlier: open.filter((n) => n.day < c.today).map(noteView) };
+    }
+    case 'add_notes': {
+      const norm = (t) => String(t ?? '').trim().replace(/\s+/g, ' ').toLowerCase(), open = await N.openNotes(env);
+      const { done, failures } = await each(a.notes, async (x) => {
+        const same = norm(x.text) && open.find((n) => norm(n.text) === norm(x.text));
+        if (same) return { ...noteView(same), already_there: true };
+        const n = await N.createNote(env, { text: x.text, day: x.day }, 'claude');
+        open.push(n);
+        return noteView(n);
+      });
+      return { created: done, failures };
+    }
+    case 'update_notes': {
+      const { done, failures } = await each(a.notes, async ({ id, text, day, status }) => noteView(await N.updateNote(env, id, { text, day, status })));
+      return { updated: done, failures };
+    }
+    case 'convert_notes': {
+      const { done, failures } = await each(a.notes, async ({ id, to, name: title, area, ...rest }) => {
+        if ((await N.getNote(env, id)).ref) throw new T.InputError('Die Notiz ist schon umgewandelt');
+        const r = await N.convertNote(env, id, to === 'project' ? { to, project: { ...(title && { name: title }), area_id: area ? resolveProject(c, area) : null } } : { to, task: toInput(c, rest) }, 'claude');
+        if (r.task) await later(env, taskChanged(env, r.task.id));
+        return { note: noteView(r.note), ...(r.task && { task: view(c, r.task) }), ...(r.project && { project: { id: r.project.id, name: r.project.name } }) };
+      });
+      return { converted: done, failures };
+    }
     case 'list_places':
       return { places: c.places.map((p) => ({ id: p.id, name: p.name })) };
     case 'add_place':
@@ -466,7 +536,7 @@ async function handleRpc(env, msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben; Urlaub, Krankheit und Pausen für Habits mit manage_break.",
+        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben; Urlaub, Krankheit und Pausen für Habits mit manage_break. Notizen (get_notes, add_notes, update_notes, convert_notes) sind lose Punkte je Tag, die noch keine Aufgaben sind: Halbgares aus Nics Gehirndumps dort eintragen; umwandeln, abhaken und verwerfen erst nach Nics Zusage.",
       });
     case 'ping':
       return result({});

@@ -13,6 +13,7 @@ import { getPins, taskChanged, widgetsStale } from './native.js';
 import * as H from './habits.js';
 import { listBreaks, saveBreak, endBreak, suggestBreak } from './breaks.js';
 import { applySleep, healthView } from './health.js';
+import * as N from './notes.js';
 
 let originSaved = false; // once per Worker instance
 
@@ -37,7 +38,7 @@ export async function handleApi(request, env) {
     if (path === '/bootstrap' && method === 'GET') {
       const today = localNow(env.TIMEZONE).date;
       const startOfToday = zonedToUtc(today, '00:00', env.TIMEZONE).toISOString();
-      const [projects, headings, filters, tasks, places, settings, done, vapid, google, focus, live, habits, health, missions, breaks, calWrite, doneIn] = await Promise.all([
+      const [projects, headings, filters, tasks, places, settings, done, vapid, google, focus, live, habits, health, missions, breaks, calWrite, doneIn, notes] = await Promise.all([
         T.listProjects(env), T.listHeadings(env), T.listFilters(env), T.listOpenTasks(env, { checked: true }), T.listPlaces(env),
         T.getUserSettings(env), T.doneSince(env, startOfToday), getVapid(env), T.getSetting(env, 'google_refresh_token'), getFocus(env),
         getPins(env),
@@ -46,11 +47,12 @@ export async function handleApi(request, env) {
         T.listMissions(env, addDays(today, 1 - isoWeekday(today)), addDays(today, 14)).catch((e) => { console.error('missions', e); return []; }),
         listBreaks(env, today).catch((e) => { console.error('breaks', e); return []; }),
         canMoveEvents(env), T.doneByProject(env),
+        N.recentNotes(env, today).catch((e) => { console.error('notes', e); return { from: today, notes: [] }; }),
       ]);
       return json({
         today, timezone: env.TIMEZONE, email: env.OWNER_EMAIL, projects, headings, filters, tasks, places, settings,
         doneToday: done.n, doneMin: done.min, vapidPublicKey: vapid.publicKey, googleConnected: !!google, calWrite: !!google && calWrite, focus, now: Date.now(),
-        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done), doneIn,
+        liveTasks: live.map((p) => p.task_id), habits, breaks, health, missionsDone: missions.filter((m) => m.done), doneIn, notes: notes.notes, notesFrom: notes.from,
       });
     }
 
@@ -90,6 +92,23 @@ export async function handleApi(request, env) {
     }
     if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await hab(H.logHabit(env, r[1], body)));
     if ((r = m(/^\/habits\/([\w-]+)\/snooze$/)) && method === 'POST') return json(await H.snoozeHabit(env, r[1], body.minutes));
+
+    // notes
+    if (path === '/notes' && method === 'GET') {
+      const q = Object.fromEntries(url.searchParams);
+      if ('log' in q) return json(await N.noteLog(env, q.log));
+      return json({ notes: await (q.q ? N.searchNotes(env, q.q) : q.before ? N.notesBefore(env, q.before) : q.after ? N.notesAfter(env, q.after) : N.notesOf(env, q.day || localNow(env.TIMEZONE).date)) });
+    }
+    if (path === '/notes' && method === 'POST') return json(await N.createNote(env, body), 201);
+    if ((r = m(/^\/notes\/([\w-]+)$/))) {
+      if (method === 'PATCH') return json(await N.updateNote(env, r[1], body));
+      if (method === 'DELETE') return json(await N.deleteNote(env, r[1]));
+    }
+    if ((r = m(/^\/notes\/([\w-]+)\/(convert|revert)$/)) && method === 'POST') {
+      const res = await (r[2] === 'convert' ? N.convertNote(env, r[1], body) : N.revertNote(env, r[1]));
+      if (res.task) await later(env, taskChanged(env, res.task.id, { inApp }));
+      return json(res);
+    }
 
     // areas & projects
     if (path === '/projects' && method === 'POST') return json(await T.createProject(env, body), 201);
