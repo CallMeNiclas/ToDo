@@ -98,7 +98,7 @@ for tap in order {
             guard max(abs(f.left - last.left), abs(f.right - last.right), abs(f.at - last.at)) > 3 || abs(f.lemon - last.lemon) > 12 || abs(f.drops - last.drops) > 3 else { continue }
             last = f
             lines += 1
-            if tap.nr == "2" ? lines <= 45 : lines <= 6 {
+            if tap.nr == "2" ? lines <= 40 : lines <= 4 {
                 print(String(format: "%@ %+.2f  Wasser %.1f/%.1f  Zitrone %d bei %.1f  Tropfen %d", what, f.t - start.t, Double(f.left) / 10, Double(f.right) / 10, f.lemon, Double(f.at) / 10, f.drops))
             }
         }

@@ -108,7 +108,7 @@ final class PreviewUITests: XCTestCase {
         }
     }
 
-    /// The water widgets on the Home Screen, tapped until the goal is reached: one alone, then two in three ways (see WaterAddIntent, NTD_SAMPLE).
+    /// The water widgets on the Home Screen, tapped until the goal is reached: one alone, then small and medium together.
     /// bewegung.swift then measures the video: does iOS really move water, lemon and drops to the end?
     func test4Water() {
         _ = launch(["-page", "wasser"])
@@ -121,11 +121,9 @@ final class PreviewUITests: XCTestCase {
         try? "1".write(toFile: "/tmp/ntd-film", atomically: true, encoding: .utf8)
         for _ in 0..<60 where !((try? String(contentsOfFile: "/tmp/ntd-rec.log", encoding: .utf8)) ?? "").contains("Recording started") { sleep(1) }
         sleep(3)
-        reachGoal("allein", "+ 0,25", ["Geschafft"])
+        reachGoal("allein", ["Geschafft"])
         guard addWater("mittel", 1) else { return }
-        reachGoal("zwei", "+ 0,25", ["Geschafft", "Ziel erreicht"])
-        reachGoal("ohne", "+ 0,33", ["Ziel erreicht"])
-        reachGoal("pause", "+ 0,5", ["Geschafft", "Ziel erreicht"])
+        reachGoal("zwei", ["Geschafft", "Ziel erreicht"])
     }
 
     private func addWater(_ name: String, _ page: Int) -> Bool {
@@ -149,9 +147,9 @@ final class PreviewUITests: XCTestCase {
     }
 
     /// Two taps to the goal, a third one empties the glass again for the next round.
-    private func reachGoal(_ round: String, _ label: String, _ goal: [String]) {
-        let plus = springboard.buttons.matching(NSPredicate(format: "label == '+ 0,25'")), button = springboard.buttons.matching(NSPredicate(format: "label == '\(label)'")).firstMatch
-        guard button.waitForExistence(timeout: 20) else { shot("wasser-fehler"); return XCTFail("\(round): kein Knopf \(label)") }
+    private func reachGoal(_ round: String, _ goal: [String]) {
+        let plus = springboard.buttons.matching(NSPredicate(format: "label == '+ 0,25'")), button = plus.firstMatch
+        guard button.waitForExistence(timeout: 20) else { shot("wasser-fehler"); return XCTFail("\(round): kein Knopf") }
         print("WASSER schirm \(Int(springboard.frame.width)) \(Int(springboard.frame.height))")
         for e in springboard.icons.matching(NSPredicate(format: "label CONTAINS 'NTDPreview' OR label CONTAINS 'Wasser'")).allElementsBoundByIndex where e.frame.width > 100 { print("WASSER feld \(round) \(short(e.frame))") }
         for e in plus.allElementsBoundByIndex { print("WASSER knopf \(round) \(short(e.frame))") }

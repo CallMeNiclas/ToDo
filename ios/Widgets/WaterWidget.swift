@@ -80,13 +80,7 @@ struct WaterAddIntent: AppIntent {
         #if NTD_SAMPLE
         let d = UserDefaults.standard
         d.set(d.integer(forKey: "sampleWater") + 1, forKey: "sampleWater")
-        NSLog("NTDWASSER Tipp %.2f beginnt", amount)
-        let n = await Widgets.placed(Widgets.water)
-        NSLog("NTDWASSER Tipp %.2f: %ld Widgets", amount, n)
-        if n > 1, amount != 0.33 { Widgets.reload(Widgets.water) }
-        if n > 1, amount == 0.5 { try? await Task.sleep(for: .seconds(2.2)) }
-        NSLog("NTDWASSER Tipp %.2f fertig", amount)
-        return .result()
+        NSLog("NTDWASSER Tipp %.2f", amount)
         #else
         // the key makes the server count this tap once, even if its answer gets lost and we send it again
         let body: [String: Any] = ["add": amount, "key": String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)), "widget": true]
@@ -95,10 +89,9 @@ struct WaterAddIntent: AppIntent {
         let answer: Data
         do { answer = try await send() } catch let e as URLError where e.code == .networkConnectionLost { answer = try await send() }
         if let w = (try? JSONDecoder().decode(WaterAnswer.self, from: answer))?.water { WidgetStore.tapped(w) }
-        // iOS reloads the tapped widget by itself. A second reload is only for another one next to it (small and medium)
-        if await Widgets.placed(Widgets.water) > 1 { Widgets.reload(Widgets.water) }
-        return .result()
         #endif
+        // iOS reloads all water widgets by itself (small and medium). Asking for it here as well would load them twice, and the second time cuts the animation off
+        return .result()
     }
 }
 
@@ -286,22 +279,22 @@ struct WaterGlass: View {
             .offset(x: w / 2 - 4 * k, y: -width * 0.25 * k - k)
     }
 
-    /// The lemon makes the water splash: up quickly, down again, gone. Before that the drops wait unseen behind the water.
+    /// The lemon makes the water splash: up quickly and back into the glass. Before and after that the drops are hidden behind the water.
+    /// (Not by opacity 0 at the end: iOS leaves such a part out of the widget at once, without playing its animation.)
     private var splash: some View {
         ForEach(0..<9) { i in
-            let side = CGFloat(i - 4), up = CGFloat(46 + (i * 17) % 30) * k, d = (7 - CGFloat(i % 3) * 1.3) * k
+            let side = CGFloat(i - 4), up = CGFloat(18 + (i * 17) % 22) * k, d = (7 - CGFloat(i % 3) * 1.3) * k
             DropShape().fill(Color(hex: 0x6fcbff))
                 .frame(width: d, height: d * 1.35)
                 .offset(x: side * 3 * k, y: done ? -4 * k : y + 14 * k)
                 .animation(ani(.linear(duration: 0.1).delay(0.56)), value: done)
-                .offset(x: done ? side * 9 * k : 0)
+                .offset(x: done ? side * 2.4 * k : 0)
                 .animation(ani(.easeOut(duration: 0.75).delay(0.62)), value: done)
                 .offset(y: done ? -up : 0)
                 .animation(ani(.easeOut(duration: 0.34).delay(0.62)), value: done)
-                .offset(y: done ? up + 26 * k : 0)
-                .animation(ani(.easeIn(duration: 0.5).delay(0.86)), value: done)
-                .opacity(done || p < 0.2 ? 0 : 1)
-                .animation(ani(.easeIn(duration: 0.3).delay(1.06)), value: done)
+                .offset(y: done ? up + 28 * k : 0)
+                .animation(ani(.easeIn(duration: 0.42).delay(0.9)), value: done)
+                .opacity(p < 0.3 ? 0 : 1) // too little water to hide behind
         }
     }
 
