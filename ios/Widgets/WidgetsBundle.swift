@@ -7,6 +7,7 @@ struct NTDWidgetsBundle: WidgetBundle {
         TodayWidget()
         PlanWidget()
         HabitWidget()
+        WaterWidget()
         FocusWidget()
         FocusLiveActivity()
         LiveTaskActivity()

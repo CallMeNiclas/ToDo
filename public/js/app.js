@@ -3128,7 +3128,7 @@ function habitCard(h) {
     const last = Object.keys(h.log).sort().at(-1);
     body = `<div class="hc-big"><b>${s.goal ? nfd(s.value) : last ? nfd(h.log[last][0]) : '–'}</b><span>${s.goal ? `von ${nfd(s.goal)}${unit ? ' ' + esc(unit) : ''}` : [esc(unit), last && (last === S.today ? 'heute' : relShort(last))].filter(Boolean).join(' · ')}</span>${h.focus_min && !s.done ? start : ''}<button class="btn blue" data-hab="${h.id}">${s.goal && !adds(h) ? 'Stand eintragen' : 'Eintragen'}</button></div>`;
     if (s.goal) body += `<div class="hc-bar"><i style="width:${Math.min(100, (s.value / s.goal) * 100)}%"></i></div>`;
-    if (adds(h)) { const l = HABITS.amounts(h, s.goal); body += `<div class="hc-more">${(l.length > 3 ? [l[1], l[2], l[3]] : l).map((n) => `<button class="c-chip" data-hadd="${h.id}|${n}">+ ${nfd(n)}</button>`).join('')}</div>`; }
+    if (adds(h)) { body += `<div class="hc-more">${HABITS.quickAmounts(h, s.goal).map((n) => `<button class="c-chip" data-hadd="${h.id}|${n}">+ ${nfd(n)}</button>`).join('')}</div>`; }
   }
   body += week || num ? habitBars(h) : habitDots(h);
   const past = lastPeriods(h, S.today, week ? 5 : 7).filter((p) => p.value && (!p.current || p.done));

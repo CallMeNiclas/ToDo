@@ -90,7 +90,10 @@ export async function handleApi(request, env) {
       if (method === 'PATCH') return json(await hab(H.updateHabit(env, r[1], body)));
       if (method === 'DELETE') return json(await hab(H.deleteHabit(env, r[1])));
     }
-    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') return json(await hab(H.logHabit(env, r[1], body)));
+    if ((r = m(/^\/habits\/([\w-]+)\/log$/)) && method === 'POST') {
+      const h = await hab(H.logHabit(env, r[1], body));
+      return json(body.widget ? { water: H.widgetWater([h], localNow(env.TIMEZONE).date) } : h); // the water widget draws the answer at once
+    }
     if ((r = m(/^\/habits\/([\w-]+)\/snooze$/)) && method === 'POST') return json(await H.snoozeHabit(env, r[1], body.minutes));
 
     // notes

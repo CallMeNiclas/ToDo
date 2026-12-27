@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// Silent push ("content-available"): something changed – refresh the widgets. With "health": the server wants the day's steps.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        WidgetCenter.shared.reloadAllTimelines()
+        if application.applicationState == .active { Widgets.reloadBehindApp() } else { WidgetCenter.shared.reloadAllTimelines() }
         guard userInfo["health"] != nil else { return completionHandler(.newData) }
         Task {
             try? await HealthSync.shared.push()

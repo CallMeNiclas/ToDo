@@ -2,7 +2,7 @@
 // They are separate from tasks and never count as completed tasks. The rules live in public/js/habits.js.
 import { getSetting, setSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, isoWeekday, DATE_RE, TIME_RE } from './time.js';
-import { LOG_DAYS, quota, habitState, breakOn, goalOn, met, round, periodOf, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, addsUp, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
+import { LOG_DAYS, quota, habitState, breakOn, goalOn, met, round, periodOf, countedPeriods, doneStarts, lastPeriods, runs, guessIcon, addsUp, quickAmounts, hm, minOf, nightOf, nightOfNote } from '../public/js/habits.js';
 import { bedMoved, byHand } from './health.js';
 import { HABIT_ICONS } from '../public/js/rules.js';
 
@@ -216,18 +216,19 @@ function startStmts(env, h, day) {
   return [env.DB.prepare('UPDATE habit_items SET start_day = ?, goals = ? WHERE id = ?').bind(day, JSON.stringify(h.goals), h.id)];
 }
 /** Writes one day of a habit read in full, with its streaks, and returns the habit as it goes to the app. */
-async function writeDay(env, h, day, value, focusSec, note = null) {
+/** `was` = [value, note] this entry builds on: if someone else was faster, nothing is written to the day and the answer is null. */
+async function writeDay(env, h, day, value, focusSec, note = null, was = null) {
   const at = doneAt(env, h, day, value), stmts = [];
   if (!value && !focusSec) {
     delete h.log[day];
-    stmts.push(env.DB.prepare('DELETE FROM habit_days WHERE habit_id = ? AND day = ?').bind(h.id, day));
+    stmts.push(env.DB.prepare(`DELETE FROM habit_days WHERE habit_id = ? AND day = ?${was ? ' AND value = ? AND note IS ?' : ''}`).bind(h.id, day, ...(was || [])));
   } else {
     h.log[day] = note ? [value, at, note] : [value, at];
     stmts.push(env.DB.prepare(`INSERT INTO habit_days (habit_id, day, value, focus_sec, done_at, note) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(habit_id, day) DO UPDATE SET value = excluded.value, focus_sec = excluded.focus_sec, done_at = excluded.done_at, note = excluded.note`).bind(h.id, day, value, focusSec, at, note));
+      ON CONFLICT(habit_id, day) DO UPDATE SET value = excluded.value, focus_sec = excluded.focus_sec, done_at = excluded.done_at, note = excluded.note${was ? ' WHERE value = ? AND note IS ?' : ''}`).bind(h.id, day, value, focusSec, at, note, ...(was || [])));
   }
-  await env.DB.batch([...stmts, ...startStmts(env, h, day), runStmt(env, h)]);
-  return recent(env, h);
+  const [r] = await env.DB.batch([...stmts, ...startStmts(env, h, day), runStmt(env, h)]);
+  return was && !r.meta.changes ? null : recent(env, h);
 }
 /** Entries from Apple Health, several days at once: [{ day, value, note }]. */
 export async function writeHealth(env, h, list) {
@@ -244,16 +245,20 @@ export async function logHabit(env, id, { day, value, start, end, add, key } = {
   const today = localNow(env.TIMEZONE).date;
   day ||= today;
   if (!DATE_RE.test(day) || day > today || day < addDays(today, -366)) throw new InputError('Tag ungültig');
+  if (add !== undefined && add !== null && add !== '') {
+    for (let tries = 5; ; tries--) { // taps in the widget and the app may arrive at the same moment
+      const h = await getHabit(env, id, { full: true });
+      if (h.kind !== 'number') throw new InputError('Dazuzählen geht nur bei Zahlen');
+      const [old = 0, , note = null] = h.log[day] || [], keys = note?.startsWith('+') ? note.slice(1).split(',') : [];
+      if (keys.includes(key)) return recent(env, h);
+      const n = typeof add === 'number' && add < 0 ? -parseNumber(-add) : parseNumber(add), sum = Math.max(0, round(old + n));
+      if (/^\w{6,20}$/.test(key || '')) keys.push(key);
+      const done = await writeDay(env, h, day, sum, h.focus[day] || 0, ['health', 'm'].includes(note) ? 'm' : keys.length ? '+' + keys.slice(-12).join(',') : null, tries && (sum || h.log[day]) ? [old, note] : null);
+      if (done) return done;
+    }
+  }
   const h = await getHabit(env, id, { full: true });
   if (h.kind === 'sleep') return logNight(env, h, day, { value, start, end });
-  if (add !== undefined && add !== null && add !== '') {
-    if (h.kind !== 'number') throw new InputError('Dazuzählen geht nur bei Zahlen');
-    const [old = 0, , note] = h.log[day] || [], keys = note?.startsWith('+') ? note.slice(1).split(',') : [];
-    if (keys.includes(key)) return recent(env, h);
-    const n = typeof add === 'number' && add < 0 ? -parseNumber(-add) : parseNumber(add);
-    if (/^\w{6,20}$/.test(key || '')) keys.push(key);
-    return writeDay(env, h, day, Math.max(0, round(old + n)), h.focus[day] || 0, ['health', 'm'].includes(note) ? 'm' : keys.length ? '+' + keys.slice(-12).join(',') : null);
-  }
   if (value === undefined || value === null || value === '') throw new InputError('Wert fehlt'); // 0 deletes, nothing must not
   const v = h.kind === 'check' ? (value && value !== '0' ? 1 : 0) : parseNumber(value);
   // changed by hand after Health had raised it: that is the last word (src/health.js)
@@ -315,6 +320,19 @@ export function widgetHabits(list, day, tz) {
     id: h.id, name: h.name, icon: widgetIcon(h), color: h.color, kind: h.kind, focus_min: h.focus_min || null, widget: h.opts.widget !== false, ...widgetGlass(h, st), ...widgetFace(h, day, tz),
     flip: h.kind === 'check' ? widgetFace({ ...h, log: { ...h.log, [day]: [st.dayValue ? 0 : 1, null] } }, day, tz) : null,
   }));
+}
+/** The water widget (ios/Widgets/WaterWidget.swift): the habit with the glass, else one that sounds like water. null = there is none. */
+export function widgetWater(list, day) {
+  const nums = list.filter((h) => h.kind === 'number'), h = nums.find((x) => x.icon === 'glass') || nums.find((x) => /wasser|trinken/i.test(x.name));
+  if (!h) return null;
+  const st = habitState(h, day), week = h.period === 'week', u = h.unit && h.unit !== h.name ? ' ' + h.unit : '', short = /^liter$/i.test(h.unit) ? ' l' : u;
+  const goal = (unit) => (st.goal ? `von ${nf(st.goal)}${unit}` : unit.trim() || (week ? 'diese Woche' : 'heute'));
+  return {
+    id: h.id, title: /wasser/i.test(h.name) ? 'Wasser' : h.name, p: st.goal ? Math.min(1, round(st.value / st.goal)) : st.value ? 0.5 : 0, done: !!st.goal && st.done,
+    v: st.value, value: nf(st.value), goal: goal(u), goal_short: goal(short),
+    streak: st.streak ? `${st.streak} ${week ? (st.streak === 1 ? 'Woche' : 'Wochen') : st.streak === 1 ? 'Tag' : 'Tage'}` : null,
+    add: quickAmounts(h, st.goal).map((n) => ({ n, t: nf(n) })),
+  };
 }
 /** Course of one habit for the large widget: a number with a goal if there is one, else focus time, else the first to tick. */
 export function widgetChart(list, day) {

@@ -165,6 +165,17 @@ enum Sample {
         return d
     }
 
+    static func water(_ v: Double, _ change: (inout WidgetWater) -> Void = { _ in }) -> WidgetData {
+        var d = data([], []), w = WidgetStore.sampleWater(v)
+        change(&w)
+        d.water = w
+        return d
+    }
+    static let waterMl = water(1.25) { // the longest numbers and words
+        $0.title = "Trinken und Tee"; $0.value = "12.250"; $0.goal = "von 12.500 Milliliter"; $0.goal_short = "von 12.500 ml"; $0.streak = "128 Tage"
+        $0.add = [.init(n: 250, t: "250"), .init(n: 330, t: "330"), .init(n: 1500, t: "1.500")]
+    }
+
     static let longHabits = [
         habit("1", "Schritte", "shoe", "#2fa858", 1, "12.136 geschafft", kind: "number"),
         habit("2", "Wochenrückblick schreiben", "anytime", "#4a8cf7", 0, "Woche: 0/5"),
@@ -263,6 +274,27 @@ struct Gallery: View {
             HabitWidgetView(entry: entry(Sample.habits(WidgetStore.sampleHabits)), family: .accessoryRectangular).frame(width: 160, height: 72)
             HabitWidgetView(entry: entry(Sample.habits(Array(Sample.longHabits[1...2]))), family: .accessoryRectangular).frame(width: 160, height: 72)
             HabitWidgetView(entry: entry(Sample.habits([Sample.longHabits[0]])), family: .accessoryRectangular).frame(width: 160, height: 72)
+        case "wasser", "wasser-hell", "wasser-glas":
+            HStack(spacing: 10) {
+                water(.systemSmall, Sample.water(1.25))
+                water(.systemSmall, Sample.water(2.5))
+            }
+            water(.systemMedium, Sample.water(1.25))
+            water(.systemMedium, Sample.water(2.5))
+        case "wasser-klein": // iPhone SE / mini sizes
+            HStack(spacing: 10) {
+                water(.systemSmall, Sample.waterMl, 148, 148)
+                water(.systemSmall, Sample.water(2.75), 148, 148)
+            }
+            water(.systemMedium, Sample.waterMl, 321, 148)
+            water(.systemMedium, Sample.water(2.75), 321, 148)
+        case "wasser-gross": // Pro Max sizes; empty, no habit
+            HStack(spacing: 10) {
+                water(.systemSmall, Sample.water(0), 170, 170)
+                water(.systemSmall, Sample.habits([]), 170, 170)
+            }
+            water(.systemMedium, Sample.water(0.2), 364, 170)
+            water(.systemMedium, Sample.habits([]), 364, 170)
         case "plan", "plan-hell", "plan-glas":
             plan(Sample.normal)
             plan(Sample.busy)
@@ -324,6 +356,15 @@ struct Gallery: View {
         HabitWidgetView(entry: entry(d), family: f)
             .frame(width: w ?? size(f).width, height: h ?? size(f).height)
             .background { back }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("widget")
+    }
+
+    private func water(_ f: WidgetFamily, _ d: WidgetData, _ w: CGFloat? = nil, _ h: CGFloat? = nil) -> some View {
+        WaterWidgetView(entry: entry(d), family: f)
+            .frame(width: w ?? size(f).width, height: h ?? size(f).height)
+            .background { if page.contains("glas") { Color.black.opacity(0.35) } else { WaterBackground() } }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("widget")

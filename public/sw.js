@@ -1,6 +1,6 @@
 // Service worker: the app from the cache (instant start, also offline), push notifications, notification clicks.
 // V is written by scripts/version.mjs. A new version is fetched as a whole and only then takes over; app.js reloads at a quiet moment.
-const V = '781006d4aa';
+const V = 'f5e69e8037';
 const CACHE = 'ntd-' + V;
 const FILES = ['/css/app.css', '/js/app.js', '/js/parse.js', '/js/rules.js', '/js/habits.js', '/js/plan.js', '/js/notes.js', '/js/icons.js'].map((u) => `${u}?v=${V}`);
 const ICONS = ['/manifest.webmanifest', '/icons/logo-v5.png', '/icons/icon-v5-192.png'];

@@ -209,7 +209,7 @@ final class WebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             widgetReload = Task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 if !Task.isCancelled {
-                    WidgetCenter.shared.reloadAllTimelines()
+                    if UIApplication.shared.applicationState == .active { Widgets.reloadBehindApp() } else { WidgetCenter.shared.reloadAllTimelines() }
                     await AppBadge.refresh()
                 }
             }

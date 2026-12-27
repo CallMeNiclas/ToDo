@@ -76,6 +76,8 @@ struct WidgetData: Codable {
     var habits: [WidgetHabit]? = nil   // see HabitWidget.swift
     var habits_next: [WidgetHabit]? = nil
     var habit_chart: HabitChart? = nil
+    var water: WidgetWater? = nil      // see WaterWidget.swift
+    var water_next: WidgetWater? = nil
     var tomorrow: WidgetDay? = nil     // for the hours after midnight and the change of day
 }
 
@@ -159,8 +161,14 @@ enum WidgetStore {
         ], events: [
             WidgetEvent(id: "a", title: "Geburtstag Oma", all_day: true, color: "#0b8043", dark_ink: false),
             WidgetEvent(id: "b", title: "Teamrunde", start: at(0), end: at(60), all_day: false, color: "#7ab8f5", dark_ink: true, g: g(0, 60)),
-        ], open: 6, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2), habits: sampleHabits, habit_chart: sampleChart)
+        ], open: 6, done: 3, focus: nil, every: 4, focus_today: FocusToday(seconds: 50 * 60, rounds: 2), habits: sampleHabits, habit_chart: sampleChart, water: sampleWater(waterLevel))
     }
+
+    #if NTD_SAMPLE // in the simulator the buttons work without a server
+    private static var waterLevel: Double { 2 + UserDefaults.standard.double(forKey: "sampleWater") }
+    #else
+    private static let waterLevel = 1.25
+    #endif
 
     static let sampleHabits = [
         WidgetHabit(id: "h1", name: "Schritte", icon: "shoe", color: "#2fa858", kind: "number", p: 0.86, done: false, sub: "noch 1.100"),

@@ -133,6 +133,8 @@ export function amounts(h, goal) {
   const step = [500, 250, 100, 50, 25, 10, 5, 2, 1].find((x) => x <= goal / 12) || 1;
   return [1, 2, 4].map((k) => k * step);
 }
+/** The three amounts on the card and in the water widget. */
+export const quickAmounts = (h, goal) => { const l = amounts(h, goal); return l.length > 3 ? l.slice(1, 4) : l; };
 
 /** Icon that fits a habit's name, or '' when nothing matches. */
 const ICON_WORDS = [

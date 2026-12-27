@@ -46,6 +46,8 @@ const ok = (name) => { n++; console.log('✓', name); };
   assert.equal(await log({ add: .5, key: 'aaaaaaaa' }), .5); assert.equal(await log({ add: '0,25', key: 'bbbbbbbb' }), .75);
   assert.equal(await log({ add: .25, key: 'bbbbbbbb' }), .75, 'zweimal gesendet'); assert.equal(await log({ add: .33 }), 1.08); assert.equal(await log({ add: -.33 }), .75);
   assert.equal(await log({ add: .5, key: 'aaaaaaaa' }), .75, 'alte Schlüssel bleiben bekannt'); assert.equal(await log({ value: 1 }), 1); assert.equal(await log({ add: -5 }), 0);
+  await Promise.all([1, 2, 3, 4].map((i) => H.logHabit(env, w.id, { add: .25, key: 'gleich' + i })));
+  assert.equal(await log({ add: .25 }), 1.25, 'vier gleichzeitige Tipps zählen alle'); assert.equal(await log({ value: 0 }), 0); assert.equal(await log({ add: -1 }), 0);
   await fails(H.logHabit(env, w.id, { add: 'viel' }), /Zahl/); await fails(H.logHabit(env, 'ag1', { add: 1 }), /nur bei Zahlen/);
   const tile = async (v) => { await H.logHabit(env, w.id, { value: v }); const t = H.widgetHabits(await H.listHabits(env), '2026-12-24', 'Europe/Berlin').find((x) => x.id === w.id); return [t.icon, t.glass]; };
   assert.deepEqual([await tile(0), await tile(.1), await tile(1.25), await tile(2.4), await tile(2.5)], [['drop', 0], ['drop', 1], ['drop', 2], ['drop', 3], ['drop', 4]]);

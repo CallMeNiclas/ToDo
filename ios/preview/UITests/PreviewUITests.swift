@@ -21,13 +21,14 @@ final class PreviewUITests: XCTestCase {
     }
 
     func test1Pages() {
-        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "raster", "plan-gross", "plan-tag", "plan-klein", "plan-nacht", "plan-nacht-hell", "plan-gross-hell", "plan-gross-glas", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas"] {
+        for page in ["heute", "sonst", "ruhig", "plan", "fokus", "live", "sperre", "mini", "gross", "raster", "plan-gross", "plan-tag", "plan-klein", "plan-nacht", "plan-nacht-hell", "plan-gross-hell", "plan-gross-glas", "heute-hell", "plan-hell", "heute-glas", "plan-glas", "habits", "habits-voll", "habits-gross", "habits-sperre", "habits-hell", "habits-glas", "wasser", "wasser-klein", "wasser-gross", "wasser-hell", "wasser-glas"] {
             launch(["-page", page]).terminateAfter { shot("seite-" + page) }
         }
     }
 
     /// Positions of all texts and buttons as numbers: nothing may leave its widget or lie on top of another text.
     func test0HabitLayout() { layout(["habits", "habits-voll", "habits-gross", "habits-sperre"]) }
+    func test0WaterLayout() { layout(["wasser", "wasser-klein", "wasser-gross"]) }
     func test0DayLayout() { layout(["heute", "ruhig", "mini", "raster", "plan", "plan-gross", "plan-tag", "plan-klein", "plan-nacht"]) }
 
     private func layout(_ pages: [String]) {
@@ -107,21 +108,88 @@ final class PreviewUITests: XCTestCase {
         }
     }
 
-    private func openGallery() -> Bool {
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2)
+    /// Both water widgets on the Home Screen, tapped until the goal is reached. bewegung.swift then measures the video: does iOS really move water and lemon?
+    func test4Water() {
+        _ = launch(["-page", "wasser"])
+        XCUIDevice.shared.press(.home)
         sleep(1)
-        let edit = springboard.buttons["Edit"].firstMatch
-        guard edit.waitForExistence(timeout: 4) else { return false }
-        edit.tap()
-        let add = springboard.buttons["Add Widget"].firstMatch
-        guard add.waitForExistence(timeout: 4) else { return false }
-        add.tap()
-        let search = springboard.searchFields.firstMatch
-        guard search.waitForExistence(timeout: 6) else { return false }
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        for (i, name) in ["klein", "mittel"].enumerated() {
+            guard openGallery() else { return XCTFail("Galerie geht nicht auf") }
+            var found = false
+            for swipe in 0..<16 {
+                found = springboard.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Dein Glas'")).allElementsBoundByIndex.contains { $0.frame.midX > 0 && $0.frame.midX < springboard.frame.width }
+                if found { print("WASSER \(name) in der Galerie nach \(swipe) Seiten"); break }
+                springboard.swipeLeft()
+                usleep(700_000)
+            }
+            guard found else { return XCTFail("Wasser-Widget nicht in der Galerie") }
+            for _ in 0..<i { springboard.swipeLeft(); usleep(700_000) }
+            let add = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Add Widget'")).firstMatch
+            guard add.waitForExistence(timeout: 10) else { return XCTFail("kein Hinzufügen") }
+            add.tap()
+            sleep(2)
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        }
+        let plus = springboard.buttons.matching(NSPredicate(format: "label == '+ 0,25'"))
+        guard plus.firstMatch.waitForExistence(timeout: 20) else { shot("wasser-fehler"); return XCTFail("keine Knöpfe auf dem Homescreen") }
+        print("WASSER schirm \(Int(springboard.frame.width)) \(Int(springboard.frame.height))")
+        for e in springboard.icons.matching(NSPredicate(format: "label CONTAINS 'NTDPreview' OR label CONTAINS 'Wasser'")).allElementsBoundByIndex where e.frame.width > 100 { print("WASSER feld \(short(e.frame))") }
+        for e in plus.allElementsBoundByIndex { print("WASSER knopf \(short(e.frame))") }
+        let button = plus.allElementsBoundByIndex.min { $0.frame.width < $1.frame.width }!.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        shot("wasser-0")
+        // the video starts only now (it slows the Mac down): the workflow waits for this file
+        try? "1".write(toFile: "/tmp/ntd-film", atomically: true, encoding: .utf8)
+        for _ in 0..<60 where !((try? String(contentsOfFile: "/tmp/ntd-rec.log", encoding: .utf8)) ?? "").contains("Recording started") { sleep(1) }
+        sleep(3)
+        for i in 1...2 {
+            print("WASSER tipp \(i) \(Date().timeIntervalSince1970)")
+            button.tap()
+            sleep(5)
+            shot("wasser-\(i)")
+            print("WASSER danach \(i) \(springboard.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.contains("2,") || $0.contains("Geschafft") || $0.contains("Ziel") || $0.contains("Tage") })")
+        }
+        XCTAssertTrue(springboard.staticTexts["Geschafft"].exists, "Ziel nicht erreicht")
+        XCTAssertTrue(springboard.staticTexts["Ziel erreicht"].exists, "das zweite Widget zieht nicht nach")
+    }
+
+    private func tapWhenOpen(_ e: XCUIElement) {
+        var last = CGRect.zero
+        for _ in 0..<12 {
+            let f = e.exists ? e.frame : .zero
+            if f.height > 20, f == last { break }
+            last = f
+            usleep(400_000)
+        }
+        guard last.height > 20 else { return }
+        springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: last.midX, dy: last.midY)).tap()
+    }
+
+    /// Edit mode, menu "Edit", "Add Widget". On a slow Mac the menu may still be opening: tap only when it is there in full, else again.
+    private func openGallery() -> Bool {
+        let edit = springboard.buttons["Edit"].firstMatch, add = springboard.buttons["Add Widget"].firstMatch, search = springboard.searchFields.firstMatch
+        for round in 1...4 where !search.exists {
+            if !edit.exists { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2) }
+            guard edit.waitForExistence(timeout: 10) else { print("HOME Runde \(round): kein Bearbeiten"); continue }
+            tapWhenOpen(edit)
+            guard add.waitForExistence(timeout: 10) else { print("HOME Runde \(round): kein Menü"); continue }
+            tapWhenOpen(add)
+            if search.waitForExistence(timeout: 20) { break }
+            print("HOME Runde \(round): keine Galerie")
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        }
+        guard search.exists else { return false }
         search.tap()
         search.typeText("NTDPreview")
-        sleep(2)
-        let hit = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'NTDPreview' AND elementType != 49")).allElementsBoundByIndex.last(where: { $0.isHittable && $0.frame.minY > 150 })
+        let hits = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'NTDPreview' AND elementType != 49"))
+        var hit: XCUIElement?
+        for _ in 0..<8 where hit == nil {
+            sleep(2)
+            hit = hits.allElementsBoundByIndex.last(where: { $0.isHittable && $0.frame.minY > 150 })
+        }
         guard let hit else { return false }
         hit.tap()
         sleep(2)

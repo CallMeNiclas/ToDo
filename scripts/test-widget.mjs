@@ -53,6 +53,19 @@ const [steps, ag1] = await H.listHabits(env);
   assert.equal(await tile('Versteckt'), undefined);
   ok('Antippen, Woche, feste Wochentage, ausgeblendet');
 }
+{ // the water widget
+  assert.equal((await w()).water, null);
+  const h = await H.createHabit(env, { name: 'Wasser trinken', kind: 'number', goal: 2.5, unit: 'Liter' });
+  const tap = async (add, key) => (await handleApi(new Request(`https://x/api/habits/${h.id}/log`, { method: 'POST', body: JSON.stringify({ add, key, widget: true }) }), env, '/habits/' + h.id + '/log')).json();
+  assert.deepEqual((await w()).water, { id: h.id, title: 'Wasser', p: 0, done: false, v: 0, value: '0', goal: 'von 2,5 Liter', goal_short: 'von 2,5 l', streak: null, add: [{ n: .25, t: '0,25' }, { n: .33, t: '0,33' }, { n: .5, t: '0,5' }] });
+  const a = (await tap(.25, 'tippeins')).water; assert.deepEqual([a.value, a.p, a.done], ['0,25', .1, false]); assert.deepEqual(a, (await w()).water, 'Antwort auf den Tipp = Daten des Widgets');
+  assert.equal((await tap(.25, 'tippeins')).water.value, '0,25', 'zweimal gesendet');
+  const b = (await tap(2.25, 'tippzwei')).water; assert.deepEqual([b.value, b.p, b.done, b.streak], ['2,5', 1, true, '1 Tag']);
+  assert.deepEqual([(await w()).water_next.value, (await w()).water_next.done, (await w()).water_next.streak], ['0', false, '1 Tag']);
+  await H.deleteHabit(env, h.id); const f = await H.createHabit(env, { name: 'Wasser', kind: 'number', unit: 'Liter' }); await H.logHabit(env, f.id, { value: 1 }); const free = (await w()).water; assert.deepEqual([free.p, free.done, free.goal, free.goal_short], [.5, false, 'Liter', 'l']);
+  await H.deleteHabit(env, f.id); assert.equal((await w()).water, null);
+  ok('Wasser-Widget: Stand, Tipp, Ziel, morgen, ohne Ziel');
+}
 { // tomorrow: the plan runs on over midnight
   const t = async (title, x) => (await T.createTask(env, { title, ...x })).id;
   const ids = [await t('Heute noch', { due_date: '2026-12-24', due_time: '22:30' }), await t('Morgen früh', { due_date: '2026-12-25', due_time: '08:00', duration_min: 30 }), await t('Morgen ohne Zeit', { due_date: '2026-12-25' }), await t('Übermorgen', { due_date: '2026-12-26' })];

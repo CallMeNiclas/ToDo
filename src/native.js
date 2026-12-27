@@ -13,7 +13,7 @@ import { topTasks, TOP_NAME, movedMark, endTime, timeSpan, byWhen, taskTone } fr
 import { minOf } from '../public/js/habits.js';
 import { fmtDuration } from '../public/js/parse.js';
 import { listEvents } from './google.js';
-import { listHabits, widgetHabits, widgetChart } from './habits.js';
+import { listHabits, widgetHabits, widgetChart, widgetWater } from './habits.js';
 import { healthPush } from './health.js';
 
 const BUNDLE = (env) => env.IOS_BUNDLE_ID || 'de.callmeniclas.ntd';
@@ -422,6 +422,7 @@ export async function widgetData(env) {
     // tomorrow, habits_next: the plan runs on over midnight, and the widget is right at 00:00 before iOS lets it load again
     tomorrow: widgetDay(tasks, next, projects, addDays(today, 1)),
     habits: widgetHabits(habits, today, env.TIMEZONE), habits_next: widgetHabits(habits, addDays(today, 1), env.TIMEZONE), habit_chart: widgetChart(habits, today),
+    water: widgetWater(habits, today), water_next: widgetWater(habits, addDays(today, 1)),
   };
 }
 
