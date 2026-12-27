@@ -38,6 +38,7 @@ guard !taps.isEmpty, !widgets.isEmpty else { print("BEWEGUNG nichts zu messen");
 
 struct Frame { var t: Double, left: Int, right: Int, lemon: Int, at: Int, drops: Int }
 var seen: [Tap: [String: [Frame]]] = [:]
+var lab: [Int: [(Double, Int)]] = [:]
 let order = taps.sorted { $0.at < $1.at }
 
 // VIDEO
@@ -58,6 +59,17 @@ Task {
         func rgb(_ x: Double, _ y: Double) -> (Int, Int, Int) { // in points
             let i = min(height - 1, max(0, Int(y * s))) * row + min(width - 1, max(0, Int(x * s))) * 4
             return (Int(base[i + 2]), Int(base[i + 1]), Int(base[i]))
+        }
+        if tap.nr == "2", tap.round == "zwei", let f = widgets.first(where: { $0.round == tap.round && $0.name == "mittel" }) {
+            for i in 0...10 {
+                var top = -1, y = f.y + 4
+                while y < f.y + 150 {
+                    let c = rgb(f.x + 146 + Double(i) * 18, y)
+                    if c.0 > 200 && c.1 < 110 && c.2 > 130 { top = Int((y - f.y) * 10); break }
+                    y += 1 / s
+                }
+                if lab[i]?.last?.1 != top { lab[i, default: []].append((t - tap.at, top)) }
+            }
         }
         for f in widgets where f.round == tap.round {
             let k = f.h / 164, cx = f.name == "klein" ? f.x + f.w - 51 * k : f.x + 66 * k, rim = f.name == "klein" ? f.y + 42 * k : f.y + 38 * k
@@ -89,6 +101,10 @@ Task {
 done.wait()
 // END VIDEO
 
+let names = ["offset+offset", "geometryGroup", "compositingGroup", "transformEffect", "offset+scale", "offset, Deckkraft 0", "offset, Deckkraft 0.02", "verschachtelt", "Kurve offset", "Kurve scale", "nur hoch"]
+for (i, l) in lab.sorted(by: { $0.key < $1.key }) {
+    print("BEWEGUNG LABOR \(i) \(names[i]): " + l.prefix(45).map { String(format: "%.2f=%.1f", $0.0, Double($0.1) / 10) }.joined(separator: " "))
+}
 for tap in order {
     for (name, frames) in (seen[tap] ?? [:]).sorted(by: { $0.key < $1.key }) {
         let first = frames[0], what = "BEWEGUNG \(tap.round) \(tap.nr) \(name)"
@@ -98,7 +114,7 @@ for tap in order {
             guard max(abs(f.left - last.left), abs(f.right - last.right), abs(f.at - last.at)) > 3 || abs(f.lemon - last.lemon) > 12 || abs(f.drops - last.drops) > 3 else { continue }
             last = f
             lines += 1
-            if tap.nr == "2" ? lines <= 40 : lines <= 4 {
+            if tap.nr == "2" ? lines <= 3 : lines <= 0 {
                 print(String(format: "%@ %+.2f  Wasser %.1f/%.1f  Zitrone %d bei %.1f  Tropfen %d", what, f.t - start.t, Double(f.left) / 10, Double(f.right) / 10, f.lemon, Double(f.at) / 10, f.drops))
             }
         }

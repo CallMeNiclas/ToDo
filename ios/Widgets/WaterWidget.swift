@@ -429,8 +429,42 @@ struct WaterWidgetView: View {
             }
             .padding(EdgeInsets(top: 17, leading: 0, bottom: 15, trailing: 16))
         }
+        #if NTD_SAMPLE
+        .overlay { Lab(done: w.done) }
+        #endif
     }
 }
+
+#if NTD_SAMPLE
+/// Which ways to go up and come down again does iOS really play in a widget? One dot each, 40 points up at 0.6 s, down at 0.94 s.
+struct Lab: View {
+    let done: Bool
+    private let up = Animation.easeOut(duration: 0.34).delay(0.6), down = Animation.easeIn(duration: 0.42).delay(0.94)
+    private var dot: some View { Rectangle().fill(Color(red: 1, green: 0, blue: 0.8)).frame(width: 8, height: 8) }
+    private var y: CGFloat { done ? -40 : 0 }
+    private var back: CGFloat { done ? 40 : 0 }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            at(0) { dot.offset(y: y).animation(up, value: done).offset(y: back).animation(down, value: done) }
+            at(1) { dot.offset(y: y).animation(up, value: done).geometryGroup().offset(y: back).animation(down, value: done) }
+            at(2) { dot.offset(y: y).animation(up, value: done).compositingGroup().offset(y: back).animation(down, value: done) }
+            at(3) { dot.transformEffect(.init(translationX: 0, y: y)).animation(up, value: done).transformEffect(.init(translationX: 0, y: back)).animation(down, value: done) }
+            at(4) { dot.offset(y: y).animation(up, value: done).scaleEffect(done ? 0.01 : 1, anchor: UnitPoint(x: 0.5, y: 4)).animation(down, value: done) }
+            at(5) { dot.offset(y: y).animation(up, value: done).opacity(done ? 0 : 1).animation(down, value: done) }
+            at(6) { dot.offset(y: y).animation(up, value: done).opacity(done ? 0.02 : 1).animation(down, value: done) }
+            at(7) { ZStack { dot.offset(y: y).animation(up, value: done) }.frame(width: 8, height: 60).offset(y: back).animation(down, value: done).frame(width: 8, height: 8) }
+            at(8) { dot.offset(y: done ? -10 : 0).animation(.timingCurve(0.3, 5, 0.7, 5, duration: 0.8).delay(0.6), value: done) }
+            at(9) { dot.scaleEffect(done ? 0.9 : 1, anchor: UnitPoint(x: 0.5, y: 13)).animation(.timingCurve(0.3, -4, 0.7, -4, duration: 0.8).delay(0.6), value: done) }
+            at(10) { dot.offset(y: y).animation(up, value: done) } // only up: for comparison
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func at<V: View>(_ i: Int, @ViewBuilder _ v: () -> V) -> some View { v().offset(x: 142 + CGFloat(i) * 18, y: 86) }
+}
+#endif
 
 /// Plain background with a cool light behind the glass.
 struct WaterBackground: View {

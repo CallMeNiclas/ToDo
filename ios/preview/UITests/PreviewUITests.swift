@@ -121,8 +121,8 @@ final class PreviewUITests: XCTestCase {
         try? "1".write(toFile: "/tmp/ntd-film", atomically: true, encoding: .utf8)
         for _ in 0..<60 where !((try? String(contentsOfFile: "/tmp/ntd-rec.log", encoding: .utf8)) ?? "").contains("Recording started") { sleep(1) }
         sleep(3)
-        reachGoal("allein", ["Geschafft"])
         guard addWater("mittel", 1) else { return }
+        reachGoal("eins", ["Geschafft", "Ziel erreicht"])
         reachGoal("zwei", ["Geschafft", "Ziel erreicht"])
     }
 
