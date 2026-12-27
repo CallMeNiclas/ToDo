@@ -170,16 +170,21 @@ final class PreviewUITests: XCTestCase {
     /// Edit mode, menu "Edit", "Add Widget". On a slow Mac the menu may still be opening: tap only when it is there in full, else again.
     private func openGallery() -> Bool {
         let edit = springboard.buttons["Edit"].firstMatch, add = springboard.buttons["Add Widget"].firstMatch, search = springboard.searchFields.firstMatch
-        for round in 1...4 where !search.exists {
-            if !edit.exists { springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2) }
-            guard edit.waitForExistence(timeout: 10) else { print("HOME Runde \(round): kein Bearbeiten"); continue }
+        for round in 1...5 where !search.exists {
+            if round > 1 { // start afresh: back to the first page of the Home Screen, edit mode off
+                print("HOME Runde \(round), zu sehen: \(springboard.buttons.allElementsBoundByIndex.prefix(14).map { "\($0.label) \(short($0.frame))" })")
+                _ = launch(["-page", "wasser"])
+                XCUIDevice.shared.press(.home)
+                sleep(3)
+            }
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.5)
+            guard edit.waitForExistence(timeout: 15) else { print("HOME Runde \(round): kein Bearbeiten"); continue }
             tapWhenOpen(edit)
-            guard add.waitForExistence(timeout: 10) else { print("HOME Runde \(round): kein Menü"); continue }
-            tapWhenOpen(add)
-            if search.waitForExistence(timeout: 20) { break }
-            print("HOME Runde \(round): keine Galerie")
-            XCUIDevice.shared.press(.home)
+            guard add.waitForExistence(timeout: 15) else { print("HOME Runde \(round): kein Menü"); continue }
             sleep(2)
+            tapWhenOpen(add)
+            if search.waitForExistence(timeout: 45) { break }
+            print("HOME Runde \(round): keine Galerie")
         }
         guard search.exists else { return false }
         search.tap()
