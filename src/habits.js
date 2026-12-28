@@ -23,11 +23,11 @@ const fill = (habits, rows) => {
 };
 
 // on its own and not in the batch: right after a deploy the table may be missing for some seconds, the habits must still arrive
-const breakRows = (env) => env.DB.prepare('SELECT kind, from_day, to_day, habits, created_at FROM habit_breaks ORDER BY created_at, rowid').all().then((r) => r.results.map((b) => ({ ...b, night: nightAt(env, b.created_at) })), (e) => { console.error('habit breaks', e); return []; });
+const breakRows = (env) => env.DB.prepare('SELECT kind, from_day, to_day, habits, created_at FROM habit_breaks ORDER BY kind = \'day\', created_at, rowid').all().then((r) => r.results.map((b) => ({ ...b, night: nightAt(env, b.created_at) })), (e) => { console.error('habit breaks', e); return []; });
 const nightAt = (env, iso) => { const n = localNow(env.TIMEZONE, new Date(iso)); return nightOf(n.date, n.time); };
 /** Hands every habit its part of the breaks (src/breaks.js). A goal for sleep counts from the first night after it was entered: the one before is over. */
 const withBreaks = (habits, rows) => {
-  for (const r of rows) { const own = JSON.parse(r.habits); for (const h of habits) { const goal = h.id in own ? own[h.id] : 0; h.breaks.push({ from: goal && h.kind === 'sleep' && r.night > r.from_day ? r.night : r.from_day, to: r.to_day, kind: r.kind, goal }); } }
+  for (const r of rows) { const own = JSON.parse(r.habits); for (const h of habits) { if (r.kind === 'day' && !(h.id in own)) continue; const goal = h.id in own ? own[h.id] : 0; h.breaks.push({ from: goal && h.kind === 'sleep' && r.night > r.from_day ? r.night : r.from_day, to: r.to_day, kind: r.kind, goal }); } }
   return habits;
 };
 

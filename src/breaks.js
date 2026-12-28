@@ -1,8 +1,10 @@
 // „Urlaub & Pause“: for a span of days habits rest or have a goal of their own (rules: breakOn, weekGoal in public/js/habits.js).
 // Each row of habit_breaks is one span. When two overlap the newer one wins, so „Krank“ in the middle of a holiday lies on top and
 // the holiday goes on afterwards. A change to a running break counts from today: the row is cut and a new one follows it.
+// Rows of the kind „day“ are something else: „Heute pausieren“ for a single habit. They lie on top of every span and touch no other habit.
 import { getSetting, InputError, uid } from './tasks.js';
 import { localNow, addDays, zonedToUtc, DATE_RE } from './time.js';
+import { nightOf } from '../public/js/habits.js';
 import { listEvents } from './google.js';
 import { listHabits, parseNumber, refreshRun } from './habits.js';
 import { bedMoved } from './health.js';
@@ -11,7 +13,7 @@ const KINDS = ['holiday', 'sick', 'pause'];
 export const BACK_DAYS = 3; // a break can begin this many days ago, so that a lost streak is not saved weeks later
 const covers = (r, day) => r.from_day <= day && (!r.to_day || day <= r.to_day);
 
-const rowsOf = async (env) => (await env.DB.prepare('SELECT * FROM habit_breaks ORDER BY created_at, rowid').all()).results.map((r) => ({ ...r, habits: JSON.parse(r.habits) }));
+const rowsOf = async (env) => (await env.DB.prepare("SELECT * FROM habit_breaks WHERE kind != 'day' ORDER BY created_at, rowid").all()).results.map((r) => ({ ...r, habits: JSON.parse(r.habits) }));
 /** First day of a break that was cut by a change in between. */
 function sinceOf(rows, row) {
   let from = row.from_day;
@@ -83,6 +85,15 @@ export async function endBreak(env, id, from = 'today') {
   const last = from === 'tomorrow' ? today : addDays(today, -1);
   await (r.from_day > last || r.from_day > today ? env.DB.prepare('DELETE FROM habit_breaks WHERE id = ?').bind(id) : env.DB.prepare('UPDATE habit_breaks SET to_day = ? WHERE id = ?').bind(last, id)).run();
   return changed(env, await listHabits(env, today), r.habits);
+}
+/** „Heute pausieren“: one habit rests today, for sleep it is the night ahead. on = false takes it back. */
+export async function pauseToday(env, id, on) {
+  const now = localNow(env.TIMEZONE), list = await listHabits(env, now.date), h = list.find((x) => x.id === id);
+  if (!h) throw new InputError('Habit nicht gefunden');
+  const day = h.kind === 'sleep' ? nightOf(now.date, now.time) : now.date, key = `day:${id}:${day}`;
+  await (on ? env.DB.prepare("INSERT OR REPLACE INTO habit_breaks (id, kind, from_day, to_day, habits, created_at) VALUES (?, 'day', ?, ?, ?, ?)").bind(key, day, day, JSON.stringify({ [id]: null }), new Date().toISOString())
+    : env.DB.prepare('DELETE FROM habit_breaks WHERE id = ?').bind(key)).run();
+  return changed(env, list, { [id]: null });
 }
 /** Streaks and the bedtime reminder depend on breaks. */
 async function changed(env, list, habits) {

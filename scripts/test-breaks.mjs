@@ -146,6 +146,35 @@ const sleep = (await H.createHabit(env, { name: 'Schlaf', kind: 'sleep', goal: 4
   ok('Claude-Tool manage_break');
 }
 {
+  // „Heute pausieren“: one habit, one day, on top of whatever else runs
+  at('2027-01-12T09:00:00Z'); db.exec('DELETE FROM habit_breaks');
+  for (const d of ['10', '11']) { await H.logHabit(env, 'steps', { day: `2027-01-${d}`, value: 8100 }); await H.logHabit(env, 'ag1', { day: `2027-01-${d}`, value: 1 }); }
+  const run = (await st('steps', '2027-01-11')).streak;
+  let r = await B.pauseToday(env, 'steps', true), l = r.habits.find((h) => h.id === 'steps');
+  eq([r.breaks, R.breakOn(l, '2027-01-12').kind, R.habitState(l, '2027-01-12').rest, R.habitState(l, '2027-01-13').rest], [[], 'day', true, false], 'keine Karte „Urlaub & Pause“, morgen wieder normal');
+  eq((await st('ag1', '2027-01-12')).rest, false); eq(await cron('2027-01-12T16:01:00Z'), [], 'keine Erinnerung');
+  eq(H.widgetHabits(await H.listHabits(env), '2027-01-12', env.TIMEZONE).map((x) => x.name), ['AG1', 'Gehirndump', 'Schlaf']);
+  await B.pauseToday(env, 'steps', true); eq(rows(), [['day', '2027-01-12', '2027-01-12']], 'zweimal getippt ist einmal pausiert');
+  at('2027-01-13T09:00:00Z'); await H.logHabit(env, 'steps', { value: 8100 }); eq((await st('steps', '2027-01-13')).streak, run + 1, 'die Serie läuft über den Pausentag weiter');
+  ok('Heute pausieren: Serie, Erinnerung und Widget');
+
+  // during a holiday the others keep their holiday rule, also when the holiday is entered later
+  r = await B.saveBreak(env, { kind: 'holiday', to: '2027-01-17', habits: { steps: 6000, ag1: null } }); const id = r.breaks[0].id;
+  r = await B.pauseToday(env, 'steps', true); eq(span(r.breaks), [['holiday', '2027-01-13', '2027-01-17']]); eq(r.breaks[0].habits, { steps: 6000, ag1: null });
+  at('2027-01-14T09:00:00Z'); r = await B.pauseToday(env, 'steps', true); eq([(await st('steps', '2027-01-14')).rest, (await st('ag1', '2027-01-14')).rest, (await st('steps', '2027-01-15')).goal], [true, true, 6000]);
+  await B.saveBreak(env, { id, to: '2027-01-16' }); await B.saveBreak(env, { kind: 'pause', to: '2027-01-14', habits: { ag1: null } }); eq((await st('steps', '2027-01-14')).rest, true, 'eine neuere Pause ändert daran nichts');
+  r = await B.pauseToday(env, 'steps', false); eq((await st('steps', '2027-01-14')).rest, false); eq(rows().filter((x) => x[0] === 'day').map((x) => x[1]), ['2027-01-12', '2027-01-13'], 'nur der heutige Tag wird zurückgenommen');
+  await B.pauseToday(env, 'steps', false); await fails(B.pauseToday(env, 'weg', true), /nicht gefunden/);
+  ok('Heute pausieren im Urlaub, und zurück');
+
+  // weekly: the day's share of the goal goes; sleep: the night ahead, not the last one
+  db.exec('DELETE FROM habit_breaks'); at('2027-01-14T09:00:00Z');
+  eq((await st(dump, '2027-01-14')).goal, 5); await B.pauseToday(env, dump, true); let w = await st(dump, '2027-01-14'); eq([w.goal, w.rest, (await st(dump, '2027-01-15')).rest], [4, true, false]);
+  await B.pauseToday(env, sleep, true); eq([(await st(sleep, '2027-01-14')).pause, R.breakOn(await get(sleep), '2027-01-14'), R.breakOn(await get(sleep), '2027-01-15').kind], [false, null, 'day']);
+  at('2027-01-14T23:30:00Z'); await B.pauseToday(env, sleep, false); eq(R.breakOn(await get(sleep), '2027-01-15'), null, 'nach Mitternacht ist es dieselbe Nacht');
+  ok('Heute pausieren: Wochenziel und Schlaf');
+}
+{
   db.exec('DROP TABLE habit_breaks'); const e = console.error; console.error = () => {};
   assert.ok((await H.listHabits(env)).length === 4, 'ohne Tabelle kommen die Habits trotzdem'); console.error = e;
   ok('Direkt nach einem Update');

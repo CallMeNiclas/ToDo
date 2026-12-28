@@ -11,7 +11,7 @@ import { getStats, getWrapped } from './stats.js';
 import { taskHistory } from './history.js';
 import { getPins, taskChanged, widgetsStale } from './native.js';
 import * as H from './habits.js';
-import { listBreaks, saveBreak, endBreak, suggestBreak } from './breaks.js';
+import { listBreaks, saveBreak, endBreak, pauseToday, suggestBreak } from './breaks.js';
 import { applySleep, healthView } from './health.js';
 import * as N from './notes.js';
 
@@ -86,6 +86,7 @@ export async function handleApi(request, env) {
     if (path === '/habits/suggestion' && method === 'DELETE') return json(await H.dismissSuggestion(env, url.searchParams.get('key')));
     if (path === '/habits/breaks' && method === 'POST') return json(await hab(saveBreak(env, body)));
     if ((r = m(/^\/habits\/breaks\/([\w-]+)$/)) && method === 'DELETE') return json(await hab(endBreak(env, r[1], url.searchParams.get('from'))));
+    if ((r = m(/^\/habits\/([\w-]+)\/pause$/)) && method === 'POST') return json(await hab(pauseToday(env, r[1], body.on !== false)));
     if ((r = m(/^\/habits\/([\w-]+)$/))) {
       if (method === 'PATCH') return json(await hab(H.updateHabit(env, r[1], body)));
       if (method === 'DELETE') return json(await hab(H.deleteHabit(env, r[1])));

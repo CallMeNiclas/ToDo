@@ -1143,12 +1143,12 @@ button.hc-tick::after { content: ''; position: absolute; inset: -5px; }
 .b7.ln i { position: absolute; left: 50%; width: 10px; height: 10px; margin: 0 0 -5px -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
 .b7.ln em { position: absolute; left: 50%; margin: 0; transform: translateX(-50%); }
 /* sleep: nights as floating bars, tonight's bedtime as the dashed line */
-.b7.nt { height: calc(var(--h) + 40px); margin-top: 18px; padding-right: 42px; }
-.b7.nt .goal { right: 38px; }
-.b7.nt i { position: absolute; width: min(28px, 66%); border-radius: 8px; }
-.b7.nt span { height: 40px; }
-.b7.nt span em { display: block; margin: 3px 0 0; font-weight: 600; }
-.b7.nt .goal span { height: auto; }
+.b7.slp { height: calc(var(--h) + 40px); margin-top: 18px; padding-right: 42px; }
+.b7.slp .goal { right: 38px; }
+.b7.slp i { position: absolute; width: min(28px, 66%); border-radius: 8px; }
+.b7.slp span { height: 40px; }
+.b7.slp span em { display: block; margin: 3px 0 0; font-weight: 600; }
+.b7.slp .goal span { height: auto; }
 .hc-big .hc-src { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px 6px 8px; border-radius: 999px; background: color-mix(in srgb, var(--muted) 16%, transparent); font-size: 13.5px; font-weight: 600; }
 .hc-src .art { width: 16px; height: 16px; }
 .hc-note .hc-hs { display: inline-flex; align-items: center; gap: 5px; }
@@ -1219,6 +1219,13 @@ button.hc-tick::after { content: ''; position: absolute; inset: -5px; }
 .pz-g input { width: 96px; }
 .pz-g :is(input, select):focus { box-shadow: 0 0 0 2px var(--blue); }
 .pz-r .ts-hint { margin-top: 7px; }
+.he-pz { display: flex; align-items: center; gap: 12px; width: calc(100% - 24px); padding: 11px 14px 11px 17px; border: 0; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.he-pz .art, .hl-pz .art { flex: none; width: 26px; height: 26px; }
+.he-pz b { display: block; font-size: 16px; font-weight: 600; }
+.he-pz small { display: block; font-size: 13.5px; line-height: 1.35; color: var(--muted); }
+.hl-pz { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; margin-top: 8px; padding: 12px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 15.5px; font-weight: 600; cursor: pointer; }
+.hl-pz .art { width: 20px; height: 20px; }
+:is(.he-pz, .hl-pz):active { opacity: .6; }
 .pz-n { padding: 2px 18px 6px; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
 .he-u { align-items: center; margin-top: 8px; }
 .he-u small { margin-right: 4px; font-size: 14px; color: var(--muted); }
