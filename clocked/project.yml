@@ -1,4 +1,4 @@
-# Clocked – Arbeitszeit-App (SwiftUI) mit Live-Aktivität.
+# Clocked – Arbeitszeit-App (SwiftUI) mit Widgets und Live-Aktivität.
 # Das Xcode-Projekt wird nicht eingecheckt, sondern von XcodeGen erzeugt (siehe .github/workflows/clocked.yml).
 name: Clocked
 options:
@@ -22,12 +22,20 @@ targets:
   Clocked:
     type: application
     platform: iOS
-    sources: [App, Core, Shared, Fonts/Archivo.ttf]
+    sources:
+      - path: App
+        excludes: ["*.entitlements"]
+      - path: Core
+      - path: Shared
+      - path: Widgets/Faces.swift # für die Übersicht im Simulator
+      - path: Widgets/Assets.xcassets
+      - path: Fonts/Archivo.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.callmeniclas.clocked
         PRODUCT_NAME: Clocked
         INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Clocked.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: ClockedWidgets
@@ -35,12 +43,18 @@ targets:
   ClockedWidgets:
     type: app-extension
     platform: iOS
-    sources: [Widgets, Shared, Fonts/Archivo.ttf]
+    sources:
+      - path: Widgets
+        excludes: ["*.entitlements"]
+      - path: Core
+      - path: Shared
+      - path: Fonts/Archivo.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.callmeniclas.clocked.widgets
         PRODUCT_NAME: ClockedWidgets
         INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
         SKIP_INSTALL: YES
   ClockedUITests:
     type: bundle.ui-testing

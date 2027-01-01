@@ -61,26 +61,39 @@ extension AppData {
         case .work:
             let b = day.blocks.sorted { $0.start < $1.start }
             s.gross = b.reduce(0) { $0 + $1.seconds(at: now) }
-            s.pause = Rules.pause(gross: s.gross, gaps: gaps(b, at: now), away: day.away, manual: day.manualBreak, weekend: Cal.isWeekend(day.key))
+            s.pause = Rules.pause(gross: s.gross, gaps: gaps(day, at: now), away: day.away, manual: day.manualBreak, weekend: Cal.isWeekend(day.key))
             s.net = s.gross - s.pause
         }
         return s
     }
 
-    private func gaps(_ b: [Block], at now: Date) -> Int {
-        zip(b, b.dropFirst()).reduce(0) { $0 + max(0, Int($1.1.start.timeIntervalSince($1.0.end ?? now))) }
+    /// Zeit zwischen den Blöcken eines Tages
+    func gaps(_ day: Day, at now: Date) -> Int {
+        let b = day.blocks.sorted { $0.start < $1.start }
+        return zip(b, b.dropFirst()).reduce(0) { $0 + max(0, Int($1.1.start.timeIntervalSince($1.0.end ?? now))) }
     }
 
     /// Wann ist das Soll geschafft? nil = heute kein Soll oder nichts läuft.
     func doneAt(_ day: Day, at now: Date) -> Date? {
         let goal = target(day.key)
-        guard goal > 0, day.kind == .work, let open = day.blocks.firstIndex(where: { $0.end == nil }) else { return nil }
+        return goal > 0 ? reach(goal, day, at: now) : nil
+    }
+
+    /// Wann kommt der laufende Tag auf so viel Arbeitszeit, Pausen eingerechnet? Auf die Minute genau.
+    func reach(_ goal: Int, _ day: Day, at now: Date) -> Date? {
+        guard day.kind == .work, let open = day.blocks.firstIndex(where: { $0.end == nil }) else { return nil }
         // Die Arbeitszeit wächst mit der Endzeit nie rückwärts, darum reicht Halbieren.
         var d = day, lo = 0, hi = 24 * 60
         func net(_ m: Int) -> Int { d.blocks[open].end = d.blocks[open].start.addingTimeInterval(Double(m) * 60); return sum(d, at: now).net }
         guard net(hi) >= goal else { return nil }
         while lo < hi { let mid = (lo + hi) / 2; if net(mid) >= goal { hi = mid } else { lo = mid + 1 } }
         return day.blocks[open].start.addingTimeInterval(Double(lo) * 60)
+    }
+
+    /// Wann ist das Wochensoll geschafft? Zählt wie die Wochenansicht: alle sieben Tage, Urlaub und Krank gutgeschrieben.
+    func weekDoneAt(_ day: Day, at now: Date) -> Date? {
+        let t = total(Cal.weekDays(day.key), at: now), goal = t.target - (t.net - sum(day.key, at: now).net)
+        return day.key >= settings.start && t.target > 0 && goal > 0 ? reach(goal, day, at: now) : nil
     }
 
     /// Was ein Tag zum Stand beiträgt. Vor dem Start und in der Zukunft nichts, heute erst dann Minus, wenn ausgestempelt ist.

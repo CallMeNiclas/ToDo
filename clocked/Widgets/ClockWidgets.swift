@@ -4,75 +4,112 @@ import WidgetKit
 
 @main
 struct ClockWidgets: WidgetBundle {
-    var body: some Widget { ClockLive() }
+    var body: some Widget {
+        RestWidget()
+        AccountWidget()
+        RingWidget()
+        WeekWidget()
+        StampWidget()
+        ClockLive()
+    }
 }
 
-/// Stunden und Minuten, die von selbst weiterlaufen: bis Feierabend rückwärts (Pause steckt schon drin), danach die Überstunden vorwärts.
-/// Umgeschaltet wird ohne die App: `staleDate` liegt auf dem Feierabend, dann zeichnet iOS neu.
-struct Running: View {
-    let state: ClockAttributes.ContentState
-    let past: Bool
+// MARK: - Widgets
 
+struct Source: TimelineProvider {
+    func placeholder(in c: Context) -> Moment { Source.sample() }
+    func getSnapshot(in c: Context, completion: @escaping (Moment) -> Void) { completion(c.isPreview ? Source.sample() : Source.line(Shelf.read(), from: .now)[0]) }
+    func getTimeline(in c: Context, completion: @escaping (Timeline<Moment>) -> Void) { completion(Timeline(entries: Source.line(Shelf.read(), from: .now), policy: .atEnd)) }
+
+    /// Die Zahlen rechnet das Widget selbst weiter, die App muss dafür nicht laufen.
+    static func line(_ x: Excerpt?, from now: Date) -> [Moment] {
+        guard let d = x?.data else { return [Moment(nil, clock: nil, at: now)] }
+        let first = d.clock(at: now), done = first?.done.flatMap { $0 > now ? $0 : nil }, second = done.flatMap { d.clock(at: $0) }
+        return d.ticks(from: now).map { t in Moment(x, clock: done.map { t >= $0 } == true ? second : first, at: t) }
+    }
+
+    /// Erfundene Zahlen für die Auswahl der Widgets
+    static func sample() -> Moment {
+        var d = AppData()
+        let now = Date(), fri = "2026-11-13"
+        for (i, h) in [8.6, 9.5, 8.2, 9.3].enumerated() {
+            let k = Cal.add(i - 4, to: fri), a = Cal.date(k).addingTimeInterval(8 * 3600)
+            d.days[k] = Day(key: k, blocks: [Block(start: a, end: a.addingTimeInterval(h * 3600), tag: Tag.office)])
+        }
+        d.days[fri] = Day(key: fri, blocks: [Block(start: Cal.minute(now).addingTimeInterval(-6 * 3600), tag: Tag.office)])
+        d.settings.ready = true
+        d.settings.start = Cal.key(now)
+        d.settings.carry = -(14 * 3600 + 900)
+        return Moment(Excerpt(data: d, since: "2027-01-01", carry: -20 * 3600), clock: d.clock(at: now), at: now)
+    }
+}
+
+private func widget<V: View>(_ kind: String, _ name: String, _ text: String, _ families: [WidgetFamily], @ViewBuilder _ view: @escaping (Moment) -> V) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: Source()) { m in view(m).widgetURL(URL(string: "clocked://heute")) }
+        .configurationDisplayName(name).description(text).supportedFamilies(families).contentMarginsDisabled()
+}
+
+struct RestWidget: Widget {
+    var body: some WidgetConfiguration { widget("rest", "Restzeit", "Wie lange du heute noch arbeiten musst, Pausen eingerechnet.", [.systemSmall, .accessoryCircular, .accessoryRectangular]) { RestRoot(m: $0) } }
+}
+private struct RestRoot: View {
+    @Environment(\.widgetFamily) private var family
+    let m: Moment
     var body: some View {
-        if let done = state.done, !past {
-            Text(.currentDate, format: .timer(countingDownIn: min(state.start, done)..<done, showsHours: true, maxFieldCount: 2, maxPrecision: .seconds(60)))
-        } else {
-            let from = state.done ?? state.start
-            Text("+") + Text(.currentDate, format: .timer(countingUpIn: from..<from.addingTimeInterval(24 * 3600), showsHours: true, maxFieldCount: 2, maxPrecision: .seconds(60)))
+        switch family {
+        case .accessoryCircular: RestRound(m: m).containerBackground(.clear, for: .widget)
+        case .accessoryRectangular: RestWide(m: m).containerBackground(.clear, for: .widget)
+        default: RestFace(m: m).containerBackground(m.back, for: .widget)
         }
     }
 }
 
-/// App-Icon; auf farbiger Fläche mit weißem Rand
-struct AppMark: View {
-    let size: CGFloat
-    var edge = false
+struct AccountWidget: Widget {
+    var body: some WidgetConfiguration { widget("konto", "Stundenkonto", "Dein Stand und was seit dem Start dazugekommen ist.", [.systemSmall, .accessoryCircular]) { AccountRoot(m: $0) } }
+}
+private struct AccountRoot: View {
+    @Environment(\.widgetFamily) private var family
+    let m: Moment
     var body: some View {
-        let r = RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)
-        Image(size > 30 ? "Mark" : "MarkSmall").resizable().frame(width: size, height: size).clipShape(r)
-            .overlay { if edge { r.inset(by: -1).stroke(.white, lineWidth: 2) } }.accessibilityHidden(true)
+        if family == .accessoryCircular { AccountRound(m: m).containerBackground(.clear, for: .widget) } else { AccountFace(m: m).containerBackground(Look.card, for: .widget) }
     }
 }
 
-/// Fortschritt bis Feierabend, läuft von selbst
-struct Way: View {
-    let state: ClockAttributes.ContentState
-    let past: Bool
-    let tint: Color
-
-    var body: some View {
-        if let done = state.done, !past {
-            ProgressView(timerInterval: state.start...max(done, state.start.addingTimeInterval(1)), countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
-                .progressViewStyle(.linear).tint(tint).scaleEffect(y: 2, anchor: .center).frame(height: 8)
-        } else { Capsule().fill(tint).frame(height: 8) }
-    }
+struct RingWidget: Widget {
+    var body: some WidgetConfiguration { widget("ring", "Ring", "Der Tag als Ring, voll ist Feierabend.", [.systemSmall]) { RingFace(m: $0).containerBackground(Look.card, for: .widget) } }
 }
+
+struct WeekWidget: Widget {
+    var body: some WidgetConfiguration { widget("woche", "Heute und Woche", "Restzeit, Wochentage und Stundenkonto.", [.systemMedium]) { WeekFace(m: $0).containerBackground(Look.card, for: .widget) } }
+}
+
+struct StampWidget: Widget {
+    var body: some WidgetConfiguration { widget("stempeln", "Einstempeln", "Mit einem Tipp ein- und ausstempeln, ohne die App zu öffnen.", [.systemMedium]) { StampFace(m: $0).containerBackground(Look.card, for: .widget) } }
+}
+
+// MARK: - Live-Aktivität und Dynamic Island
 
 struct LockScreen: View {
     let state: ClockAttributes.ContentState
-    let past: Bool
-    private var gold: Bool { past || state.done == nil }
+    let now: Date
 
     var body: some View {
-        let ink: Color = gold ? Look.overInk : .white, flood = Look.shade(state.color).flood
+        let c = state.clock, gold = c.past(at: now), ink: Color = gold ? Look.overInk : .white, flood = Look.shade(state.color).flood
         VStack(spacing: 11) {
             HStack(spacing: 13) {
                 AppMark(size: 48, edge: !gold)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(gold ? "Überstunden" : "Noch").font(.arc(15, 620))
-                    Running(state: state, past: past).font(.arc(48, 650)).tracking(-1.8).lineLimit(1).minimumScaleFactor(0.6)
+                    Running(clock: c, now: now).font(.arc(48, 650)).tracking(-1.8).lineLimit(1).minimumScaleFactor(0.6)
                 }
                 Spacer(minLength: 8)
-                Button(intent: ClockOutIntent()) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(gold ? Look.over : flood).frame(width: 17, height: 17).frame(width: 52, height: 52).background(ink, in: Circle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Ausstempeln")
+                StopButton(size: 52, back: ink, mark: gold ? Look.over : flood)
             }
-            Way(state: state, past: past, tint: ink)
+            Way(clock: c, now: now, tint: ink)
             HStack {
-                Text("\(state.tag) seit \(Fmt.clock(state.start))")
+                Text("\(state.tag) seit \(Fmt.clock(c.start))")
                 Spacer(minLength: 8)
-                Text(state.done.map { (past ? "Soll geschafft um " : "Feierabend ") + Fmt.clock($0) } ?? "zählt komplett")
+                Text(c.done.map { (gold ? "Soll geschafft um " : "Feierabend ") + Fmt.clock($0) } ?? "zählt komplett")
             }
             .font(.arc(14, 590)).lineLimit(1)
         }
@@ -81,52 +118,56 @@ struct LockScreen: View {
     }
 }
 
+struct StopButton: View {
+    let size: CGFloat
+    let back: Color, mark: Color
+    var body: some View {
+        Button(intent: ClockOutIntent()) {
+            RoundedRectangle(cornerRadius: size * 0.08, style: .continuous).fill(mark).frame(width: size * 0.33, height: size * 0.33).frame(width: size, height: size).background(back, in: Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Ausstempeln")
+    }
+}
+
 struct ClockLive: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClockAttributes.self) { c in
-            LockScreen(state: c.state, past: isPast(c))
-                .activityBackgroundTint(isPast(c) || c.state.done == nil ? Color(hex: 0xFFC93C) : Look.shade(c.state.color).flood)
-                .activitySystemActionForegroundColor(isPast(c) || c.state.done == nil ? Look.overInk : .white)
+            let now = shown(c), gold = c.state.clock.past(at: now)
+            LockScreen(state: c.state, now: now)
+                .activityBackgroundTint(gold ? Color(hex: 0xFFC93C) : Look.shade(c.state.color).flood)
+                .activitySystemActionForegroundColor(gold ? Look.overInk : .white)
         } dynamicIsland: { c in
-            let past = isPast(c), gold = past || c.state.done == nil, soft = Color.white.opacity(0.7), bright: Color = gold ? Look.over : .white
+            let now = shown(c), clock = c.state.clock, gold = clock.past(at: now), soft = Color.white.opacity(0.7)
+            let bright: Color = gold ? Color(hex: 0xFFC93C) : .white, bar = Color(hex: 0x3BA0F2), tint = c.state.color == 0 ? bar : Look.shade(c.state.color).bar
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 11) {
-                        AppMark(size: 46)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(gold ? "Überstunden" : "Noch").font(.arc(14, 580)).foregroundStyle(soft)
-                            Running(state: c.state, past: past).font(.arc(36, 650)).tracking(-1.2).foregroundStyle(bright).lineLimit(1).minimumScaleFactor(0.6)
-                        }
+                    ZStack { WayRing(clock: clock, now: now, tint: tint); AppMark(size: 44) }.frame(width: 84, height: 84).padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(gold ? "Überstunden" : "Noch zu arbeiten").font(.arc(14, 580)).foregroundStyle(soft)
+                        Running(clock: clock, now: now).font(.arc(40, 650)).tracking(-1.4).foregroundStyle(bright).minimumScaleFactor(0.6)
+                        Text(clock.done.map { (gold ? "seit " : "bis ") + Fmt.clock($0) } ?? "\(c.state.tag), zählt komplett").font(.arc(14, 580)).foregroundStyle(soft)
                     }
-                    .fixedSize().padding(.leading, 4)
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(c.state.done == nil ? "\(c.state.tag) seit" : past ? "Soll um" : "Feierabend").font(.arc(14, 580)).foregroundStyle(soft)
-                        Text(Fmt.clock(c.state.done ?? c.state.start)).font(.arc(26, 650)).tracking(-0.8)
-                    }
-                    .fixedSize().padding(.trailing, 4)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 12) {
-                        Way(state: c.state, past: past, tint: gold ? Look.over : Look.shade(c.state.color).bar)
-                        Button(intent: ClockOutIntent()) {
-                            Text("Ausstempeln").font(.arc(15, 680)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 40).background(Look.shade(c.state.color).flood, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 4).padding(.top, 4)
+                    StopButton(size: 54, back: gold ? bright : Look.shade(c.state.color).flood, mark: gold ? Look.overInk : .white).frame(maxHeight: .infinity).padding(.trailing, 4)
                 }
             } compactLeading: {
-                AppMark(size: 24)
+                WayRing(clock: clock, now: now, tint: tint).frame(width: 24, height: 24)
             } compactTrailing: {
-                Running(state: c.state, past: past).font(.arc(16, 660)).foregroundStyle(bright).multilineTextAlignment(.trailing).lineLimit(1).fixedSize()
+                Group {
+                    if let done = clock.done, !gold { Text(Fmt.clock(done)) } else { Running(clock: clock, now: now).multilineTextAlignment(.trailing) }
+                }
+                .font(.arc(16, 660)).foregroundStyle(bright).lineLimit(1).fixedSize()
             } minimal: {
-                AppMark(size: 24)
+                WayRing(clock: clock, now: now, tint: tint).frame(width: 24, height: 24)
             }
             .widgetURL(URL(string: "clocked://heute"))
         }
     }
 
-    private func isPast(_ c: ActivityViewContext<ClockAttributes>) -> Bool { c.state.done.map { c.isStale || $0 <= .now } ?? false }
+    /// iOS zeichnet zum Umschaltpunkt neu, manchmal einen Moment zu früh: dann gilt schon der Zustand danach.
+    private func shown(_ c: ActivityViewContext<ClockAttributes>) -> Date { c.isStale ? max(.now, c.state.clock.turn ?? .now) : .now }
 }

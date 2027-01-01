@@ -150,12 +150,11 @@ private struct WeekTile: View {
 
     var body: some View {
         let now = store.now, keys = Cal.weekDays(store.current), t = store.data.total(keys, at: now)
-        let sums = keys.map { store.data.sum($0, at: now) }, top = CGFloat(max(store.settings.perDay, sums.map(\.net).max() ?? 1))
         VStack(spacing: 14) {
             HStack(alignment: .center) {
                 Button { nav.tab = 3 } label: { AccountSum().contentShape(Rectangle()) }
                 Spacer(minLength: 12)
-                Button { nav.week = store.current; nav.tab = 1 } label: { bars(keys, sums, top).contentShape(Rectangle()) }
+                Button { nav.week = store.current; nav.tab = 1 } label: { WeekBars(data: store.data, now: now, current: store.current).contentShape(Rectangle()) }
                     .accessibilityElement(children: .ignore).accessibilityLabel("Diese Woche").accessibilityAddTraits(.isButton)
             }
             AccountBar()
@@ -169,27 +168,5 @@ private struct WeekTile: View {
         }
         .buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 16)
         .background(Look.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-    }
-
-    private func bars(_ keys: [String], _ sums: [Sum], _ top: CGFloat) -> some View {
-        HStack(alignment: .bottom, spacing: 7) {
-            ForEach(Array(keys.enumerated()), id: \.1) { i, k in
-                let s = sums[i], h = CGFloat(s.net) / top * 66, over = s.credited ? 0 : CGFloat(max(0, s.diff)) / top * 66
-                VStack(spacing: 6) {
-                    ZStack(alignment: .bottom) {
-                        if s.target == 0 { Hatch().stroke(Look.stripe, lineWidth: 2) } else { Look.card2 }
-                        VStack(spacing: 0) { Look.over.frame(height: over); fill(k, s).frame(height: max(0, h - over)) }
-                    }
-                    .frame(width: 18, height: 66).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Text(Names.short[i]).font(.arc(13, 600)).fixedSize().foregroundStyle(k == store.current ? Look.tx : Look.mut)
-                }
-            }
-        }
-        .fixedSize()
-    }
-
-    private func fill(_ key: String, _ s: Sum) -> Color {
-        guard let d = store.data.days[key] else { return .clear }
-        return d.kind == .work ? Look.shade(store.tag(d.mainTag(at: store.now)).color).bar : d.kind.ink.opacity(0.5)
     }
 }

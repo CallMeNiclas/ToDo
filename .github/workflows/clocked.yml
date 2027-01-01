@@ -127,7 +127,8 @@ jobs:
       matrix: # gleichzeitig statt nacheinander
         include:
           - { name: Seiten, tests: '-only-testing:ClockedUITests/ClockedUITests/test1Seiten' }
-          - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten' }
+          - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten -skip-testing:ClockedUITests/ClockedUITests/test5Live -skip-testing:ClockedUITests/ClockedUITests/test8Widgets' }
+          - { name: Live und Widgets, tests: '-only-testing:ClockedUITests/ClockedUITests/test5Live -only-testing:ClockedUITests/ClockedUITests/test8Widgets' }
     name: Prüfen (${{ matrix.name }})
     runs-on: macos-26
     timeout-minutes: 60
@@ -142,10 +143,11 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           bash ios/ci/xcodegen.sh clocked
           cd clocked
+          # Mit lokaler Signatur: nur so gelten die Berechtigungen, und die Widgets kommen an den gemeinsamen Schlüsselbund.
           DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; a=[(x['name'],x['udid']) for k in sorted(d) if 'iOS-26' in k for x in d[k]]; print(next(u for n in ('iPhone 17 Pro Max','iPhone 16 Pro Max','iPhone 17 Pro') for m,u in reversed(a) if m==n))")
           echo "DEV=$DEV" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEV" || true
-          xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee build.log \
+          xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build.log \
             | grep -E "error:|warning: .*(nearly matches|never used)|BUILD (SUCCEEDED|FAILED)" | sort -u || true
           grep -q "TEST BUILD SUCCEEDED" build.log
 

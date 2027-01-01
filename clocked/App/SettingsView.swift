@@ -184,7 +184,9 @@ struct SettingsView: View {
     @EnvironmentObject private var geo: Geo
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var open
+    @Environment(\.scenePhase) private var phase
     @State private var editing: Tag?
+    @State private var denied = false
 
     var body: some View {
         ScrollView {
@@ -203,6 +205,24 @@ struct SettingsView: View {
                     toggle("Beim Verlassen ausstempeln", "Zählt ab dem Moment, in dem du gehst", \.autoOut)
                     Look.line.frame(height: 1)
                     toggle("Kurz weg zählt als Pause", "Bis 45 Min. läuft der Tag einfach weiter", \.shortAway)
+                }
+                Card(title: "Mitteilungen") {
+                    if denied {
+                        Button { open(URL(string: UIApplication.openNotificationSettingsURLString)!) } label: { Text("Auf dem iPhone ausgeschaltet. Hier einschalten").underline().font(.arc(15, 620)).foregroundStyle(Look.holiday).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }.buttonStyle(.plain)
+                    }
+                    toggle("Noch nicht eingestempelt", "Mo bis Fr, nicht an freien Tagen", \.remind, ask: true)
+                    if store.settings.remind {
+                        HStack {
+                            Text("Uhrzeit").font(.arc(17, 620))
+                            Spacer()
+                            DatePicker("Uhrzeit der Erinnerung", selection: remindTime, displayedComponents: .hourAndMinute).labelsHidden()
+                        }
+                        .padding(.bottom, 13)
+                    }
+                    Look.line.frame(height: 1)
+                    toggle("Tagessoll geschafft", "Pausen sind eingerechnet", \.tellDay, ask: true)
+                    Look.line.frame(height: 1)
+                    toggle("Wochensoll geschafft", "Alle Tage der Woche zusammen", \.tellWeek, ask: true)
                 }
                 Card(title: "Vertrag") {
                     ContractRow()
@@ -228,6 +248,12 @@ struct SettingsView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Look.bg).foregroundStyle(Look.tx)
         .sheet(item: $editing) { TagEditor(tag: $0).presentationDetents([.height(340)]) }
+        .task(id: phase) { denied = await Notify.denied() }
+    }
+
+    private var remindTime: Binding<Date> {
+        Binding(get: { Cal.iso.date(bySettingHour: store.settings.remindAt / 60, minute: store.settings.remindAt % 60, second: 0, of: store.now) ?? store.now },
+                set: { d in let c = Cal.iso.dateComponents([.hour, .minute], from: d); store.change { $0.settings.remindAt = (c.hour ?? 9) * 60 + (c.minute ?? 30) } })
     }
 
     private var freeColor: Int { let used = Set(store.settings.tags.map(\.color)); return Look.shades.indices.first { !used.contains($0) } ?? 0 }
@@ -242,8 +268,8 @@ struct SettingsView: View {
         .padding(18).background(Look.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
-    private func toggle(_ title: String, _ sub: String, _ path: WritableKeyPath<Settings, Bool>) -> some View {
-        Toggle(isOn: Binding(get: { store.settings[keyPath: path] }, set: { v in store.change { $0.settings[keyPath: path] = v }; if !store.demo { geo.refresh() } })) {
+    private func toggle(_ title: String, _ sub: String, _ path: WritableKeyPath<Settings, Bool>, ask: Bool = false) -> some View {
+        Toggle(isOn: Binding(get: { store.settings[keyPath: path] }, set: { v in store.change { $0.settings[keyPath: path] = v }; if ask { if v { Task { await Notify.ask(); denied = await Notify.denied() } } } else if !store.demo { geo.refresh() } })) {
             VStack(alignment: .leading, spacing: 1) { Text(title).font(.arc(17, 620)); Text(sub).font(.arc(14, 520)).foregroundStyle(Look.mut) }
         }
         .tint(Look.blue).padding(.vertical, 13)
@@ -315,7 +341,7 @@ struct WelcomeView: View {
                 Card(title: "Dein Vertrag") { ContractRow() }
                 Card(title: "Stundenkonto") { CarryRow() }
                 PlaceCard()
-                Button { store.change { $0.settings.ready = true } } label: {
+                Button { store.change { $0.settings.ready = true }; Task { await Notify.ask() } } label: {
                     Text(store.settings.place.isSet ? "Los geht’s" : "Ohne Adresse starten").font(.arc(19, 700)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 62).background(Look.shade(0).flood, in: Capsule())
                 }
                 .buttonStyle(.plain).padding(.top, 10)

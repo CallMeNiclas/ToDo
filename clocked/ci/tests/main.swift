@@ -154,6 +154,83 @@ check("Woche vor dem Start ist leer", k.total(Cal.weekDays("2026-12-23"), at: la
 let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"contract":2100,"ready":true}"#.utf8))
 check("Alte Datei ohne neue Felder", [old.contract, old.carry, old.tags.count], [2100, 0, 3])
 
+// Mitteilungen (erfundene Werte, Soll 8 Std. am Tag)
+func times(_ l: [Planned]) -> [String] { l.map { p in let c = Cal.iso.dateComponents([.hour, .minute], from: p.at); return "\(p.kind.rawValue) \(p.key) \(c.hour!):\(c.minute! < 10 ? "0" : "")\(c.minute!)" } }
+var p = AppData()
+check("Erinnerung überspringt Neujahr und Wochenende", times(p.reminders(at: at("2027-01-01", "08:00"))).prefix(6), ["remind 2027-01-04 9:30", "remind 2027-01-05 9:30", "remind 2027-01-06 9:30", "remind 2027-01-07 9:30", "remind 2027-01-08 9:30", "remind 2027-01-11 9:30"])
+check("Vor dem Starttag keine Erinnerung", times(p.reminders(at: at("2026-12-28", "08:00"))).first, "remind 2027-01-04 9:30")
+check("Um 9:29 noch, um 9:30 nicht mehr", [times(p.reminders(at: at(mo27, "09:29"))).first, times(p.reminders(at: at(mo27, "09:30"))).first], ["remind 2027-01-04 9:30", "remind 2027-01-05 9:30"])
+p.settings.remindAt = 8 * 60 + 5
+p.absence(.vacation, from: "2027-01-05", to: "2027-01-06", now: later)
+check("Andere Uhrzeit, Urlaub ausgelassen", times(p.reminders(at: at(mo27, "07:00"))).prefix(2), ["remind 2027-01-04 8:05", "remind 2027-01-07 8:05"])
+_ = p.clockIn(at: at(mo27, "07:30"), tag: "home")
+check("Eingestempelt: heute keine Erinnerung", times(p.reminders(at: at(mo27, "07:31"))).first, "remind 2027-01-07 8:05")
+check("Tagessoll mit Pause", times(p.goals(at: at(mo27, "07:31"))), ["day 2027-01-04 16:30"])
+check("Nach dem Soll nichts mehr", times(p.goals(at: at(mo27, "16:30"))), [])
+_ = p.clockOut(at: at(mo27, "12:00"))
+check("Ausgestempelt: keine Meldung", times(p.goals(at: at(mo27, "12:01"))), [])
+check("Ausgestempelt: auch keine Erinnerung", times(p.reminders(at: at(mo27, "07:31"))).first, "remind 2027-01-07 8:05")
+p.settings.remind = false
+check("Erinnerung aus", p.reminders(at: at(mo27, "07:00")).count, 0)
+var wo = AppData()
+for d in [mo27, "2027-01-05", "2027-01-06", "2027-01-07"] { wo.days[d] = work(d, [("08:00", "17:00")]) }
+let fr = "2027-01-08", sat = "2027-01-09"
+wo.days[fr] = work(fr, [("08:00", nil)])
+check("Tag und Woche zusammen", times(wo.goals(at: at(fr, "09:00"))), ["both 2027-01-08 17:00"])
+wo.days["2027-01-07"] = work("2027-01-07", [("08:00", "18:00")])
+check("Woche eine Stunde früher", times(wo.goals(at: at(fr, "09:00"))), ["day 2027-01-08 17:00", "week 2027-01-08 15:30"])
+wo.settings.tellDay = false
+check("Nur die Woche", times(wo.goals(at: at(fr, "09:00"))), ["week 2027-01-08 15:30"])
+wo.settings.tellWeek = false
+check("Beides aus", wo.goals(at: at(fr, "09:00")).count, 0)
+wo.settings.tellWeek = true
+wo.days[fr] = work(fr, [("08:00", "13:00")])
+wo.days[sat] = work(sat, [("10:00", nil)])
+check("Wochensoll am Samstag", times(wo.goals(at: at(sat, "10:30"))), ["week 2027-01-09 12:00"])
+wo.days[fr] = Day(key: fr, kind: .vacation)
+check("Mit Urlaub schon geschafft", times(wo.goals(at: at(sat, "10:30"))), [])
+
+// Auszug für die Widgets rechnet genauso wie die App
+var x = k
+x.settings.carry = -(12 * 3600 + 1800)
+x.days["2027-01-13"] = work("2027-01-13", [("08:00", nil)])
+x.absence(.vacation, from: "2027-01-21", to: "2027-01-22", now: later)
+x.settings.place = Place(name: "Firma", address: "Musterstraße 1", latitude: 1, longitude: 2)
+let ex = try JSONDecoder().decode(Excerpt.self, from: JSONEncoder().encode(x.excerpt(at: at("2027-01-13", "12:00"))))
+check("Auszug ohne Adresse", ex.data.settings.place, Place())
+check("Auszug: nur ab dieser Woche", ex.data.days.keys.sorted(), ["2027-01-13", "2027-01-21", "2027-01-22"])
+for t in [at("2027-01-13", "12:00"), at("2027-01-13", "19:10"), at("2027-01-14", "09:00"), at("2027-01-20", "09:00")] { check("Gleiches Konto", ex.data.account(at: t), x.account(at: t)) }
+check("Auszug in der ersten Woche", AppData().excerpt(at: at("2027-01-01", "12:00")).data.settings.start, "2027-01-01")
+
+// Laufende Uhr für Live-Aktivität und Widgets: zählt genau wie die App, auch über Pausen hinweg
+func clockData(_ key: String, _ spans: [(String, String?)], _ edit: (inout Day) -> Void = { _ in }) -> AppData { var d = AppData(); var day = work(key, spans); edit(&day); d.days[key] = day; return d }
+let friday = "2027-01-08", saturday = "2027-01-09"
+let cases: [(String, AppData)] = [
+    ("Werktag", clockData(friday, [("08:00", nil)])), ("Samstag", clockData(saturday, [("10:00", nil)])),
+    ("zwei Abschnitte", clockData(friday, [("07:30", "11:10"), ("12:00", nil)])), ("Samstag mit Lücke", clockData(saturday, [("08:00", "12:00"), ("12:20", nil)])),
+    ("kurz weg", clockData(friday, [("08:00", nil)]) { $0.away = 1500 }), ("Pause von Hand", clockData(friday, [("08:00", nil)]) { $0.manualBreak = 45 }),
+]
+for (name, d) in cases {
+    let key = d.openKey!
+    for m in stride(from: 13 * 60, to: 23 * 60 + 30, by: 7) {
+        let t = at(key, "00:00").addingTimeInterval(Double(m) * 60 + 20), c = d.clock(at: t)!, want = d.sum(key, at: t).diff
+        if c.past(at: t) {
+            let r = c.counting(at: t)
+            check("\(name) \(m / 60):\(m % 60) gezählt", hm(Int(min(t, r.upperBound).timeIntervalSince(r.lowerBound))), hm(want))
+            // dieselbe Uhr, 40 Minuten später ohne die App angeschaut
+            if let a = c.again, a > t, a.timeIntervalSince(t) < 2400 { let u = t.addingTimeInterval(2400), q = c.counting(at: u); check("\(name) \(m / 60):\(m % 60) nach der Pause", hm(Int(min(u, q.upperBound).timeIntervalSince(q.lowerBound))), hm(d.sum(key, at: u).diff)) }
+        } else { check("\(name) \(m / 60):\(m % 60) bis Feierabend", d.sum(key, at: c.done!).diff, 0) }
+    }
+}
+check("Umschalten zum Feierabend", cases[0].1.clock(at: at(friday, "12:00"))!.turn, at(friday, "17:00"))
+check("Umschalten nach der Samstagspause", cases[1].1.clock(at: at(saturday, "12:00"))!.turn, at(saturday, "16:30"))
+check("Umschalten nach 12 Stunden", cases[0].1.clock(at: at(friday, "18:00"))!.turn, at(friday, "20:30"))
+check("Keine Uhr ohne Einstempeln", AppData().clock(at: later), nil)
+let tk = cases[0].1.ticks(from: at(friday, "16:42").addingTimeInterval(10))
+check("Widgets: genau zum Feierabend", tk.contains(at(friday, "17:00")) && tk.contains(at(friday, "17:01")) && !tk.contains(at(friday, "16:48")), true)
+check("Widgets: 120 Bilder, aufsteigend", tk.count == 120 && zip(tk, tk.dropFirst()).allSatisfy { $0 < $1 }, true)
+check("Widgets: sonst um Mitternacht", AppData().ticks(from: at(friday, "12:00")).last, at(saturday, "00:00"))
+
 let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(a))
 check("Speichern und Laden", back.days, a.days)
 

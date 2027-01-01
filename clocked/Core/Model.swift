@@ -72,6 +72,10 @@ struct Settings: Codable, Hashable {
     var ready = false // Einrichtung fertig
     var start = "2027-01-01" // ab hier zählt Clocked, alles davor bleibt außen vor
     var carry = 0 // Sekunden: Stand des Stundenkontos am Starttag, Minus ist negativ
+    var remind = true // werktags erinnern, wenn noch nicht eingestempelt ist
+    var remindAt = 9 * 60 + 30 // Minuten ab Mitternacht
+    var tellDay = true // Meldung, wenn das Tagessoll geschafft ist
+    var tellWeek = true // … und das Wochensoll
 
     var perDay: Int { contract * 60 / 5 } // Sekunden je Arbeitstag
 }
@@ -90,6 +94,10 @@ extension Settings {
         ready = try c.decodeIfPresent(Bool.self, forKey: .ready) ?? ready
         start = try c.decodeIfPresent(String.self, forKey: .start) ?? start
         carry = try c.decodeIfPresent(Int.self, forKey: .carry) ?? carry
+        remind = try c.decodeIfPresent(Bool.self, forKey: .remind) ?? remind
+        remindAt = try c.decodeIfPresent(Int.self, forKey: .remindAt) ?? remindAt
+        tellDay = try c.decodeIfPresent(Bool.self, forKey: .tellDay) ?? tellDay
+        tellWeek = try c.decodeIfPresent(Bool.self, forKey: .tellWeek) ?? tellWeek
     }
 }
 

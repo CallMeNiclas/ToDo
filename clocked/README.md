@@ -8,8 +8,8 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 |---|---|
 | `Core/` | Rechenkern ohne iOS: Pausen, Soll, Überstunden, Feiertage NRW, Stempeln. Läuft auf der Kommandozeile |
 | `App/` | Oberfläche, Speicher (`Store`), Standort (`Geo`), Mitteilungen (`Notify`) |
-| `Shared/` | Farben, Schrift, Live-Aktivität (App und Erweiterung) |
-| `Widgets/` | Live-Aktivität und Dynamic Island |
+| `Shared/` | Farben, Schrift, Knöpfe, Ablage für die Widgets (`Shelf`) |
+| `Widgets/` | Live-Aktivität, Dynamic Island und fünf Widgets; `Faces.swift` zeichnet, die Seite `-demo widgets` zeigt alle Zustände |
 | `UITests/` | Bilder aller Seiten und die wichtigsten Handgriffe |
 | `ci/` | Tests des Rechenkerns, Signierung, App Store Connect, Bilder |
 | `icon.svg`, `icon-dark.svg` | App-Icon, `node clocked/icons.cjs` erzeugt die PNGs |
@@ -22,6 +22,9 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 - **Start:** 1.1.2027 (änderbar). Davor zählt nichts und man kann nicht weiter zurückblättern.
 - **Stundenkonto:** Stand am Starttag (trägt der Nutzer in der App ein, steht nicht im Repo) plus alles seitdem. Heute zählt erst nach dem Ausstempeln als Minus, ein leerer Arbeitstag ab dem Tag danach.
 - **Restzeit:** Feierabend minus jetzt. Pausen, die noch fällig werden, stecken drin.
+- **Mitteilungen:** Erinnerung Mo bis Fr (Start 09:30, änderbar), wenn noch nichts eingestempelt ist; nicht an Feiertagen, im Urlaub, krank oder frei. Dazu Tagessoll und Wochensoll, auf die Minute. Nach jeder Änderung wird neu geplant (`Core/Plan.swift`), iOS zeigt sie auch bei geschlossener App.
+- **Widgets:** lesen einen Auszug aus dem gemeinsamen Schlüsselbund (ohne Adresse) und rechnen selbst weiter (`Core/Clock.swift`). Nur die App schreibt; die Knöpfe laufen in ihrem Prozess.
+- **Live-Aktivität:** iOS zeichnet sie ohne die App genau einmal neu, zum Feierabend. Wer danach noch über 12 Stunden kommt, sieht dort bis zum nächsten Öffnen bis zu 30 Min. zu viel; App und Widgets stimmen.
 - **Standort:** unter 5 Min. da = vorbeigefahren, wird verworfen. Homeoffice und Dienstreise laufen beim Verlassen weiter.
 
 ## Bauen

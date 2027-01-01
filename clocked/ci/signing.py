@@ -5,7 +5,7 @@ mit den Berechtigungen signieren (`prepare`), echt signiert wird erst beim Expor
 import glob, os, plistlib, subprocess, sys, tempfile
 
 TEAM = os.environ["C_TEAM_ID"]
-PARTS = ["PlugIns/ClockedWidgets.appex", ""]  # inner bundle first
+PARTS = [("PlugIns/ClockedWidgets.appex", "Widgets/Widgets.entitlements"), ("", "App/Clocked.entitlements")]  # inner bundle first
 
 
 def load(path):
@@ -13,17 +13,19 @@ def load(path):
         return plistlib.load(f)
 
 
-def wanted(bundle_id):
-    """Clocked braucht keine besonderen Berechtigungen (Standort und Live-Aktivität gehen ohne), nur die Pflichtangaben."""
-    return {"application-identifier": f"{TEAM}.{bundle_id}", "com.apple.developer.team-identifier": TEAM}
+def wanted(source, bundle_id):
+    """Nur der gemeinsame Schlüsselbund für die Widgets und die Pflichtangaben; Standort und Live-Aktivität gehen ohne Berechtigung."""
+    with open(source) as f:
+        ent = plistlib.loads(f.read().replace("$(AppIdentifierPrefix)", TEAM + ".").encode())
+    return {**ent, "application-identifier": f"{TEAM}.{bundle_id}", "com.apple.developer.team-identifier": TEAM}
 
 
 def prepare(archive):
     app = os.path.join(archive, "Products/Applications/Clocked.app")
-    for sub in PARTS:
+    for sub, source in PARTS:
         path = os.path.join(app, sub).rstrip("/")
         with tempfile.NamedTemporaryFile(suffix=".plist") as f:
-            plistlib.dump(wanted(load(path + "/Info.plist")["CFBundleIdentifier"]), f)
+            plistlib.dump(wanted(source, load(path + "/Info.plist")["CFBundleIdentifier"]), f)
             f.flush()
             subprocess.run(["codesign", "--force", "--sign", "-", "--generate-entitlement-der", "--entitlements", f.name, path], check=True)
     info, main = load(archive + "/Info.plist"), load(app + "/Info.plist")
@@ -42,11 +44,11 @@ def check(folder, build):
     out = tempfile.mkdtemp()
     subprocess.run(["unzip", "-q", ipa, "-d", out], check=True)
     bad = []
-    for sub in PARTS:
+    for sub, source in PARTS:
         path = os.path.join(out, "Payload/Clocked.app", sub).rstrip("/")
         info = load(path + "/Info.plist")
         have = plistlib.loads(subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", path], check=True, capture_output=True).stdout)
-        want = wanted(info["CFBundleIdentifier"])
+        want = wanted(source, info["CFBundleIdentifier"])
         bad += [f"{info['CFBundleIdentifier']}: {k}" for k, v in want.items() if have.get(k) != v]
         if have.get("get-task-allow"):
             bad.append(f"{info['CFBundleIdentifier']}: get-task-allow")

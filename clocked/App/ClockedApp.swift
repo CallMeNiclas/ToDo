@@ -18,8 +18,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ app: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // läuft auch, wenn iOS die App nur wegen des Standorts im Hintergrund startet
         ClockOutIntent.run = { Store.shared.clockOut() }
+        ClockInIntent.run = { tag in
+            Live.fromButton = true
+            Store.shared.clockIn(tag: tag)
+            Live.fromButton = false
+        }
         UNUserNotificationCenter.current().delegate = self
-        Notify.setup()
+        Notify.setup(Store.shared.settings.tags)
         if !Store.shared.demo { Geo.shared.start() }
         return true
     }
@@ -27,11 +32,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-        guard r.actionIdentifier != "ok", let day = r.notification.request.content.userInfo["day"] as? String else { return }
-        await MainActor.run {
-            Nav.shared.tab = 0
-            if r.actionIdentifier == "edit", Store.shared.data.days[day] != nil { Nav.shared.sheet = .day(day) }
-        }
+        guard let day = r.notification.request.content.userInfo["day"] as? String else { return }
+        await MainActor.run { answer(r.actionIdentifier, day) }
+    }
+
+    @MainActor private func answer(_ id: String, _ day: String) {
+        let store = Store.shared
+        if id == "ok" || id == UNNotificationDismissActionIdentifier { return }
+        if id == "out" { return store.clockOut() }
+        Nav.shared.tab = 0
+        Nav.shared.sheet = nil
+        if id.hasPrefix("in:") { store.clockIn(tag: String(id.dropFirst(3))) }
+        if id == "edit" { Nav.shared.sheet = .day(day) }
     }
 }
 
@@ -48,9 +60,10 @@ struct ClockedApp: App {
                 .preferredColorScheme(Demo.scheme)
         }
         .onChange(of: phase) { _, now in
-            guard now == .active, Store.shared.fixedNow == nil else { return }
+            guard now == .active else { return }
             if !Store.shared.demo { Geo.shared.refresh() }
-            Live.sync(Store.shared)
+            Store.shared.tell(force: true)
+            if Demo.rings { Task { await Notify.ask() } }
         }
     }
 }
@@ -60,7 +73,8 @@ struct RootView: View {
     @EnvironmentObject private var nav: Nav
 
     var body: some View {
-        if store.settings.ready {
+        if let page = Demo.page, page.hasPrefix("widgets") { DemoWidgets(page: page) }
+        else if store.settings.ready {
             TabView(selection: $nav.tab) {
                 TodayView().tabItem { Label("Heute", systemImage: "clock") }.tag(0)
                 WeekView().tabItem { Label("Woche", systemImage: "chart.bar.xaxis") }.tag(1)

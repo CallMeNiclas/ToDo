@@ -5,6 +5,9 @@ import SwiftUI
     static var page: String? { UserDefaults.standard.string(forKey: "demo") }
     static var scheme: ColorScheme? { page == nil ? nil : UserDefaults.standard.string(forKey: "look") == "hell" ? .light : .dark }
 
+    /// Seiten, auf denen echte Mitteilungen kommen
+    static var rings: Bool { ["erinnerung", "soll"].contains(page) }
+
     static func open(_ nav: Nav) {
         guard let page else { return }
         nav.tab = ["woche": 1, "anfang": 1, "monat": 2, "statistik": 3, "jahr": 3][page] ?? 0
@@ -47,14 +50,21 @@ import SwiftUI
             now = at("2026-11-15", 1300)
         }
         if page == "anfang" { a.settings.start = "2026-11-12"; a.days = a.days.filter { $0.key >= a.settings.start } }
-        // Echte Uhrzeit, damit die Live-Aktivität läuft; der Tag ist ein normaler Freitag, auch wenn heute frei ist.
-        // live: 2 Std. da · live-knapp: unter einer Stunde · live-plus: Soll vorbei · live-kippt: Feierabend in höchstens einer Minute
-        if let hours = ["live": 2, "live-knapp": 5, "live-plus": 7, "live-kippt": 6][page] {
-            let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 60 : page == "live-knapp" ? -15 * 60 : 0))
-            a.days = ["2026-11-13": Day(key: "2026-11-13", blocks: [Block(start: since, tag: Tag.office, auto: true)])]
+        // Echte Uhrzeit, damit Live-Aktivität und Widgets laufen; der Tag ist ein normaler Freitag, auch wenn heute frei ist.
+        // live: 2 Std. da · live-knapp: unter einer Stunde · live-plus: Soll vorbei · live-kippt: Feierabend in höchstens einer Minute · live-leer: nicht eingestempelt
+        if page.hasPrefix("live") {
             a.settings.contract = page == "live" ? 40 * 60 : 30 * 60
+            a.settings.start = "2026-11-09"
+            a.days = a.days.filter { $0.key >= "2026-11-09" && $0.key < "2026-11-13" }
+            a.absence(.vacation, from: "2026-11-13", to: Cal.add(-1, to: Cal.key(Date())), now: now)
+            if let hours = ["live": 2, "live-knapp": 5, "live-plus": 7, "live-kippt": 6][page] {
+                let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 60 : page == "live-knapp" ? -15 * 60 : 0))
+                a.days["2026-11-13"] = Day(key: "2026-11-13", blocks: [Block(start: since, tag: Tag.office, auto: true)])
+            }
             return (a, nil)
         }
+        if page == "erinnerung" { a.days["2026-11-13"] = nil; now = at("2026-11-13", 569).addingTimeInterval(45) } // 09:29:45
+        if page == "soll" { now = at("2026-11-13", 1019).addingTimeInterval(40) } // 16:59:40, Feierabend 17:00
         if page == "start" { a.days = [:]; a.settings.start = "2026-11-13" }
         if page != "start" { a.settings.place = Place(name: "Firma", address: "Musterstraße 1, 50667 Köln", latitude: 50.9413, longitude: 6.9583) }
         return (a, now)

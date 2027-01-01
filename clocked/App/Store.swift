@@ -35,13 +35,22 @@ import SwiftUI
     /// Der Tag, der auf „Heute“ steht: der laufende, auch nach Mitternacht
     var current: String { data.openKey ?? today }
 
-    func tag(_ id: String?) -> Tag { data.settings.tags.first { $0.id == id } ?? data.settings.tags.first ?? Tag.standard[0] }
+    func tag(_ id: String?) -> Tag { data.tag(id) }
 
     @discardableResult func change<T>(_ f: (inout AppData) -> T) -> T {
         let r = f(&data)
         save()
-        Live.sync(self)
+        tell()
         return r
+    }
+
+    /// Alles, was außerhalb der App vom Stand abhängt: Live-Aktivität, Widgets, geplante Mitteilungen
+    func tell(force: Bool = false) {
+        if fixedNow == nil {
+            Live.sync(self)
+            Shelf.write(data.excerpt(at: now), force: force)
+        }
+        Notify.plan(self, force: force)
     }
 
     private func save() {
@@ -78,20 +87,21 @@ import SwiftUI
     }
 }
 
-/// Live-Aktivität passend zum Stand. Starten geht nur, wenn die App offen ist (Regel von iOS), ändern und beenden immer.
+/// Live-Aktivität passend zum Stand. Starten geht nur aus der offenen App oder über einen Knopf im Widget (Regel von iOS), ändern und beenden immer.
 @MainActor enum Live {
+    static var fromButton = false
+
     static func sync(_ store: Store) {
         let all = Activity<ClockAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
-        guard let key = store.data.openKey, let day = store.data.days[key], let open = day.blocks.first(where: { $0.end == nil }) else {
+        guard let clock = store.data.clock(at: store.now), let open = store.data.days[store.current]?.blocks.first(where: { $0.end == nil }) else {
             guard !all.isEmpty else { return }
             background { for a in all { await a.end(nil, dismissalPolicy: .immediate) } }
             return
         }
-        let t = store.tag(open.tag), done = store.data.doneAt(day, at: store.now)
-        let state = ClockAttributes.ContentState(start: open.start, done: done, tag: t.name, color: t.color)
-        let content = ActivityContent(state: state, staleDate: done.flatMap { $0 > Date() ? $0 : nil })
+        let t = store.tag(open.tag), state = ClockAttributes.ContentState(clock: clock, tag: t.name, color: t.color)
+        let content = ActivityContent(state: state, staleDate: clock.turn.flatMap { $0 > Date() ? $0 : nil })
         if all.isEmpty {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled, UIApplication.shared.applicationState != .background else { return }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled, fromButton || UIApplication.shared.applicationState != .background else { return }
             _ = try? Activity.request(attributes: ClockAttributes(), content: content)
         } else if all.contains(where: { $0.content.state != state }) {
             background { for a in all { await a.update(content) } }
