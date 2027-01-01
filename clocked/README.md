@@ -27,4 +27,4 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 - `.github/workflows/clocked.yml`: Branch `claude/**` = prüfen und Bilder ins Protokoll (`ci/bilder.py lesen`), `main` = TestFlight
 - **Nie abgelaufen:** jeden Montag fragt der Workflow App Store Connect nach dem neuesten Build. Ab 42 Tagen entsteht ein neuer, also spätestens nach 48; scheitert der Lauf, folgt der nächste Versuch eine Woche später (TestFlight: 90 Tage). Der Zeitplan schaltet sich selbst wieder ein, weil GitHub ihn nach 60 Tagen ohne Änderung im Repo abstellt.
 - Secrets wie bei NTD's: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID`
-- Einmalig von Hand: App in App Store Connect anlegen (Bundle-ID `de.callmeniclas.clocked`)
+- Einmalig von Hand: App in App Store Connect anlegen (Bundle-ID `de.callmeniclas.clocked`). Die Bundle-ID selbst legt der erste Lauf auf `main` an; ohne App-Eintrag endet er mit einem Hinweis.
