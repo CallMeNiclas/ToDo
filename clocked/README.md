@@ -24,7 +24,7 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 - **Restzeit:** Feierabend minus jetzt. Pausen, die noch fällig werden, stecken drin.
 - **Mitteilungen:** Erinnerung Mo bis Fr (Start 09:30, änderbar), wenn noch nichts eingestempelt ist; nicht an Feiertagen, im Urlaub, krank oder frei. Dazu Tagessoll und Wochensoll, auf die Minute. Nach jeder Änderung wird neu geplant (`Core/Plan.swift`), iOS zeigt sie auch bei geschlossener App.
 - **Widgets:** lesen einen Auszug aus dem gemeinsamen Schlüsselbund (ohne Adresse) und rechnen selbst weiter (`Core/Clock.swift`). Nur die App schreibt; die Knöpfe laufen in ihrem Prozess.
-- **Live-Aktivität:** iOS zeichnet sie ohne die App genau einmal neu, zum Feierabend. Wer danach noch über 12 Stunden kommt, sieht dort bis zum nächsten Öffnen bis zu 30 Min. zu viel; App und Widgets stimmen.
+- **Live-Aktivität:** iOS zeichnet sie ohne die App genau einmal neu, zum Feierabend, manchmal ein bis zwei Minuten verspätet; so lange steht dort 0:00. Die Mitteilung kommt pünktlich. Wer danach noch über 12 Stunden kommt, sieht dort bis zum nächsten Öffnen bis zu 30 Min. zu viel; App und Widgets stimmen.
 - **Standort:** unter 5 Min. da = vorbeigefahren, wird verworfen. Homeoffice und Dienstreise laufen beim Verlassen weiter.
 
 ## Bauen

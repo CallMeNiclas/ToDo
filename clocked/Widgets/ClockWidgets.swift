@@ -161,9 +161,12 @@ struct ClockLive: Widget {
                 WayRing(clock: clock, now: now, tint: tint).frame(width: 24, height: 24)
             } compactTrailing: {
                 Group {
-                    if let done = clock.done, !gold { Text(Fmt.clock(done)) } else { Running(clock: clock, now: now).multilineTextAlignment(.trailing) }
+                    if let done = clock.done, !gold { Text(Fmt.clock(done)).fixedSize() } else {
+                        // feste Breite: laufender Text nimmt sich sonst die ganze Insel und bleibt leer
+                        Running(clock: clock, now: now).multilineTextAlignment(.trailing).minimumScaleFactor(0.6).frame(width: 60, alignment: .trailing)
+                    }
                 }
-                .font(.arc(16, 660)).foregroundStyle(bright).lineLimit(1).fixedSize()
+                .font(.arc(16, 660)).foregroundStyle(bright).lineLimit(1)
             } minimal: {
                 WayRing(clock: clock, now: now, tint: tint).frame(width: 24, height: 24)
             }
@@ -171,6 +174,6 @@ struct ClockLive: Widget {
         }
     }
 
-    /// iOS zeichnet zum Umschaltpunkt neu, manchmal einen Moment zu früh: dann gilt schon der Zustand danach.
+    /// iOS zeichnet zum Umschaltpunkt von selbst neu, meist etwas zu spät. Kommt es zu früh, gilt schon der Zustand danach.
     private func shown(_ c: ActivityViewContext<ClockAttributes>) -> Date { c.isStale ? max(.now, c.state.clock.turn ?? .now) : .now }
 }

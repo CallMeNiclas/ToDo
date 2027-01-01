@@ -157,7 +157,7 @@ jobs:
           cd clocked
           xcrun simctl bootstatus "$DEV" -b
           xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd ${{ matrix.tests }} test-without-building > test.log 2>&1 || true
-          grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE" test.log | cut -c1-300 | head -40 || true
+          grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE|FEIERABEND" test.log | cut -c1-300 | head -40 || true
           if ! grep -q "TEST EXECUTE SUCCEEDED" test.log; then
             echo "--- Ablauf"; uptime; grep -E "error:|^    t = " test.log | cut -c1-900 | tail -60
             echo "--- Abstürze"; find ~/Library/Logs/DiagnosticReports -name "*.ips" -mmin -40 2>/dev/null | head -5 | while read -r f; do echo "== $(basename "$f")"; head -c 3500 "$f"; echo; done

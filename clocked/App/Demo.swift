@@ -51,14 +51,14 @@ import SwiftUI
         }
         if page == "anfang" { a.settings.start = "2026-11-12"; a.days = a.days.filter { $0.key >= a.settings.start } }
         // Echte Uhrzeit, damit Live-Aktivität und Widgets laufen; der Tag ist ein normaler Freitag, auch wenn heute frei ist.
-        // live: 2 Std. da · live-knapp: unter einer Stunde · live-plus: Soll vorbei · live-kippt: Feierabend in höchstens einer Minute · live-leer: nicht eingestempelt
+        // live: 2 Std. da · live-knapp: unter einer Stunde · live-plus: Soll vorbei · live-kippt: Feierabend in ein bis zwei Minuten · live-leer: nicht eingestempelt
         if page.hasPrefix("live") {
             a.settings.contract = page == "live" ? 40 * 60 : 30 * 60
             a.settings.start = "2026-11-09"
             a.days = a.days.filter { $0.key >= "2026-11-09" && $0.key < "2026-11-13" }
             a.absence(.vacation, from: "2026-11-13", to: Cal.add(-1, to: Cal.key(Date())), now: now)
             if let hours = ["live": 2, "live-knapp": 5, "live-plus": 7, "live-kippt": 6][page] {
-                let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 60 : page == "live-knapp" ? -15 * 60 : 0))
+                let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 120 : page == "live-knapp" ? -15 * 60 : 0))
                 a.days["2026-11-13"] = Day(key: "2026-11-13", blocks: [Block(start: since, tag: Tag.office, auto: true)])
             }
             return (a, nil)

@@ -94,7 +94,6 @@ final class ClockedUITests: XCTestCase {
             launch(page)
             XCUIDevice.shared.press(.home)
             if page == "live" { sleep(12) } // beim allerersten Mal lädt iOS die Erweiterung erst
-            if page == "live-kippt" { sleep(80) } // die App schläft, iOS muss selbst auf Überstunden umschalten
             sleep(3)
             shot("d-\(page)-insel")
             springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: springboard.frame.width / 2, dy: 32)).press(forDuration: 1.3)
@@ -109,6 +108,13 @@ final class ClockedUITests: XCTestCase {
             XCUIDevice.shared.perform(lock)
             sleep(3)
             shot("d-\(page)-sperre")
+            if page == "live-kippt" { // die App schläft, iOS muss selbst auf Überstunden umschalten
+                let from = Date(), gold = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Überstunden'")).firstMatch
+                let ok = gold.waitForExistence(timeout: 300)
+                print("FEIERABEND umgeschaltet: \(ok), \(Int(Date().timeIntervalSince(from))) s nach dem Sperren, Uhr \(Date())")
+                shot("d-\(page)-sperre-danach")
+                XCTAssertTrue(ok, "Live-Aktivität schaltet zum Feierabend nicht um")
+            }
             XCUIDevice.shared.press(.home)
             sleep(1)
             springboard.swipeUp()
@@ -153,7 +159,7 @@ final class ClockedUITests: XCTestCase {
         guard home.waitForExistence(timeout: 10) else { shot("f-knopf-fehlt"); return XCTFail("kein Knopf im Widget") }
         home.tap()
         XCTAssertTrue(springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Homeoffice seit'")).firstMatch.waitForExistence(timeout: 20), "Einstempeln aus dem Widget")
-        sleep(3)
+        sleep(12)
         shot("f-eingestempelt") // oben muss die Dynamic Island laufen
         let out = springboard.buttons.matching(NSPredicate(format: "label CONTAINS 'Ausstempeln'")).firstMatch
         guard out.waitForExistence(timeout: 10) else { return XCTFail("kein Ausstempeln im Widget") }
