@@ -12,6 +12,13 @@ enum Rules {
         return weekend ? step(6) : step(6) + step(8) + step(12)
     }
 
+    /// Pause, die zu so viel Arbeitszeit an einem Werktag gehört
+    static func breakFor(_ net: Int) -> Int {
+        var b = 0
+        while net + b - autoBreak(net + b, weekend: false) < net { b += 60 }
+        return b
+    }
+
     /// Wer zwischendurch länger weg war, hatte seine Pause schon: diese Zeit wird nicht noch einmal abgezogen.
     static func pause(gross: Int, gaps: Int, away: Int, manual: Int?, weekend: Bool) -> Int {
         if let manual { return min(gross, manual * 60) }
@@ -41,9 +48,6 @@ struct Total: Hashable {
 
 extension AppData {
     func target(_ key: String) -> Int { Cal.isWeekend(key) || Holidays.name(key) != nil ? 0 : settings.perDay }
-
-    /// Erster Tag mit Einträgen: davor gibt es kein Soll.
-    var firstKey: String? { days.values.filter { $0.kind != .work || !$0.blocks.isEmpty }.map(\.key).min() }
 
     func sum(_ key: String, at now: Date) -> Sum { sum(days[key] ?? Day(key: key), at: now) }
 
@@ -79,24 +83,31 @@ extension AppData {
         return day.blocks[open].start.addingTimeInterval(Double(lo) * 60)
     }
 
-    /// Was ein Tag zum Stand beiträgt. Kommende Tage nichts, heute erst dann Minus, wenn ausgestempelt ist.
-    func counted(_ key: String, at now: Date, first: String?) -> Int {
+    /// Was ein Tag zum Stand beiträgt. Vor dem Start und in der Zukunft nichts, heute erst dann Minus, wenn ausgestempelt ist.
+    func counted(_ key: String, at now: Date) -> Int {
         let s = sum(key, at: now), today = Cal.key(now), d = days[key]
-        guard let first, key >= first else { return 0 }
+        guard key >= settings.start else { return 0 }
         if key > today { return d?.kind == .off ? 0 : s.net - (s.credited ? s.target : 0) }
-        if key == today, d == nil || d!.running || (d!.kind == .work && d!.blocks.isEmpty) { return max(0, s.diff) }
+        if d?.running == true || (key == today && (d == nil || (d!.kind == .work && d!.blocks.isEmpty))) { return max(0, s.diff) }
         return s.diff
+    }
+
+    /// Stundenkonto: Stand am Starttag plus alles seitdem
+    func account(at now: Date) -> Int {
+        let today = Cal.key(now)
+        var v = settings.carry, k = settings.start
+        while k <= today { v += counted(k, at: now); k = Cal.add(1, to: k) }
+        return v
     }
 
     func total(_ keys: [String], at now: Date) -> Total {
         var t = Total()
-        let first = firstKey
-        for k in keys {
+        for k in keys where k >= settings.start {
             let s = sum(k, at: now)
             t.net += s.net
             t.pause += s.pause
-            if let first, k >= first { t.target += s.target } else if first == nil { t.target += s.target }
-            t.diff += counted(k, at: now, first: first)
+            t.target += s.target
+            t.diff += counted(k, at: now)
             if Cal.isWeekend(k) { t.weekend += s.net }
         }
         return t

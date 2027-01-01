@@ -20,6 +20,8 @@ struct StatsView: View {
                     hero(t.diff)
                 }
                 Halves(total: t)
+                VStack(alignment: .leading, spacing: 14) { AccountSum(); AccountBar() }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(18).background(Look.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 chart(year ? monthBars(months, now) : weekBars(keys, now)).padding(.top, 4)
                 places(store.data.split(keys, at: now))
                 typical(store.data.typicalWeek(keys, at: now))
@@ -36,7 +38,7 @@ struct StatsView: View {
             Text(year ? String(Cal.parts(anchor).y) : Names.month(anchor) + " ").font(.arc(20, 650)) + Text(year ? "" : String(Cal.parts(anchor).y)).font(.arc(20, 520)).foregroundStyle(Look.mut)
             Spacer(minLength: 4)
             HStack(spacing: 2) { side("Monat", false); side("Jahr", true) }.padding(3).background(Look.card, in: Capsule())
-            RoundButton(symbol: "chevron.left", name: "Zurück") { anchor = Cal.addMonths(year ? -12 : -1, to: anchor) }
+            RoundButton(symbol: "chevron.left", name: "Zurück") { anchor = Cal.addMonths(year ? -12 : -1, to: anchor) }.limit(anchor.prefix(year ? 4 : 7) <= store.settings.start.prefix(year ? 4 : 7))
             RoundButton(symbol: "chevron.right", name: "Weiter") { anchor = Cal.addMonths(year ? 12 : 1, to: anchor) }
         }
         .lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 4)

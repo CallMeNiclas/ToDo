@@ -26,7 +26,7 @@ import UserNotifications
             c.body = "Kurz weg, der Tag läuft weiter: \(Fmt.hm(store.data.sum(key, at: now).net)) bisher."
         case .ended(let t):
             c.title = "Ausgestempelt um \(Fmt.clock(t))"
-            c.body = "\(Fmt.hm(store.data.sum(key, at: now).net)) gearbeitet." + (store.settings.shortAway ? " Bist du bis \(Fmt.clock(t.addingTimeInterval(Double(Rules.shortAway)))) zurück, läuft der Tag weiter." : "")
+            c.body = "\(Fmt.hm(store.data.sum(key, at: now).net)) gearbeitet." + (store.settings.shortAway ? " Bist du bis \(Fmt.clock(t.addingTimeInterval(Double(Rules.shortAway)))) zurück, läuft der Tag weiter." : "") + " Stundenkonto: \(Fmt.signed(store.data.account(at: now)))."
         case .dropped: return
         }
         c.categoryIdentifier = "stamp"

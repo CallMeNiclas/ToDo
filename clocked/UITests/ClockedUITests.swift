@@ -27,7 +27,7 @@ final class ClockedUITests: XCTestCase {
     }
 
     func test1Seiten() {
-        for page in ["start", "heute", "feierabend", "aus", "wochenende", "woche", "monat", "statistik", "jahr", "tag", "urlaub", "einstellungen"] {
+        for page in ["start", "heute", "feierabend", "aus", "wochenende", "woche", "anfang", "monat", "statistik", "jahr", "tag", "urlaub", "einstellungen"] {
             let app = launch(page)
             shot("a-\(page)")
             if ["statistik", "einstellungen"].contains(page) { scroll(app); shot("a-\(page)-unten") }
@@ -38,6 +38,9 @@ final class ClockedUITests: XCTestCase {
 
     func test2Stempeln() {
         let app = launch("heute")
+        // 8:00 da, 14:52, Soll 8 Std. und 1 Std. Pause: Feierabend 17:00
+        XCTAssertTrue(app.descendants(matching: .any)["Noch 2:07"].exists)
+        XCTAssertTrue(app.staticTexts["bis Feierabend um 17:00, Pause eingerechnet"].exists)
         app.buttons["Ausstempeln"].tap()
         XCTAssertTrue(app.buttons["Einstempeln"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["Ausgestempelt um 14:52"].exists)
@@ -59,6 +62,19 @@ final class ClockedUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Ausgestempelt um 15:50"].waitForExistence(timeout: 3))
     }
 
+    func test6Stundenkonto() {
+        let app = launch("start")
+        let hours = app.textFields["Stunden"], minutes = app.textFields["Minuten"]
+        hours.tap(); hours.typeText("12")
+        minutes.tap(); minutes.typeText("30")
+        shot("c-konto")
+        app.buttons["Fertig"].firstMatch.tap()
+        scroll(app)
+        app.buttons["Ohne Adresse starten"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Stundenkonto' AND label CONTAINS '−12:30'")).firstMatch.waitForExistence(timeout: 3))
+        shot("c-vor-dem-einstempeln")
+    }
+
     func test4Monat() {
         let app = launch("monat")
         let day = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mittwoch, 11. November'")).firstMatch
@@ -73,7 +89,7 @@ final class ClockedUITests: XCTestCase {
     }
 
     func test5Live() {
-        for page in ["live", "live-plus", "live-kippt"] {
+        for page in ["live", "live-knapp", "live-plus", "live-kippt"] {
             launch(page)
             XCUIDevice.shared.press(.home)
             if page == "live-kippt" { sleep(80) } // die App schläft, iOS muss selbst auf Überstunden umschalten

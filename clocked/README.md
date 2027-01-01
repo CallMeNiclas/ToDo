@@ -19,7 +19,9 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 - **Soll:** Wochenstunden geteilt durch 5, Mo bis Fr ohne Feiertage. Wochenende und Feiertag: alles Überstunden.
 - **Kurz weg (bis 45 Min.):** der Tag läuft weiter, die Zeit zählt als Pause. Länger weg: neuer Block; diese Pause wird nicht noch einmal abgezogen.
 - **Urlaub, Krank:** Soll wird gutgeschrieben. **Frei:** geht von den Überstunden ab.
-- **Stand:** vor dem ersten Eintrag gibt es kein Soll, heute zählt erst nach dem Ausstempeln als Minus.
+- **Start:** 1.1.2027 (änderbar). Davor zählt nichts und man kann nicht weiter zurückblättern.
+- **Stundenkonto:** Stand am Starttag (trägt der Nutzer in der App ein, steht nicht im Repo) plus alles seitdem. Heute zählt erst nach dem Ausstempeln als Minus, ein leerer Arbeitstag ab dem Tag danach.
+- **Restzeit:** Feierabend minus jetzt. Pausen, die noch fällig werden, stecken drin.
 - **Standort:** unter 5 Min. da = vorbeigefahren, wird verworfen. Homeoffice und Dienstreise laufen beim Verlassen weiter.
 
 ## Bauen

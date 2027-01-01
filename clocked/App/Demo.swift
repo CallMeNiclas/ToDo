@@ -7,7 +7,7 @@ import SwiftUI
 
     static func open(_ nav: Nav) {
         guard let page else { return }
-        nav.tab = ["woche": 1, "monat": 2, "statistik": 3, "jahr": 3][page] ?? 0
+        nav.tab = ["woche": 1, "anfang": 1, "monat": 2, "statistik": 3, "jahr": 3][page] ?? 0
         nav.sheet = ["tag": .day("2026-11-13"), "urlaub": .absence("2026-12-28"), "einstellungen": .settings][page]
     }
 
@@ -16,6 +16,8 @@ import SwiftUI
         guard let page else { return nil }
         var a = AppData()
         a.settings.ready = page != "start"
+        a.settings.start = "2026-09-07"
+        a.settings.carry = page == "start" ? 0 : -(32 * 3600 + 1800)
         func at(_ key: String, _ m: Int) -> Date { Cal.date(key).addingTimeInterval(Double(m) * 60) }
         func add(_ key: String, _ from: Int, _ to: Int?, _ tag: String = Tag.office) { a.days[key] = Day(key: key, blocks: [Block(start: at(key, from), end: to.map { at(key, $0) }, tag: tag, auto: tag == Tag.office)]) }
         // September bis Mitte November 2026, gleichmäßig erfunden
@@ -38,20 +40,22 @@ import SwiftUI
             add("2026-11-15", 600, nil)
             now = at("2026-11-15", 1120).addingTimeInterval(25)
         }
-        if ["woche", "monat", "statistik", "jahr"].contains(page) {
+        if ["woche", "monat", "statistik", "jahr", "anfang"].contains(page) {
             add("2026-11-13", 480, 945)
             add("2026-11-14", 540, 930)
             add("2026-11-15", 600, 1080)
             now = at("2026-11-15", 1300)
         }
+        if page == "anfang" { a.settings.start = "2026-11-12"; a.days = a.days.filter { $0.key >= a.settings.start } }
         // Echte Uhrzeit, damit die Live-Aktivität läuft; der Tag ist ein normaler Freitag, auch wenn heute frei ist.
-        // live: 2 Std. da · live-plus: Soll vorbei · live-kippt: Feierabend in höchstens einer Minute
-        if let hours = ["live": 2, "live-plus": 7, "live-kippt": 6][page] {
-            let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 60 : 0))
+        // live: 2 Std. da · live-knapp: unter einer Stunde · live-plus: Soll vorbei · live-kippt: Feierabend in höchstens einer Minute
+        if let hours = ["live": 2, "live-knapp": 5, "live-plus": 7, "live-kippt": 6][page] {
+            let since = Cal.minute(Date()).addingTimeInterval(Double(hours) * -3600 + (page == "live-kippt" ? 60 : page == "live-knapp" ? -15 * 60 : 0))
             a.days = ["2026-11-13": Day(key: "2026-11-13", blocks: [Block(start: since, tag: Tag.office, auto: true)])]
             a.settings.contract = page == "live" ? 40 * 60 : 30 * 60
             return (a, nil)
         }
+        if page == "start" { a.days = [:]; a.settings.start = "2026-11-13" }
         if page != "start" { a.settings.place = Place(name: "Firma", address: "Musterstraße 1, 50667 Köln", latitude: 50.9413, longitude: 6.9583) }
         return (a, now)
         #else

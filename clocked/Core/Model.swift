@@ -70,8 +70,27 @@ struct Settings: Codable, Hashable {
     var shortAway = true
     var tags = Tag.standard
     var ready = false // Einrichtung fertig
+    var start = "2027-01-01" // ab hier zählt Clocked, alles davor bleibt außen vor
+    var carry = 0 // Sekunden: Stand des Stundenkontos am Starttag, Minus ist negativ
 
     var perDay: Int { contract * 60 / 5 } // Sekunden je Arbeitstag
+}
+
+/// Ältere Dateien kennen neue Felder noch nicht: was fehlt, bekommt den Startwert.
+extension Settings {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        contract = try c.decodeIfPresent(Int.self, forKey: .contract) ?? contract
+        place = try c.decodeIfPresent(Place.self, forKey: .place) ?? place
+        autoIn = try c.decodeIfPresent(Bool.self, forKey: .autoIn) ?? autoIn
+        autoOut = try c.decodeIfPresent(Bool.self, forKey: .autoOut) ?? autoOut
+        shortAway = try c.decodeIfPresent(Bool.self, forKey: .shortAway) ?? shortAway
+        tags = try c.decodeIfPresent([Tag].self, forKey: .tags) ?? tags
+        ready = try c.decodeIfPresent(Bool.self, forKey: .ready) ?? ready
+        start = try c.decodeIfPresent(String.self, forKey: .start) ?? start
+        carry = try c.decodeIfPresent(Int.self, forKey: .carry) ?? carry
+    }
 }
 
 struct AppData: Codable {

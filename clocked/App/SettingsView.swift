@@ -35,6 +35,53 @@ struct ContractRow: View {
     }
 }
 
+/// Stundenkonto: was am Starttag schon da war, von Hand einzutragen
+struct CarryRow: View {
+    @EnvironmentObject private var store: Store
+    @State private var minus = Store.shared.settings.carry <= 0
+    @State private var hours = Store.shared.settings.carry == 0 ? "" : String(abs(Store.shared.settings.carry) / 3600)
+    @State private var minutes = Store.shared.settings.carry == 0 ? "" : Fmt.two(abs(Store.shared.settings.carry) / 60 % 60)
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Dein Stand am Starttag. Ab da rechnet Clocked weiter.").font(.arc(14.5, 520)).foregroundStyle(Look.mut)
+            HStack(spacing: 8) {
+                HStack(spacing: 2) { sign("Minus", true); sign("Plus", false) }.padding(3).background(Look.card2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                number("0", $hours, "Stunden", width: nil)
+                Text(":").font(.arc(20, 660))
+                number("00", $minutes, "Minuten", width: 62)
+            }
+            HStack {
+                Text("Start").font(.arc(17, 620))
+                Spacer()
+                DatePicker("Starttag", selection: Binding(get: { Cal.date(store.settings.start) }, set: { d in store.change { $0.settings.start = Cal.key(d) } }), displayedComponents: .date).labelsHidden()
+            }
+        }
+        .padding(.bottom, 16)
+        .onChange(of: hours) { save() }.onChange(of: minutes) { save() }.onChange(of: minus) { save() }
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { if typing { Spacer(); Button("Fertig") { typing = false } } } }
+    }
+
+    private func save() {
+        let v = (min(9999, Int(hours) ?? 0) * 60 + min(59, Int(minutes) ?? 0)) * (minus ? -60 : 60)
+        if v != store.settings.carry { store.change { $0.settings.carry = v } }
+    }
+
+    private func sign(_ name: String, _ v: Bool) -> some View {
+        Button { minus = v } label: {
+            Text(name).font(.arc(15, 620)).foregroundStyle(minus == v ? Look.tx : Look.mut).padding(.horizontal, 13).frame(height: 44)
+                .background(minus == v ? Look.card : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(minus == v ? .isSelected : [])
+    }
+
+    private func number(_ empty: String, _ text: Binding<String>, _ name: String, width: CGFloat?) -> some View {
+        TextField(empty, text: text).keyboardType(.numberPad).focused($typing).multilineTextAlignment(.center).font(.arc(20, 660)).accessibilityLabel(name)
+            .frame(maxWidth: width ?? .infinity).frame(height: 50).background(Look.card2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+}
+
 /// Firma: Name, Adresse, Umkreis. Alles jederzeit änderbar.
 struct PlaceCard: View {
     @EnvironmentObject private var store: Store
@@ -162,6 +209,7 @@ struct SettingsView: View {
                     Look.line.frame(height: 1)
                     HStack { Text("Wochenende").font(.arc(17, 620)); Spacer(); Text("Alles Überstunden").font(.arc(15, 680)).foregroundStyle(Look.overInk).padding(.horizontal, 11).padding(.vertical, 4).background(Look.over, in: RoundedRectangle(cornerRadius: 10, style: .continuous)) }.frame(height: 60)
                 }
+                Card(title: "Stundenkonto") { CarryRow() }
                 Card(title: "Pausen") { breaks.padding(.bottom, 20) }
                 Card { HStack { Text("Feiertage").font(.arc(17, 620)); Spacer(); Text("Nordrhein-Westfalen").font(.arc(16, 540)).foregroundStyle(Look.mut) }.frame(height: 60) }
                 Card(title: "Tags") {
@@ -263,8 +311,9 @@ struct WelcomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Willkommen bei Clocked").font(.arc(34, 660)).tracking(-1)
-                Text("Zwei Angaben, dann läuft die Uhr. Beides kannst du später ändern.").font(.arc(16.5, 530)).foregroundStyle(Look.mut).padding(.bottom, 8)
+                Text("Drei Angaben, dann läuft die Uhr. Alles lässt sich später ändern.").font(.arc(16.5, 530)).foregroundStyle(Look.mut).padding(.bottom, 8)
                 Card(title: "Dein Vertrag") { ContractRow() }
+                Card(title: "Stundenkonto") { CarryRow() }
                 PlaceCard()
                 Button { store.change { $0.settings.ready = true } } label: {
                     Text(store.settings.place.isSet ? "Los geht’s" : "Ohne Adresse starten").font(.arc(19, 700)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 62).background(Look.shade(0).flood, in: Capsule())

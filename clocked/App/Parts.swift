@@ -115,6 +115,35 @@ struct Halves: View {
     }
 }
 
+/// Stundenkonto: Stand am Starttag plus alles seitdem
+struct AccountSum: View {
+    @EnvironmentObject private var store: Store
+    var body: some View {
+        let v = store.data.account(at: store.now), gained = v - store.settings.carry, p = Cal.parts(store.settings.start)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Stundenkonto").font(.arc(15, 560)).foregroundStyle(Look.mut)
+            if v >= 60 { Pill(seconds: v, size: 34) } else { Text(Fmt.signed(v)).font(.arc(40, 660)).tracking(-1.4) }
+            HStack(spacing: 6) { Mark(seconds: gained, size: 14.5); Text("seit \(p.d). \(Names.months[p.m - 1])").font(.arc(14.5, 540)).foregroundStyle(Look.mut) }
+        }
+        .lineLimit(1).fixedSize().accessibilityElement(children: .combine)
+    }
+}
+
+/// Wie viel vom Minus am Starttag schon aufgeholt ist
+struct AccountBar: View {
+    @EnvironmentObject private var store: Store
+    var body: some View {
+        let carry = store.settings.carry, v = store.data.account(at: store.now)
+        if carry < 0 {
+            let part = min(1, max(0, CGFloat(v - carry) / CGFloat(-carry)))
+            GeometryReader { g in
+                ZStack(alignment: .leading) { Capsule().fill(Look.card2); if part > 0 { Capsule().fill(Look.over).frame(width: max(10, part * g.size.width)) } }
+            }
+            .frame(height: 10).accessibilityElement().accessibilityLabel("\(Int(part * 100)) Prozent vom Minus aufgeholt")
+        }
+    }
+}
+
 /// Große Summe mit Stand und Soll
 struct BigSum: View {
     let total: Total
@@ -132,6 +161,11 @@ struct BigSum: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(Fmt.hm(total.net)) von \(Fmt.hm(total.target)) Stunden, Stand \(Fmt.signed(total.diff))")
     }
+}
+
+extension View {
+    /// Vor dem Starttag geht es nicht weiter zurück.
+    func limit(_ end: Bool) -> some View { disabled(end).opacity(end ? 0.35 : 1) }
 }
 
 struct RoundButton: View {

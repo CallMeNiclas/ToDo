@@ -19,7 +19,7 @@ struct MonthView: View {
                         .frame(height: 44).background(Look.card, in: Capsule())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Abwesenheit eintragen")
-                    RoundButton(symbol: "chevron.left", name: "Voriger Monat") { move(-1) }
+                    RoundButton(symbol: "chevron.left", name: "Voriger Monat") { move(-1) }.limit(first)
                     RoundButton(symbol: "chevron.right", name: "Nächster Monat") { move(1) }
                 }
                 .lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 4)
@@ -36,7 +36,9 @@ struct MonthView: View {
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in if abs(v.translation.width) > 2 * abs(v.translation.height) { move(v.translation.width < 0 ? 1 : -1) } })
     }
 
+    private var first: Bool { nav.month.prefix(7) <= store.settings.start.prefix(7) }
     private func move(_ n: Int) {
+        guard n > 0 || !first else { return }
         let k = Cal.addMonths(n, to: nav.month)
         nav.month = Cal.parts(k).m == Cal.parts(store.today).m && Cal.parts(k).y == Cal.parts(store.today).y ? store.today : k
     }
@@ -146,7 +148,7 @@ struct MonthView: View {
                     Text(Names.long(key)).font(.arc(17, 640))
                     Spacer(minLength: 6)
                     if s.net > 0 { Text(Fmt.hm(s.net)).font(.arc(22, 660)) }
-                    if day?.hasWork == true { Mark(seconds: store.data.counted(key, at: now, first: store.data.firstKey), size: 15) }
+                    if day?.hasWork == true { Mark(seconds: store.data.counted(key, at: now), size: 15) }
                 }
                 DayBar(day: d, pieces: store.data.pieces(d, at: now), axis: Axis([d], now: now), color: { Look.shade(store.tag($0).color).bar }, radius: 6).frame(height: 18)
                 HStack {

@@ -22,12 +22,12 @@ func net(_ key: String, _ hours: Double) -> String {
 }
 
 // Pausen: 30 nach 6, 60 nach 8, 90 nach 12, gleitend. Wochenende höchstens 30, erst ab 6 Stunden.
-let mo = "2026-11-09", sa = "2026-11-14"
+let mo27 = "2027-01-04", mo = "2026-11-09", sa = "2026-11-14"
 for (h, want) in [(5, "5:00"), (6, "6:00"), (6.25, "6:00"), (6.5, "6:00"), (7, "6:30"), (8, "7:30"), (8.5, "7:30"), (9, "8:00"), (12, "11:00"), (12.5, "11:00"), (13, "11:30")] { check("Werktag \(h) h", net(mo, h), want) }
 for (h, want) in [(5, "5:00"), (6, "6:00"), (6.5, "6:00"), (9, "8:30"), (12.5, "12:00"), (14, "13:30")] { check("Samstag \(h) h", net(sa, h), want) }
 
 // Eine ganze Woche (erfundene Zeiten, Soll 40 Stunden)
-var a = AppData()
+var a = AppData(); a.settings.start = "2026-09-01"
 for (k, s, e) in [("09", "08:00", "15:00"), ("10", "08:00", "17:00"), ("11", "08:00", "18:30"), ("12", "08:00", "13:00"), ("13", "08:00", "14:30"), ("14", "10:00", "15:00"), ("15", "09:00", "17:30")] {
     a.days["2026-11-" + k] = work("2026-11-" + k, [(s, e)]) // 6:30 + 8:00 + 9:30 + 5:00 + 6:00 | 5:00 + 8:00
 }
@@ -40,7 +40,7 @@ check("Woche Mo bis Fr", hm(kw.week), "-5:00")
 check("Nummer der Woche", Cal.week("2026-11-11"), 46)
 
 // Während der Woche: offene Tage sind noch kein Minus
-var b = AppData()
+var b = AppData(); b.settings.start = "2026-09-01"
 b.days["2026-11-09"] = work("2026-11-09", [("08:00", "17:00")]) // 9:00 anwesend, 8:00 gearbeitet
 b.days["2026-11-10"] = work("2026-11-10", [("08:00", nil)])
 var t = b.total(Cal.weekDays("2026-11-09"), at: at("2026-11-10", "10:00"))
@@ -66,7 +66,7 @@ var hand = work(mo, [("08:00", "12:00")]); hand.manualBreak = 20
 check("Balken Pause von Hand", bar(hand), ["work 8:00-9:50", "pause 9:50-10:10", "work 10:10-12:00"])
 
 // Urlaub, Krank, Frei, Feiertage
-var c = AppData()
+var c = AppData(); c.settings.start = "2026-09-01"
 c.absence(.vacation, from: "2026-12-28", to: "2027-01-03", now: later)
 check("Urlaubstage ohne Neujahr und Wochenende", c.days.keys.sorted(), ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"])
 let u = c.total(Cal.weekDays("2026-12-30"), at: at("2027-01-04", "09:00"))
@@ -81,7 +81,7 @@ check("Feiertage 2027", ["2027-03-26", "2027-03-29", "2027-05-06", "2027-05-17",
       ["Karfreitag", "Ostermontag", "Christi Himmelfahrt", "Pfingstmontag", "Fronleichnam", "Allerheiligen"])
 check("Ostern", [2024, 2025, 2026, 2027, 2038].map(Holidays.easter), ["2024-03-31", "2025-04-20", "2026-04-05", "2027-03-28", "2038-04-25"])
 check("Kein Feiertag in NRW", Holidays.name("2027-01-06"), nil)
-var w = AppData()
+var w = AppData(); w.settings.start = "2026-09-01"
 w.days["2026-11-01"] = work("2026-11-01", [("10:00", "14:00")])
 w.days["2027-01-01"] = work("2027-01-01", [("10:00", "14:00")])
 check("Feiertag komplett Überstunden", hm(w.total(["2027-01-01"], at: at("2027-01-04", "09:00")).diff), "4:00")
@@ -127,6 +127,33 @@ check("Über Mitternacht gehört zum Starttag", hm(n.sum(mo, at: later).net), "3
 check("Umstellung auf Sommerzeit", Cal.weekDays("2027-03-28").last!, "2027-03-28")
 check("Monat", [Cal.monthDays("2027-02-10").count, Cal.monthDays("2028-02-10").count], [28, 29])
 check("Monate weiter", [Cal.addMonths(1, to: "2026-12-05"), Cal.addMonths(-1, to: "2027-01-31")], ["2027-01-01", "2026-12-01"])
+
+check("Pause zum Soll", [6, 7, 8, 9, 12].map { hm(Rules.breakFor($0 * 3600)) }, ["0:00", "0:30", "1:00", "1:00", "1:30"])
+
+// Stundenkonto ab dem Starttag (erfundene Werte)
+var k = AppData()
+k.settings.carry = -(12 * 3600 + 1800)
+check("Start", k.settings.start, "2027-01-01")
+check("Konto am Feiertag", hm(k.account(at: at("2027-01-01", "20:00"))), "-12:30")
+k.days["2026-12-30"] = work("2026-12-30", [("08:00", "20:00")])
+check("Vor dem Start zählt nichts", hm(k.account(at: at("2027-01-03", "20:00"))), "-12:30")
+k.days[mo27] = work(mo27, [("08:00", nil)])
+check("Läuft noch: kein Minus", hm(k.account(at: at(mo27, "12:00"))), "-12:30")
+check("Läuft über das Soll", hm(k.account(at: at(mo27, "18:15"))), "-11:15")
+k.days[mo27] = work(mo27, [("08:00", "15:00")])
+check("Weniger als das Soll", hm(k.account(at: at(mo27, "15:30"))), "-14:00")
+k.days["2027-01-05"] = work("2027-01-05", [("08:00", "19:00")])
+k.days["2027-01-09"] = work("2027-01-09", [("10:00", "14:00")])
+check("Leerer Mittwoch fehlt", hm(k.account(at: at("2027-01-06", "23:00"))), "-12:00")
+check("… ab dem Tag danach", hm(k.account(at: at("2027-01-07", "06:00"))), "-20:00")
+k.absence(.vacation, from: "2027-01-06", to: "2027-01-08", now: later)
+check("Urlaub kostet nichts, Samstag hilft", hm(k.account(at: at("2027-01-09", "20:00"))), "-8:00")
+k.settings.carry = 3600
+check("Plus geht auch", hm(k.account(at: at("2027-01-09", "20:00"))), "5:30")
+check("Woche vor dem Start ist leer", k.total(Cal.weekDays("2026-12-23"), at: later).target, 0)
+let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"contract":2100,"ready":true}"#.utf8))
+check("Alte Datei ohne neue Felder", [old.contract, old.carry, old.tags.count], [2100, 0, 3])
+
 let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(a))
 check("Speichern und Laden", back.days, a.days)
 
