@@ -19,13 +19,16 @@ struct ClockWidgets: WidgetBundle {
 struct Source: TimelineProvider {
     func placeholder(in c: Context) -> Moment { Source.sample() }
     func getSnapshot(in c: Context, completion: @escaping (Moment) -> Void) { completion(c.isPreview ? Source.sample() : Source.line(Shelf.read(), from: .now)[0]) }
-    func getTimeline(in c: Context, completion: @escaping (Timeline<Moment>) -> Void) { completion(Timeline(entries: Source.line(Shelf.read(), from: .now), policy: .atEnd)) }
+    func getTimeline(in c: Context, completion: @escaping (Timeline<Moment>) -> Void) { 
+        let x = Shelf.read(), line = Source.line(x, from: .now)
+        completion(Timeline(entries: line, policy: line.count > 2 ? .after(.now.addingTimeInterval(2 * 3600)) : .atEnd))
+    }
 
     /// Die Zahlen rechnet das Widget selbst weiter, die App muss dafür nicht laufen.
     static func line(_ x: Excerpt?, from now: Date) -> [Moment] {
         guard let d = x?.data else { return [Moment(nil, clock: nil, at: now)] }
-        let first = d.clock(at: now), done = first?.done.flatMap { $0 > now ? $0 : nil }, second = done.flatMap { d.clock(at: $0) }
-        return d.ticks(from: now).map { t in Moment(x, clock: done.map { t >= $0 } == true ? second : first, at: t) }
+        let clock = d.clock(at: now)
+        return d.ticks(from: now).map { Moment(x, clock: clock, at: $0) }
     }
 
     /// Erfundene Zahlen für die Auswahl der Widgets

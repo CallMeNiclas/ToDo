@@ -202,7 +202,7 @@ check("Auszug: nur ab dieser Woche", ex.data.days.keys.sorted(), ["2027-01-13", 
 for t in [at("2027-01-13", "12:00"), at("2027-01-13", "19:10"), at("2027-01-14", "09:00"), at("2027-01-20", "09:00")] { check("Gleiches Konto", ex.data.account(at: t), x.account(at: t)) }
 check("Auszug in der ersten Woche", AppData().excerpt(at: at("2027-01-01", "12:00")).data.settings.start, "2027-01-01")
 
-// Laufende Uhr für Live-Aktivität und Widgets: zählt genau wie die App, auch über Pausen hinweg
+// Laufende Uhr für die Live-Aktivität: zählt genau wie die App, auch über Pausen hinweg
 func clockData(_ key: String, _ spans: [(String, String?)], _ edit: (inout Day) -> Void = { _ in }) -> AppData { var d = AppData(); var day = work(key, spans); edit(&day); d.days[key] = day; return d }
 let friday = "2027-01-08", saturday = "2027-01-09"
 let cases: [(String, AppData)] = [
@@ -227,8 +227,8 @@ check("Umschalten nach der Samstagspause", cases[1].1.clock(at: at(saturday, "12
 check("Umschalten nach 12 Stunden", cases[0].1.clock(at: at(friday, "18:00"))!.turn, at(friday, "20:30"))
 check("Keine Uhr ohne Einstempeln", AppData().clock(at: later), nil)
 let tk = cases[0].1.ticks(from: at(friday, "16:42").addingTimeInterval(10))
-check("Widgets: genau zum Feierabend", tk.contains(at(friday, "17:00")) && tk.contains(at(friday, "17:01")) && !tk.contains(at(friday, "16:48")), true)
-check("Widgets: 120 Bilder, aufsteigend", tk.count == 120 && zip(tk, tk.dropFirst()).allSatisfy { $0 < $1 }, true)
+check("Widgets: jede Minute", tk.prefix(3).map { hm(Int($0.timeIntervalSince(at(friday, "00:00")))) }, ["16:42", "16:43", "16:44"])
+check("Widgets: fast sieben Stunden Vorrat, aufsteigend", tk.last! > at(friday, "23:00") && zip(tk, tk.dropFirst()).allSatisfy { $0 < $1 }, true)
 check("Widgets: sonst um Mitternacht", AppData().ticks(from: at(friday, "12:00")).last, at(saturday, "00:00"))
 
 let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(a))

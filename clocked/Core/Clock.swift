@@ -1,6 +1,6 @@
 import Foundation
 
-/// Die laufende Uhr für Live-Aktivität und Widgets. Dort läuft kein eigener Code, iOS zählt nur zwischen festen Zeitpunkten:
+/// Die laufende Uhr für die Live-Aktivität. Dort läuft kein eigener Code, iOS zählt nur zwischen festen Zeitpunkten:
 /// bis `done` rückwärts, danach ab `plus` vorwärts. Wird eine Pause fällig, steht die Zahl von `stop` bis `again`.
 struct Clock: Codable, Hashable {
     var start: Date // seit wann der laufende Abschnitt geht
@@ -49,16 +49,10 @@ extension AppData {
         return c
     }
 
-    /// Wann ein Widget neu gezeichnet wird: bis Feierabend alle fünf Minuten und genau zum Feierabend, danach jede Minute.
+    /// Wann ein Widget neu gezeichnet wird: drei Stunden lang jede Minute, danach als Reserve alle fünf, falls iOS die nächsten Bilder spät holt.
     func ticks(from now: Date) -> [Date] {
-        guard let key = openKey, let day = days[key] else { return [now, Cal.date(Cal.add(1, to: Cal.key(now)))] }
-        let done = doneAt(day, at: now)
-        var out = [now], t = Cal.minute(now)
-        while out.count < 120 {
-            let left = done.map { $0.timeIntervalSince(t) } ?? 0
-            t = t.addingTimeInterval(left > 0 ? min(300, left) : 60)
-            out.append(t)
-        }
-        return out
+        guard openKey != nil else { return [now, Cal.date(Cal.add(1, to: Cal.key(now)))] }
+        let m = Cal.minute(now), minutes = Array(1...180) + Array(stride(from: 185, through: 380, by: 5))
+        return [now] + minutes.map { m.addingTimeInterval(Double($0) * 60) }
     }
 }

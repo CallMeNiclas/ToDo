@@ -5,16 +5,16 @@ import WidgetKit
 
 // MARK: - Bausteine
 
-/// Stunden und Minuten, die von selbst weiterlaufen: bis Feierabend rückwärts (Pausen stecken schon drin), danach die Überstunden vorwärts.
+/// Zahl der Live-Aktivität, läuft von selbst: bis Feierabend rückwärts (Pausen stecken schon drin), danach die Überstunden vorwärts.
+/// Mit Sekunden, weil iOS unter einer Stunde auf Minuten:Sekunden umschaltet: „3:08“ könnte sonst beides heißen.
 struct Running: View {
     let clock: Clock
     let now: Date
 
     var body: some View {
-        if let done = clock.done, !clock.past(at: now) {
-            Text(.currentDate, format: .timer(countingDownIn: min(clock.start, done)..<done, showsHours: true, maxFieldCount: 2, maxPrecision: .seconds(60)))
-        } else {
-            Text("+") + Text(.currentDate, format: .timer(countingUpIn: clock.counting(at: now), showsHours: true, maxFieldCount: 2, maxPrecision: .seconds(60)))
+        if let done = clock.done, !clock.past(at: now) { Text(timerInterval: min(clock.start, done)...done, countsDown: true) } else {
+            let r = clock.counting(at: now)
+            Text("+") + Text(timerInterval: r.lowerBound...r.upperBound, countsDown: false)
         }
     }
 }
@@ -137,9 +137,11 @@ struct Moment: TimelineEntry {
         case .setup: return "Clocked"
         }
     }
-    /// Die große Zahl, wenn nichts läuft; an freien Tagen ein Wort
-    var still: String {
+    /// Die große Zahl; an freien Tagen ein Wort
+    var big: String {
         switch phase {
+        case .before: return Fmt.hm(Int(clock!.done!.timeIntervalSince(date)))
+        case .past: return "+" + Fmt.hm(max(0, sum.diff))
         case .worked: return Fmt.hm(sum.net)
         case .free: return day.flatMap { $0.kind == .work ? nil : $0.kind.title } ?? (Cal.isWeekend(key) ? "Wochenende" : "Feiertag")
         case .setup: return "Öffnen"
@@ -161,15 +163,13 @@ struct Moment: TimelineEntry {
         case .before, .past: return "\(tag.name) seit \(Fmt.clock(clock!.start))"
         case .worked: return "Ausgestempelt um \(Fmt.clock(day?.blocks.compactMap(\.end).max() ?? date))"
         case .open: return "Noch nicht eingestempelt"
-        case .free: return Holidays.name(key) ?? still
+        case .free: return Holidays.name(key) ?? big
         case .setup: return "Clocked einmal öffnen"
         }
     }
 
-    /// Große Zahl: läuft von selbst, solange die Uhr läuft
-    @ViewBuilder func number(_ size: CGFloat) -> some View {
-        Group { if let clock { Running(clock: clock, now: date) } else { Text(still) } }
-            .font(.arc(size, 650)).tracking(-size * 0.035).lineLimit(1).minimumScaleFactor(0.45)
+    func number(_ size: CGFloat) -> some View {
+        Text(big).font(.arc(size, 650)).tracking(-size * 0.035).lineLimit(1).minimumScaleFactor(0.45)
     }
 }
 
