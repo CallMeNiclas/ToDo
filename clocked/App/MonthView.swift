@@ -32,6 +32,7 @@ struct MonthView: View {
             .padding(.horizontal, 16).padding(.bottom, 24)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .coverStatusBar()
         .background(Look.bg).foregroundStyle(Look.tx)
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in if abs(v.translation.width) > 2 * abs(v.translation.height) { move(v.translation.width < 0 ? 1 : -1) } })
     }

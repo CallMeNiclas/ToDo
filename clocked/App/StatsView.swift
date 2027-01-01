@@ -30,6 +30,7 @@ struct StatsView: View {
             .padding(.horizontal, 16).padding(.bottom, 28)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .coverStatusBar()
         .background(Look.bg).foregroundStyle(Look.tx)
     }
 

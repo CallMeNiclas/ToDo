@@ -71,7 +71,7 @@ struct TodayView: View {
                 Text((h.gold ? "+" : "") + Fmt.hm(h.big)).font(.arc(140, 640, width: 104)).tracking(-7).lineLimit(1).minimumScaleFactor(0.5)
                 if on { Text(":" + Fmt.two(h.big % 60)).font(.arc(34, 600)).opacity(0.85) }
             }
-            .foregroundStyle(h.gold ? AnyShapeStyle(Color(hex: 0xFFC93C)) : AnyShapeStyle(.foreground))
+            .foregroundStyle(h.gold ? Color(hex: 0xFFC93C) : ink)
             .frame(height: 128).padding(.leading, -6)
             .accessibilityElement(children: .ignore).accessibilityLabel("\(h.label) \(Fmt.hm(h.big))")
             Text(h.text).font(.arc(16, 540)).lineLimit(1).minimumScaleFactor(0.8)

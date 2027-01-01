@@ -84,6 +84,13 @@ struct Pill: View {
     }
 }
 
+extension View {
+    /// Beim Scrollen läuft nichts hinter der Uhrzeit des iPhones durch.
+    func coverStatusBar() -> some View {
+        safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(Look.bg, ignoresSafeAreaEdges: .top) }
+    }
+}
+
 /// Kleiner Wert unter den Stunden: gold bei Plus, sonst nur grauer Text
 struct Mark: View {
     let seconds: Int

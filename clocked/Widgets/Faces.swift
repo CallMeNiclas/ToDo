@@ -298,7 +298,7 @@ struct StampFace: View {
 struct RestRound: View {
     let m: Moment
     var body: some View {
-        LevelRing(part: m.phase == .free || m.phase == .setup ? 0 : m.part, line: 6, fill: .white, track: .white.opacity(0.28)) { m.number(19).multilineTextAlignment(.center) }
+        LevelRing(part: m.phase == .free || m.phase == .setup ? 0 : m.part, line: 6, fill: .white, track: .white.opacity(0.28)) { m.number(19).multilineTextAlignment(.center).padding(.horizontal, 2) }
             .accessibilityElement(children: .combine).accessibilityLabel(m.label)
     }
 }
@@ -326,6 +326,7 @@ struct AccountRound: View {
             }
             .padding(.horizontal, 5)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(Circle()).accessibilityElement(children: .ignore).accessibilityLabel("Stundenkonto \(Fmt.signed(m.account))")
     }
 }
