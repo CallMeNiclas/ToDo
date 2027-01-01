@@ -93,6 +93,7 @@ final class ClockedUITests: XCTestCase {
         for page in ["live", "live-knapp", "live-plus", "live-kippt"] {
             launch(page)
             XCUIDevice.shared.press(.home)
+            if page == "live" { sleep(12) } // beim allerersten Mal lädt iOS die Erweiterung erst
             if page == "live-kippt" { sleep(80) } // die App schläft, iOS muss selbst auf Überstunden umschalten
             sleep(3)
             shot("d-\(page)-insel")

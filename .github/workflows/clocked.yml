@@ -128,7 +128,8 @@ jobs:
         include:
           - { name: Seiten, tests: '-only-testing:ClockedUITests/ClockedUITests/test1Seiten' }
           - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten -skip-testing:ClockedUITests/ClockedUITests/test5Live -skip-testing:ClockedUITests/ClockedUITests/test8Widgets' }
-          - { name: Live und Widgets, tests: '-only-testing:ClockedUITests/ClockedUITests/test5Live -only-testing:ClockedUITests/ClockedUITests/test8Widgets' }
+          - { name: Live, tests: '-only-testing:ClockedUITests/ClockedUITests/test5Live' }
+          - { name: Widgets, tests: '-only-testing:ClockedUITests/ClockedUITests/test8Widgets' }
     name: Prüfen (${{ matrix.name }})
     runs-on: macos-26
     timeout-minutes: 60
@@ -157,7 +158,10 @@ jobs:
           xcrun simctl bootstatus "$DEV" -b
           xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd ${{ matrix.tests }} test-without-building > test.log 2>&1 || true
           grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE" test.log | cut -c1-300 | head -40 || true
-          grep -q "TEST EXECUTE SUCCEEDED" test.log || tail -25 test.log | cut -c1-300
+          if ! grep -q "TEST EXECUTE SUCCEEDED" test.log; then
+            echo "--- Ablauf"; uptime; grep -E "error:|^    t = " test.log | cut -c1-900 | tail -60
+            echo "--- Abstürze"; find ~/Library/Logs/DiagnosticReports -name "*.ips" -mmin -40 2>/dev/null | head -5 | while read -r f; do echo "== $(basename "$f")"; head -c 3500 "$f"; echo; done
+          fi
 
       - name: Bilder ins Protokoll
         run: python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q pillow && "$RUNNER_TEMP/v/bin/python" clocked/ci/bilder.py /tmp/clocked-shots
