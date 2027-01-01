@@ -1,0 +1,64 @@
+# Clocked – Arbeitszeit-App (SwiftUI) mit Live-Aktivität.
+# Das Xcode-Projekt wird nicht eingecheckt, sondern von XcodeGen erzeugt (siehe .github/workflows/clocked.yml).
+name: Clocked
+options:
+  bundleIdPrefix: de.callmeniclas
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: de
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_EMIT_LOC_STRINGS: NO
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_PREVIEWS: NO
+targets:
+  Clocked:
+    type: application
+    platform: iOS
+    sources: [App, Core, Shared, Fonts/Archivo.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.callmeniclas.clocked
+        PRODUCT_NAME: Clocked
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: ClockedWidgets
+        embed: true
+  ClockedWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared, Fonts/Archivo.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.callmeniclas.clocked.widgets
+        PRODUCT_NAME: ClockedWidgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        SKIP_INSTALL: YES
+  ClockedUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Clocked
+schemes:
+  Clocked:
+    build:
+      targets:
+        Clocked: all
+        ClockedWidgets: all
+        ClockedUITests: [test]
+    test:
+      targets: [ClockedUITests]
+    archive:
+      config: Release

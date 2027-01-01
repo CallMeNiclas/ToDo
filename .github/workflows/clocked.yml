@@ -1,0 +1,164 @@
+# Clocked (clocked/): prüfen, im Simulator fotografieren, zu TestFlight hochladen.
+# - Arbeits-Branches: Rechenkern testen, App bauen, Bilder mit erfundenen Beispieldaten ins Protokoll. Nichts wird hochgeladen.
+# - main: signieren und zu TestFlight, bei jeder Änderung unter clocked/.
+# - Jeden Montag: ist der neueste TestFlight-Build 42 Tage alt, entsteht ein neuer. TestFlight-Builds laufen nach 90 Tagen ab;
+#   so ist spätestens nach 48 Tagen einer da, und wenn ein Lauf scheitert, folgt der nächste Versuch noch vor Tag 60.
+name: Clocked
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['clocked/**', '.github/workflows/clocked.yml']
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Mac für TestFlight: macos-15-intel (meist sofort frei) oder macos-26'
+        default: macos-15-intel
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clocked-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  faellig:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # Zeitplan aktiv halten
+    outputs:
+      bauen: ${{ github.event_name != 'schedule' && 'ja' || steps.alter.outputs.bauen }}
+    steps:
+      # GitHub schaltet Zeitpläne nach 60 Tagen ohne Änderung im Repo ab: jede Woche neu einschalten.
+      - name: Zeitplan aktiv halten
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/clocked.yml/enable"
+      - uses: actions/checkout@v4
+      - name: Alter des neuesten Builds
+        id: alter
+        if: github.event_name == 'schedule'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: pip install -q 'pyjwt[crypto]' && python3 clocked/ci/asc.py faellig 42
+
+  testflight:
+    needs: faellig
+    if: needs.faellig.outputs.bauen == 'ja'
+    runs-on: ${{ inputs.mac || 'macos-15-intel' }}
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rechenkern testen
+        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern"
+
+      - name: Apple-Zugang prüfen
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q 'pyjwt[crypto]'
+          "$RUNNER_TEMP/venv/bin/python" clocked/ci/asc.py pruefen
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+          for v in "$(clean "$ASC_KEY_ID")" "$(clean "$ASC_ISSUER_ID")" "$(clean "$APPLE_TEAM_ID")"; do echo "::add-mask::$v"; done
+          printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$RUNNER_TEMP/AuthKey.p8"
+          {
+            echo "C_KEY_ID=$(clean "$ASC_KEY_ID")"
+            echo "C_ISSUER_ID=$(clean "$ASC_ISSUER_ID")"
+            echo "C_TEAM_ID=$(clean "$APPLE_TEAM_ID")"
+          } >> "$GITHUB_ENV"
+
+      - name: Projekt erzeugen
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          bash ios/ci/xcodegen.sh clocked
+
+      - name: Signieren und zu TestFlight hochladen
+        run: |
+          cd clocked
+          set -o pipefail
+          BUILD=$(( ${{ github.run_number }} + 100 ))
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" -authenticationKeyID "$C_KEY_ID" -authenticationKeyIssuerID "$C_ISSUER_ID")
+          ARCHIVE="$RUNNER_TEMP/Clocked.xcarchive"
+          # Ohne Signatur bauen: sonst legt Xcode auf jedem frischen Mac ein neues Entwickler-Zertifikat an (siehe ci/signing.py).
+          xcodebuild -project Clocked.xcodeproj -scheme Clocked -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
+            CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="$C_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log
+          python3 ci/signing.py prepare "$ARCHIVE"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $C_TEAM_ID" ExportOptions.plist
+          # Erst als Datei exportieren und die Signatur prüfen, dann hochladen.
+          cp ExportOptions.plist ExportCheck.plist
+          /usr/libexec/PlistBuddy -c "Set :destination export" ExportCheck.plist
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist ExportCheck.plist -exportPath "$RUNNER_TEMP/check" \
+            "${AUTH[@]}" 2>&1 | tee check.log | grep -E "error:|EXPORT (SUCCEEDED|FAILED)" || true
+          grep -q "EXPORT SUCCEEDED" check.log
+          python3 ci/signing.py check "$RUNNER_TEMP/check" "$BUILD"
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" 2>&1 | tee export.log | grep -E "error:|EXPORT (SUCCEEDED|FAILED)|Upload" || true
+          grep -q "EXPORT SUCCEEDED" export.log
+          echo "Clocked $BUILD ist zu TestFlight unterwegs (Verarbeitung bei Apple dauert ca. 5–15 Min.)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs bei Fehler
+        if: failure()
+        run: |
+          cd clocked
+          for f in archive.log check.log export.log; do [ -f "$f" ] && { echo "=== $f"; grep -B2 -A6 -E "error:|failed" "$f" | head -150; }; done || true
+
+  pruefen:
+    if: github.ref != 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix: # gleichzeitig statt nacheinander
+        include:
+          - { name: Seiten, tests: '-only-testing:ClockedUITests/ClockedUITests/test1Seiten' }
+          - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten' }
+    name: Prüfen (${{ matrix.name }})
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rechenkern testen
+        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern"
+
+      - name: App bauen
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          bash ios/ci/xcodegen.sh clocked
+          cd clocked
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; a=[(x['name'],x['udid']) for k in sorted(d) if 'iOS-26' in k for x in d[k]]; print(next(u for n in ('iPhone 17 Pro Max','iPhone 16 Pro Max','iPhone 17 Pro') for m,u in reversed(a) if m==n))")
+          echo "DEV=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEV" || true
+          xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee build.log \
+            | grep -E "error:|warning: .*(nearly matches|never used)|BUILD (SUCCEEDED|FAILED)" | sort -u || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+
+      - name: Bilder machen
+        run: |
+          cd clocked
+          xcrun simctl bootstatus "$DEV" -b
+          xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd ${{ matrix.tests }} test-without-building > test.log 2>&1 || true
+          grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE" test.log | cut -c1-300 | head -40 || true
+          grep -q "TEST EXECUTE SUCCEEDED" test.log || tail -25 test.log | cut -c1-300
+
+      - name: Bilder ins Protokoll
+        run: python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q pillow && "$RUNNER_TEMP/v/bin/python" clocked/ci/bilder.py /tmp/clocked-shots
+
+      - name: Ergebnis
+        run: grep -q "TEST EXECUTE SUCCEEDED" clocked/test.log

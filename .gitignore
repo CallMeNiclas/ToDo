@@ -12,3 +12,6 @@ ios/build/
 ios/preview/build/
 ios/preview/*.log
 __pycache__/
+clocked/Clocked.xcodeproj/
+clocked/build/
+clocked/*.log
