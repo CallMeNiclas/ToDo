@@ -151,6 +151,10 @@ jobs:
           xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build.log \
             | grep -E "error:|warning: .*(nearly matches|never used)|BUILD (SUCCEEDED|FAILED)" | sort -u || true
           grep -q "TEST BUILD SUCCEEDED" build.log
+          APP=build/dd/Build/Products/Debug-iphonesimulator/Clocked.app
+          for i in "$APP/Info.plist" "$APP/PlugIns/ClockedWidgets.appex/Info.plist"; do
+            python3 -c 'import plistlib,sys; f=plistlib.load(open(sys.argv[1],"rb"))["UIDeviceFamily"]; print("Geräte:", f); sys.exit(f!=[1] and "::error::Clocked muss nur für das iPhone gebaut sein")' "$i"
+          done
 
       - name: Bilder machen
         run: |

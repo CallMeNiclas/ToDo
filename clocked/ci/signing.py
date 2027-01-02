@@ -52,6 +52,8 @@ def check(folder, build):
         bad += [f"{info['CFBundleIdentifier']}: {k}" for k, v in want.items() if have.get(k) != v]
         if have.get("get-task-allow"):
             bad.append(f"{info['CFBundleIdentifier']}: get-task-allow")
+        if info.get("UIDeviceFamily") != [1]: # mit iPad verlangt Apple alle Ausrichtungen
+            bad.append(f"{info['CFBundleIdentifier']}: nicht nur für das iPhone gebaut")
         if info["CFBundleVersion"] != build:
             bad.append(f"{info['CFBundleIdentifier']}: Build {info['CFBundleVersion']} statt {build}")
         sig = subprocess.run(["codesign", "-dvv", path], capture_output=True, text=True).stderr
