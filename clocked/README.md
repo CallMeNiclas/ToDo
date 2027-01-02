@@ -1,17 +1,18 @@
 # Clocked
 
-Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig, teilt mit NTD's nur das Repo und den Apple-Zugang.
+Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig, teilt mit NTD's das Repo, den Apple-Zugang und den Server, über den Claude Zugriff bekommt.
 
 **Öffentliches Repo:** keine echten Arbeitszeiten, Adressen oder Vertragsdaten in Code, Tests und Bildern. Beispieldaten sind erfunden.
 
 | Ordner | Inhalt |
 |---|---|
 | `Core/` | Rechenkern ohne iOS: Pausen, Soll, Überstunden, Feiertage NRW, Stempeln. Läuft auf der Kommandozeile |
-| `App/` | Oberfläche, Speicher (`Store`), Standort (`Geo`), Mitteilungen (`Notify`) |
+| `App/` | Oberfläche, Speicher (`Store`), Standort (`Geo`), Mitteilungen (`Notify`), Abgleich mit dem Server (`Cloud`) |
 | `Shared/` | Farben, Schrift, Knöpfe, Ablage für die Widgets (`Shelf`) |
 | `Widgets/` | Live-Aktivität, Dynamic Island und fünf Widgets; `Faces.swift` zeichnet, die Seite `-demo widgets` zeigt alle Zustände |
 | `UITests/` | Bilder aller Seiten und die wichtigsten Handgriffe |
-| `ci/` | Tests des Rechenkerns, Signierung, App Store Connect, Bilder |
+| `ci/` | Tests des Rechenkerns, Signierung, App Store Connect, Bilder, Testserver für den Simulator |
+| `../src/clocked.js`, `../src/clocked-rules.js` | Server: Abgleich, Claude-Konnektor, dieselben Rechenregeln in JavaScript |
 | `icon.svg`, `icon-dark.svg` | App-Icon, `node clocked/icons.cjs` erzeugt die PNGs |
 
 ## Regeln
@@ -27,8 +28,17 @@ Persönliche Arbeitszeit-App für iOS (SwiftUI, ohne Mac gebaut). Eigenständig,
 - **Live-Aktivität:** iOS zeichnet sie ohne die App genau einmal neu, zum Feierabend, manchmal ein bis zwei Minuten verspätet; so lange steht dort 0:00. Die Mitteilung kommt pünktlich. Wer danach noch über 12 Stunden kommt, sieht dort bis zum nächsten Öffnen bis zu 30 Min. zu viel; App und Widgets stimmen.
 - **Standort:** unter 5 Min. da = vorbeigefahren, wird verworfen. Homeoffice und Dienstreise laufen beim Verlassen weiter.
 
+## Claude
+- **Konnektor:** `https://todo.hinske-niclas.workers.dev/clocked/mcp`, eigene Anmeldung (`/clocked/authorize`), getrennt von NTD's. Werkzeuge in `src/clocked.js` (`TOOLS`).
+- **Das iPhone ist das Original** und läuft ohne Netz vollständig. In der App unter Einstellungen → Claude verbinden; erst dann liegen die Zeiten auch auf dem Server (Tabellen `clocked_*`). „Trennen“ löscht sie dort. Die Firmenadresse verlässt das iPhone nie.
+- **Abgleich (`Core/Sync.swift`, `App/Cloud.swift`):** Die App merkt sich den letzten gemeinsamen Stand und schickt nur, was sich seitdem geändert hat, mit der Fassung, von der sie ausging. Ist der Server schon weiter, lehnt er ab, und die App führt zusammen: Wer etwas geändert hat, gewinnt, je Zeit und Feld; haben es beide, gilt das iPhone.
+- **Claude ändert:** ganz oder gar nicht, mit Protokoll (90 Tage) und Zurücknehmen. Danach weckt eine leise Mitteilung die App.
+- **Rechenregeln stehen zweimal** (Swift und JavaScript). `ci/tests/faelle.json` hält beide zusammen: Wer eine Regel ändert, ändert sie an beiden Stellen und schreibt die Fälle mit `./kern clocked/ci/tests/faelle.json neu` neu.
+- **Nach einem Neustart des iPhones** sind die Daten bis zum ersten Entsperren nicht lesbar. So lange speichert und stempelt die App nichts und holt es danach nach.
+
 ## Bauen
-- Rechenkern: `swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o kern && ./kern`
+- Rechenkern: `swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o kern && ./kern clocked/ci/tests/faelle.json`
+- Server: `node scripts/test-clocked.mjs`; mit `npx wrangler dev` (`DEV_LOGIN=1`) auch `node scripts/test-clocked-mcp.mjs`
 - `.github/workflows/clocked.yml`: Branch `claude/**` = prüfen und Bilder ins Protokoll (`ci/bilder.py lesen`), `main` = TestFlight
 - **Nie abgelaufen:** jeden Montag fragt der Workflow App Store Connect nach dem neuesten Build. Ab 42 Tagen entsteht ein neuer, also spätestens nach 48; scheitert der Lauf, folgt der nächste Versuch eine Woche später (TestFlight: 90 Tage). Der Zeitplan schaltet sich selbst wieder ein, weil GitHub ihn nach 60 Tagen ohne Änderung im Repo abstellt.
 - Secrets wie bei NTD's: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID`

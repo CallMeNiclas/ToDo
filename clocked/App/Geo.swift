@@ -29,6 +29,7 @@ import SwiftUI
     func refresh() {
         status = manager.authorizationStatus
         precise = manager.accuracyAuthorization == .fullAccuracy
+        guard !Store.shared.locked else { return } // die Adresse ist noch nicht lesbar: nichts abschalten
         let s = Store.shared.settings, p = s.place
         let old = manager.monitoredRegions.first { $0.identifier == Geo.region } as? CLCircularRegion
         guard let lat = p.latitude, let lon = p.longitude, s.autoIn || s.autoOut, CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
@@ -50,6 +51,7 @@ import SwiftUI
     }
 
     private func report(_ now: Bool) {
+        guard !Store.shared.locked else { return } // wird nach dem Entsperren nachgeholt
         let before = inside
         inside = now
         if let before, before != now { Store.shared.moved(inside: now) }

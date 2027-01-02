@@ -47,6 +47,10 @@
 	<string>Damit Clocked deine Firma auf der Karte findet.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Damit Clocked dich beim Ankommen in der Firma ein- und beim Verlassen ausstempelt, auch wenn die App zu ist. Der Standort bleibt auf deinem iPhone.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIApplicationSceneManifest</key>

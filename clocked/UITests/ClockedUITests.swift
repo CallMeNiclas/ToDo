@@ -144,6 +144,51 @@ final class ClockedUITests: XCTestCase {
         }
     }
 
+    /// Die echte App gegen ci/server.mjs: abgleichen, Claude ändert den Tag, Mitteilung antippen, neu starten, trennen
+    func test9Claude() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-server", "http://localhost:8799", "-token", "clocked-test"]
+        app.launch()
+        scroll(app)
+        app.buttons["Ohne Adresse starten"].tap()
+        let allow = springboard.buttons.matching(NSPredicate(format: "label IN {'Allow', 'Erlauben'}")).firstMatch
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        app.buttons["Einstempeln"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Büro, seit'")).firstMatch.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        // Der Server sieht den laufenden Tag und ändert als Claude den Tag auf Homeoffice.
+        let note = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Von Claude geändert'")).firstMatch
+        if note.waitForExistence(timeout: 30) { shot("g-mitteilung"); note.tap() } else { shot("g-mitteilung-fehlt"); XCTFail("keine Mitteilung von Claude"); app.activate() }
+        XCTAssertTrue(app.buttons["Sichern"].waitForExistence(timeout: 10), "Die Mitteilung öffnet den Tag")
+        shot("g-tag")
+        app.buttons["Abbrechen"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Homeoffice, seit'")).firstMatch.waitForExistence(timeout: 10), "Claudes Änderung ist da")
+        shot("g-heute")
+        // Ausstempeln, App schließen; Claude macht daraus eine Dienstreise, ohne dass die App es mitbekommt.
+        app.buttons["Ausstempeln"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ausgestempelt um'")).firstMatch.waitForExistence(timeout: 5))
+        sleep(4)
+        app.terminate()
+        sleep(4)
+        app.launch()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ausgestempelt um'")).firstMatch.waitForExistence(timeout: 10), "Die Zeiten sind nach dem Neustart noch da")
+        sleep(4)
+        app.buttons["Ändern"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Dienstreise' AND (selected == true OR value CONTAINS 'Dienstreise' OR label BEGINSWITH 'Dienstreise')")).firstMatch.waitForExistence(timeout: 10))
+        shot("g-neustart")
+        app.buttons["Abbrechen"].tap()
+        app.buttons["Einstellungen"].tap()
+        XCTAssertTrue(app.staticTexts["Adresse für Claude"].waitForExistence(timeout: 5))
+        shot("g-verbunden")
+        app.buttons["Trennen"].tap()
+        let yes = app.buttons["Trennen und vom Server löschen"].firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 5))
+        shot("g-trennen")
+        yes.tap()
+        XCTAssertTrue(app.buttons["Verbinden"].waitForExistence(timeout: 10), "getrennt")
+        shot("g-getrennt")
+    }
+
     /// Echte Widgets auf dem Home-Bildschirm: lesen sie die Daten der App, und stempelt der Knopf, ohne dass sie aufgeht?
     func test8Widgets() {
         launch("live-leer")

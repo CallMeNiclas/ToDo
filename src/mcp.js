@@ -535,7 +535,15 @@ class RpcError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-async function handleRpc(env, msg) {
+/** What a connector consists of: NTD's here, Clocked in clocked.js. */
+const NTD = {
+  info: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
+  instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben; Urlaub, Krankheit und Pausen für Habits mit manage_break. Notizen (get_notes, add_notes, update_notes, convert_notes) sind lose Punkte je Tag, die noch keine Aufgaben sind: Halbgares aus Nics Gehirndumps dort eintragen; umwandeln, abhaken und verwerfen erst nach Nics Zusage.",
+  tools: TOOLS,
+  call: callTool,
+};
+
+async function handleRpc(env, msg, server) {
   const { id, method, params } = msg;
   const result = (r) => ({ jsonrpc: '2.0', id, result: r });
   switch (method) {
@@ -543,16 +551,17 @@ async function handleRpc(env, msg) {
       return result({
         protocolVersion: PROTOCOL_VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'todo', title: "NTD's – Nic's To-Do's", version: '2.0.0' },
-        instructions: "Persönliche To-Do-App von Nic (Europe/Berlin), aufgebaut wie Things 3: Inbox, Heute (inkl. Heute Abend), Geplant, Jederzeit (ohne Datum oder mit Label „jederzeit“); Bereiche → Projekte → Überschriften; Checklisten. Für den Tag mit get_overview starten. Datum über when/due_date (YYYY-MM-DD), Deadline als eigenes Feld, Prioritäten 1 (hoch) bis 4. Aufgaben mit Uhrzeit bekommen automatisch eine Push-Erinnerung. Daily Missions = höchstens 2 Aufgaben pro Tag, oben in Heute; nur P1 oder Deadline an dem Tag, sonst wird die Aufgabe dadurch P1. Setzen mit daily_mission in add_tasks/update_tasks. Nic und Claude legen sie sonntagabends im Briefing für die kommende Woche fest: dafür mit get_week starten, je Tag bis zu 2 vorschlagen und erst nach Nics Zusage eintragen. Habits (get_habits, log_habit, manage_habit) sind keine Aufgaben; Urlaub, Krankheit und Pausen für Habits mit manage_break. Notizen (get_notes, add_notes, update_notes, convert_notes) sind lose Punkte je Tag, die noch keine Aufgaben sind: Halbgares aus Nics Gehirndumps dort eintragen; umwandeln, abhaken und verwerfen erst nach Nics Zusage.",
+        serverInfo: server.info,
+        instructions: server.instructions,
       });
     case 'ping':
       return result({});
     case 'tools/list':
-      return result({ tools: TOOLS });
+      return result({ tools: server.tools });
     case 'tools/call':
       try {
-        const data = await callTool(env, params?.name, params?.arguments || {});
+        const data = await server.call(env, params?.name, params?.arguments || {});
+        if (data === undefined) throw new RpcError(-32602, 'Unknown tool: ' + params?.name);
         return result({ content: [{ type: 'text', text: JSON.stringify(data, null, 1) }], structuredContent: Array.isArray(data) ? { items: data } : data });
       } catch (e) {
         if (e instanceof RpcError) throw e;
@@ -569,7 +578,7 @@ async function handleRpc(env, msg) {
   }
 }
 
-export async function handleMcp(request, env) {
+export async function handleMcp(request, env, server = NTD) {
   if (request.method === 'GET') return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
   if (request.method === 'DELETE') return new Response(null, { status: 204 });
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
@@ -579,7 +588,7 @@ export async function handleMcp(request, env) {
   const out = [];
   for (const msg of batch ? body : [body]) {
     if (msg.id === undefined || msg.id === null) continue;
-    try { out.push(await handleRpc(env, msg)); } catch (e) { out.push({ jsonrpc: '2.0', id: msg.id, error: { code: e.code || -32603, message: e.message } }); }
+    try { out.push(await handleRpc(env, msg, server)); } catch (e) { out.push({ jsonrpc: '2.0', id: msg.id, error: { code: e.code || -32603, message: e.message } }); }
   }
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0]);

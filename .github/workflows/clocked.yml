@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Rechenkern testen
-        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern"
+        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern" clocked/ci/tests/faelle.json
 
       - name: Apple-Zugang prüfen
         run: |
@@ -120,6 +120,17 @@ jobs:
           cd clocked
           for f in archive.log check.log export.log; do [ -f "$f" ] && { echo "=== $f"; grep -B2 -A6 -E "error:|failed" "$f" | head -150; }; done || true
 
+  server:
+    name: Prüfen (Server)
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/test-clocked.mjs
+
   pruefen:
     if: github.ref != 'refs/heads/main'
     strategy:
@@ -127,9 +138,10 @@ jobs:
       matrix: # gleichzeitig statt nacheinander
         include:
           - { name: Seiten, tests: '-only-testing:ClockedUITests/ClockedUITests/test1Seiten' }
-          - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten -skip-testing:ClockedUITests/ClockedUITests/test5Live -skip-testing:ClockedUITests/ClockedUITests/test8Widgets' }
+          - { name: Handgriffe, tests: '-skip-testing:ClockedUITests/ClockedUITests/test1Seiten -skip-testing:ClockedUITests/ClockedUITests/test5Live -skip-testing:ClockedUITests/ClockedUITests/test8Widgets -skip-testing:ClockedUITests/ClockedUITests/test9Claude' }
           - { name: Live, tests: '-only-testing:ClockedUITests/ClockedUITests/test5Live' }
           - { name: Widgets, tests: '-only-testing:ClockedUITests/ClockedUITests/test8Widgets' }
+          - { name: Claude, tests: '-only-testing:ClockedUITests/ClockedUITests/test9Claude' }
     name: Prüfen (${{ matrix.name }})
     runs-on: macos-26
     timeout-minutes: 60
@@ -137,10 +149,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Rechenkern testen
-        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern"
+        run: swiftc clocked/Core/*.swift clocked/ci/tests/main.swift -o "$RUNNER_TEMP/kern" && "$RUNNER_TEMP/kern" clocked/ci/tests/faelle.json
+
+      - uses: actions/setup-node@v4
+        if: matrix.name == 'Claude'
+        with: { node-version: 22 }
 
       - name: App bauen
         run: |
+          # Nur hier darf die App mit einem Server ohne Verschlüsselung auf demselben Rechner reden.
+          if [ "${{ matrix.name }}" = Claude ]; then /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" clocked/App/Info.plist; fi
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           bash ios/ci/xcodegen.sh clocked
           cd clocked
@@ -160,8 +178,13 @@ jobs:
         run: |
           cd clocked
           xcrun simctl bootstatus "$DEV" -b
+          if [ "${{ matrix.name }}" = Claude ]; then
+            node ci/server.mjs "$DEV" > server.log 2>&1 &
+            for _ in $(seq 20); do grep -q bereit server.log && break; sleep 1; done
+          fi
           xcodebuild -project Clocked.xcodeproj -scheme Clocked -destination "id=$DEV" -derivedDataPath build/dd ${{ matrix.tests }} test-without-building > test.log 2>&1 || true
           grep -E "error:|Test Case.*(passed|failed)|TEST EXECUTE|FEIERABEND" test.log | cut -c1-300 | head -40 || true
+          if [ -f server.log ]; then echo "--- Server"; grep -v Warning server.log | cut -c1-1200 | head -80; fi
           if ! grep -q "TEST EXECUTE SUCCEEDED" test.log; then
             echo "--- Ablauf"; uptime; grep -E "error:|^    t = " test.log | cut -c1-900 | tail -60
             echo "--- Abstürze"; find ~/Library/Logs/DiagnosticReports -name "*.ips" -mmin -40 2>/dev/null | head -5 | while read -r f; do echo "== $(basename "$f")"; head -c 3500 "$f"; echo; done

@@ -234,5 +234,126 @@ check("Widgets: sonst um Mitternacht", AppData().ticks(from: at(friday, "12:00")
 let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(a))
 check("Speichern und Laden", back.days, a.days)
 
+// Abgleich mit dem Server
+do {
+    func day(_ spans: [(String, String?)], _ ids: [UUID], tag: String = Tag.office) -> Day { var d = work(mo27, spans, tag: tag); for i in d.blocks.indices { d.blocks[i].id = ids[i] }; return d }
+    func text(_ d: SyncDay?) -> String {
+        guard let d else { return "leer" }
+        if d.kind != .work { return d.kind.title }
+        func c(_ t: Int) -> String { hm(Int(Date(timeIntervalSince1970: Double(t)).timeIntervalSince(Cal.date(mo27)))) }
+        return d.blocks.map { "\(c($0.start))-\($0.end.map(c) ?? "")" + ($0.tag == Tag.office ? "" : " " + $0.tag) }.joined(separator: ", ") + (d.pause.map { " P\($0)" } ?? "")
+    }
+    let x = UUID(), y = UUID(), z = UUID()
+    func both(_ base: Day?, _ mine: Day?, _ theirs: Day?) -> String { text(SyncDay.merge(base: SyncDay(base), mine: SyncDay(mine), theirs: SyncDay(theirs))) }
+    let open = day([("08:10", nil)], [x]), early = day([("07:45", nil)], [x]), done = day([("08:10", "17:00")], [x])
+    check("Abgleich: nur Claude", both(open, open, early), "7:45-")
+    check("Abgleich: nur iPhone", both(open, done, open), "8:10-17:00")
+    check("Abgleich: Claude früherer Beginn, iPhone ausgestempelt", both(open, done, early), "7:45-17:00")
+    check("Abgleich: beide den Beginn, iPhone gilt", both(open, day([("08:00", nil)], [x]), early), "8:00-")
+    var pause = open; pause.manualBreak = 20
+    check("Abgleich: Pause von Claude, Feierabend vom iPhone", both(open, done, pause), "8:10-17:00 P20")
+    check("Abgleich: Claude legt Zeit an, iPhone eine andere", both(nil, day([("13:00", "17:00")], [x]), day([("08:00", "12:00")], [y], tag: "home")), "8:00-12:00 home, 13:00-17:00")
+    check("Abgleich: beide eingestempelt, eine Zeit", both(nil, day([("08:20", nil)], [x]), day([("08:00", nil)], [y])), "8:00-")
+    check("Abgleich: Claude eingestempelt, iPhone schon fertig", both(nil, day([("08:20", "12:00")], [x]), day([("08:00", nil)], [y])), "8:00-12:00")
+    check("Abgleich: überlappend und beendet", both(nil, day([("08:20", "12:00")], [x]), day([("11:00", "15:00")], [y])), "8:20-15:00")
+    check("Abgleich: geleert gegen geändert", both(done, nil, day([("08:10", "18:00")], [x])), "8:10-18:00")
+    check("Abgleich: beide geleert", both(done, nil, nil), "leer")
+    check("Abgleich: Urlaub von Claude, iPhone arbeitet", both(nil, open, Day(key: mo27, kind: .vacation)), "8:10-")
+    check("Abgleich: Urlaub von Claude", both(nil, nil, Day(key: mo27, kind: .vacation)), "Urlaub")
+    check("Abgleich: Beginn nach dem Ende gilt nicht", both(day([("08:00", "17:00")], [x]), day([("08:00", "09:00")], [x]), day([("10:00", "17:00")], [x])), "8:00-9:00")
+    check("Abgleich: drei Zeiten", both(day([("08:00", "10:00"), ("11:00", "12:00")], [x, y]), day([("08:00", "10:30"), ("11:00", "12:00")], [x, y]), day([("08:00", "10:00"), ("13:00", "14:00")], [x, z])), "8:00-10:30, 13:00-14:00")
+
+    var a = AppData(), s = Shadow()
+    a.settings.place = Place(name: "Firma", address: "Musterstraße 1", latitude: 50, longitude: 7)
+    a.days[mo27] = open
+    a.days["2027-01-05"] = Day(key: "2027-01-05") // leer zählt nicht
+    var vac = Day(key: "2027-01-06", kind: .vacation); vac.blocks = done.blocks // im Blatt „Zeiten ändern“ bleiben die alten Zeiten stehen
+    a.days["2027-01-06"] = vac
+    let first = a.pending(s)
+    check("Erster Abgleich", first.map(\.key), [mo27, "2027-01-06", "settings"])
+    check("Urlaub ohne Zeiten", first[1].day, SyncDay(kind: .vacation))
+    let wire = String(data: try JSONEncoder().encode(first), encoding: .utf8)!
+    check("Die Adresse bleibt hier", wire.contains("Muster") || wire.contains("latitude") || wire.contains("place"), false)
+    func reply(_ l: [SyncItem], _ rev: Int) -> [SyncItem] { l.map { var n = $0; n.rev = rev; n.base = nil; return n } }
+    check("Echo ändert nichts", a.take(reply(first, 1), sent: first, shadow: &s, now: later), false)
+    check("Danach nichts mehr offen", a.pending(s), [])
+    check("Zeiten unverändert", a.days[mo27], open)
+
+    // unterwegs ausgestempelt, während die Anfrage lief
+    a.days[mo27]!.blocks[0].start = at(mo27, "08:00")
+    let second = a.pending(s)
+    a.days[mo27]!.blocks[0].start = at(mo27, "08:10") // wieder zurückgestellt
+    check("Zurückgestellt bleibt zurückgestellt", a.take(reply(second, 2), sent: second, shadow: &s, now: later), false)
+    check("… und geht noch einmal hin", a.pending(s).map(\.base), [2])
+    _ = a.take(reply(a.pending(s), 3), sent: a.pending(s), shadow: &s, now: later)
+
+    // Claude ändert Tag und Vertrag, hier kommt ein Tag-Name dazu
+    var theirs = s.settings!; theirs.contract = 30 * 60; theirs.tags.append(Tag(id: "k", name: "Kunde", color: 3))
+    a.settings.tags[1].name = "Zuhause"
+    check("Claude hat geändert", a.take([SyncItem(key: mo27, rev: 4, by: "claude", day: SyncDay(early)), SyncItem(key: "2027-01-06", rev: 4, by: "claude"), SyncItem(key: "settings", rev: 5, by: "claude", settings: theirs)], sent: [], shadow: &s, now: later), true)
+    check("Beginn von Claude", a.days[mo27]!.blocks[0].start, at(mo27, "07:45"))
+    check("Dieselbe Zeit", a.days[mo27]!.blocks[0].id, x)
+    check("Urlaub weg", a.days["2027-01-06"], nil)
+    check("Vertrag und Tags", "\(a.settings.contract) \(a.settings.tags.map(\.name))", "1800 [\"Büro\", \"Zuhause\", \"Dienstreise\", \"Kunde\"]")
+    check("Die Firma bleibt", a.settings.place.address, "Musterstraße 1")
+    check("Offen ist nur der eigene Tag-Name", a.pending(s).map { "\($0.key) \($0.base!)" }, ["settings 5"])
+
+    // neues iPhone: alles kommt vom Server zurück
+    var new = AppData(), empty = Shadow()
+    let all = reply(a.pending(Shadow()), 7)
+    check("Neu installiert", new.take(all, sent: new.pending(empty), shadow: &empty, now: later), true)
+    check("… gleicher Stand", new.pending(empty), [])
+    check("… gleiche Zeiten", SyncDay(new.days[mo27]), SyncDay(a.days[mo27]))
+}
+
+// Der Server rechnet mit eigenem Code (src/clocked-rules.js). Diese erfundenen Fälle prüfen beide Seiten gegen dieselben Zahlen:
+// „./kern faelle.json“ vergleicht, „./kern faelle.json neu“ schreibt sie neu, scripts/test-clocked.mjs liest sie.
+struct Fall: Codable {
+    struct Totals: Codable { var net, pause, target, diff, weekend: Int }
+    struct Want: Codable { var nets: [String: Int]; var account: Int; var week, month: Totals; var split: [String: Int]; var doneAt: Int?; var weekDoneAt: Int?; var no: Int }
+    var now: Int, today: String, settings: SyncSettings, days: [String: SyncDay], want: Want
+}
+if CommandLine.arguments.count > 1 {
+    var seed: UInt64 = 27
+    func rnd(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+    let faelle = (0..<36).map { n -> Fall in
+        var a = AppData(), ids = 0
+        a.settings.contract = [2400, 2250, 1800, 2310][n % 4]
+        a.settings.carry = (rnd(200) - 120) * 1740
+        a.settings.start = Cal.add(rnd(330), to: "2026-10-20")
+        let today = Cal.add(rnd(40), to: a.settings.start), now = Cal.date(today).addingTimeInterval(Double(5 * 3600 + rnd(18 * 3600)))
+        var k = Cal.add(-2, to: a.settings.start)
+        while k <= Cal.add(6, to: today) {
+            let what = rnd(20)
+            if what < 3 { a.days[k] = Day(key: k, kind: [.vacation, .sick, .off][what]) } else if what < 16, k <= today {
+                var d = Day(key: k), t = 300 + rnd(300)
+                for _ in 0...(rnd(5) / 3) {
+                    let len = 20 + rnd(what == 4 ? 900 : 420)
+                    ids += 1
+                    d.blocks.append(Block(id: UUID(uuidString: "00000000-0000-4000-8000-" + String(format: "%012d", ids))!, start: Cal.date(k).addingTimeInterval(Double(t) * 60), end: Cal.date(k).addingTimeInterval(Double(t + len) * 60), tag: Tag.standard[rnd(3)].id, auto: rnd(2) == 0))
+                    t += len + rnd(120)
+                }
+                if rnd(6) == 0 { d.away = 300 + rnd(2400) }
+                if rnd(8) == 0 { d.manualBreak = rnd(70) }
+                if k == today, n % 3 != 2 { d.blocks = Array(d.blocks.prefix(1)); d.blocks[0].start = min(d.blocks[0].start, Cal.minute(now)); d.blocks[0].end = nil }
+                a.days[k] = d
+            }
+            k = Cal.add(1, to: k)
+        }
+        func t(_ x: Total) -> Fall.Totals { .init(net: x.net, pause: x.pause, target: x.target, diff: x.diff, weekend: x.weekend) }
+        func unix(_ d: Date?) -> Int? { d.map { Int($0.timeIntervalSince1970) } }
+        let month = Cal.monthDays(today), d = a.days[today] ?? Day(key: today), wire = a.days.compactMapValues { SyncDay($0) }
+        a.days = wire.reduce(into: [:]) { $0[$1.key] = $1.value.day($1.key, now: now) }
+        return Fall(now: Int(now.timeIntervalSince1970), today: today, settings: SyncSettings(a.settings), days: wire, want: .init(
+            nets: a.days.mapValues { a.sum($0, at: now).net }, account: a.account(at: now), week: t(a.total(Cal.weekDays(today), at: now)), month: t(a.total(month, at: now)),
+            split: a.split(month, at: now).reduce(into: [:]) { $0[$1.tag.id] = $1.seconds }, doneAt: unix(a.doneAt(d, at: now)), weekDoneAt: unix(a.weekDoneAt(d, at: now)), no: Cal.week(today)))
+    }
+    let e = JSONEncoder()
+    e.outputFormatting = .sortedKeys
+    let lines = try "[\n" + faelle.map { String(data: try e.encode($0), encoding: .utf8)! }.joined(separator: ",\n") + "\n]\n", file = URL(fileURLWithPath: CommandLine.arguments[1])
+    if CommandLine.arguments.last == "neu" { try lines.write(to: file, atomically: true, encoding: .utf8) }
+    check("Fälle für den Server", try String(contentsOf: file, encoding: .utf8) == lines, true)
+}
+
 print(bad == 0 ? "Rechenkern ok" : "\(bad) Fehler")
 exit(bad == 0 ? 0 : 1)

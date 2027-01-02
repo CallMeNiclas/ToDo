@@ -14,7 +14,7 @@ def load(path):
 
 
 def wanted(source, bundle_id):
-    """Nur der gemeinsame Schlüsselbund für die Widgets und die Pflichtangaben; Standort und Live-Aktivität gehen ohne Berechtigung."""
+    """Gemeinsamer Schlüsselbund, Push und die Pflichtangaben; Standort und Live-Aktivität gehen ohne Berechtigung."""
     with open(source) as f:
         ent = plistlib.loads(f.read().replace("$(AppIdentifierPrefix)", TEAM + ".").encode())
     return {**ent, "application-identifier": f"{TEAM}.{bundle_id}", "com.apple.developer.team-identifier": TEAM}
@@ -49,6 +49,8 @@ def check(folder, build):
         info = load(path + "/Info.plist")
         have = plistlib.loads(subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", path], check=True, capture_output=True).stdout)
         want = wanted(source, info["CFBundleIdentifier"])
+        if "aps-environment" in want: # beim Export setzt Apple den Wert für TestFlight
+            want["aps-environment"] = "production"
         bad += [f"{info['CFBundleIdentifier']}: {k}" for k, v in want.items() if have.get(k) != v]
         if have.get("get-task-allow"):
             bad.append(f"{info['CFBundleIdentifier']}: get-task-allow")

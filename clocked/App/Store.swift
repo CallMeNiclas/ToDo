@@ -8,6 +8,10 @@ import SwiftUI
     /// Im Simulator für Bilder: feste Uhrzeit und Beispieldaten
     private(set) var fixedNow: Date?
     private(set) var demo = false
+    /// Beim Start waren keine Daten da: neu installiert
+    private(set) var fresh = false
+    /// Nach einem Neustart des iPhones, vor dem ersten Entsperren: die Datei ist da, aber noch nicht lesbar. Dann auf keinen Fall überschreiben.
+    private(set) var locked = false
     private let file: URL?
 
     private init() {
@@ -22,10 +26,21 @@ import SwiftUI
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: "clocked.json")
         file = url
-        guard let raw = try? Data(contentsOf: url) else { return }
+        load()
+        guard locked else { return }
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { let s = Store.shared; if s.locked { s.load(); s.tell(force: true); Geo.shared.refresh(); Cloud.shared.load() } }
+        }
+    }
+
+    private func load() {
+        guard let file, FileManager.default.fileExists(atPath: file.path) else { return fresh = true }
+        guard let raw = try? Data(contentsOf: file) else { return locked = true }
+        locked = false
         if let d = try? JSONDecoder().decode(AppData.self, from: raw) { data = d } else {
             // nie überschreiben, was sich nicht lesen lässt
-            try? FileManager.default.copyItem(at: url, to: dir.appending(path: "clocked-unlesbar-\(Int(Date().timeIntervalSince1970)).json"))
+            fresh = true
+            try? FileManager.default.copyItem(at: file, to: file.deletingLastPathComponent().appending(path: "clocked-unlesbar-\(Int(Date().timeIntervalSince1970)).json"))
         }
     }
 
@@ -41,11 +56,23 @@ import SwiftUI
         let r = f(&data)
         save()
         tell()
+        Cloud.shared.soon()
         return r
+    }
+
+    /// Übernimmt Änderungen vom Server; `f` sagt, ob es welche gab.
+    func merge(_ f: (inout AppData) -> Bool) -> Bool {
+        var d = data
+        guard f(&d) else { return false }
+        data = d
+        save()
+        tell()
+        return true
     }
 
     /// Alles, was außerhalb der App vom Stand abhängt: Live-Aktivität, Widgets, geplante Mitteilungen
     func tell(force: Bool = false) {
+        guard !locked else { return }
         if fixedNow == nil {
             Live.sync(self)
             Shelf.write(data.excerpt(at: now), force: force)
@@ -54,7 +81,7 @@ import SwiftUI
     }
 
     private func save() {
-        guard let file, let raw = try? JSONEncoder().encode(data) else { return }
+        guard !locked, let file, let raw = try? JSONEncoder().encode(data) else { return }
         // lesbar, sobald das iPhone nach einem Neustart einmal entsperrt war: die Ankunft kommt oft bei gesperrtem Gerät
         try? raw.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
@@ -82,7 +109,7 @@ import SwiftUI
 
     /// Ankunft oder Verlassen vom Standort. Meldet sich mit einer Mitteilung, die sich direkt korrigieren lässt.
     func moved(inside: Bool, at date: Date = Date()) {
-        guard let stamp = change({ inside ? $0.arrive(at: date) : $0.leave(at: date) }) else { return }
+        guard !locked, let stamp = change({ inside ? $0.arrive(at: date) : $0.leave(at: date) }) else { return }
         Notify.stamped(stamp, store: self)
     }
 }

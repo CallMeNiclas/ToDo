@@ -26,14 +26,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         Notify.setup(Store.shared.settings.tags)
         if !Store.shared.demo { Geo.shared.start() }
+        Cloud.shared.soon() // lädt den Schlüssel, meldet sich bei Apple an und gleicht ab
         return true
     }
 
-    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+    func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken key: Data) { Cloud.shared.registered(key) }
+    /// Claude hat etwas geändert: holen, damit App, Live-Aktivität und Widgets stimmen, auch wenn niemand hinschaut
+    func application(_ app: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any]) async -> UIBackgroundFetchResult { await Cloud.shared.sync() ? .newData : .noData }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
+        guard n.request.content.userInfo["claude"] != nil else { return [.banner, .sound] }
+        await Cloud.shared.sync()
+        return [.banner, .list]
+    }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-        guard let day = r.notification.request.content.userInfo["day"] as? String else { return }
-        await MainActor.run { answer(r.actionIdentifier, day) }
+        let info = r.notification.request.content.userInfo, id = r.actionIdentifier
+        if info["claude"] != nil { await Cloud.shared.sync() }
+        guard let day = info["day"] as? String else { return }
+        await MainActor.run { answer(info["claude"] != nil && id == UNNotificationDefaultActionIdentifier ? "edit" : id, day) }
     }
 
     @MainActor private func answer(_ id: String, _ day: String) {
@@ -55,7 +66,7 @@ struct ClockedApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(Store.shared).environmentObject(Nav.shared).environmentObject(Geo.shared)
+                .environmentObject(Store.shared).environmentObject(Nav.shared).environmentObject(Geo.shared).environmentObject(Cloud.shared)
                 .environment(\.locale, Locale(identifier: "de_DE"))
                 .preferredColorScheme(Demo.scheme)
         }
@@ -63,6 +74,7 @@ struct ClockedApp: App {
             guard now == .active else { return }
             if !Store.shared.demo { Geo.shared.refresh() }
             Store.shared.tell(force: true)
+            Cloud.shared.soon()
             if Demo.rings { Task { await Notify.ask() } }
         }
     }

@@ -224,6 +224,7 @@ struct SettingsView: View {
                     Look.line.frame(height: 1)
                     toggle("Wochensoll geschafft", "Alle Tage der Woche zusammen", \.tellWeek, ask: true)
                 }
+                CloudCard()
                 Card(title: "Vertrag") {
                     ContractRow()
                     Look.line.frame(height: 1)

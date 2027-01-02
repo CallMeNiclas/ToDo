@@ -6,6 +6,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 ## Links
 - App: https://todo.hinske-niclas.workers.dev
 - Claude-Connector (MCP): https://todo.hinske-niclas.workers.dev/mcp
+- Zweite App im selben Repo und Worker: **Clocked** (Arbeitszeit), alles dazu in `clocked/README.md`; eigener Connector unter `/clocked/mcp`
 - Repo: https://github.com/CallMeNiclas/ToDo (Branch `main`, Push = automatischer Deploy über Cloudflare Workers Builds, `npm run deploy` inkl. D1-Migrationen)
 
 ## Stack
@@ -104,6 +105,7 @@ Wenn ein neuer Chat startet: diese Datei lesen, dann `README.md` / `SETUP.md` nu
 | `src/tasks.js` | Datenlogik, Validierung, Wiederholungen, Erinnerungsplanung, Filter, Settings |
 | `src/notify.js` | Versand (iOS-App + Pushover + Web-Push, Ersatz bei Ausfall) mit Retry, Geräte-Status, Protokoll, Standort-Webhook |
 | `src/native.js` | iOS-App: Anmeldung, Geräte, APNs-Mitteilungen, Live-Activity-Sync, Widget-Daten, „Später“ |
+| `src/clocked.js`, `src/clocked-rules.js` | Clocked: Abgleich mit der App, Claude-Tools, Rechenregeln |
 | `src/apns.js` | Apple Push (Token-Auth, ES256) |
 | `src/focus.js` | Fokus-Modus: Sitzung, Phasen, Benachrichtigung am Phasenende, Live-Activity-Sync |
 | `src/habits.js` | Habits: Einträge, Ziele, Erinnerungen (Cron), Vorschläge, Statistik- und Wrapped-Daten |

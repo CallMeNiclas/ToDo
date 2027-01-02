@@ -44,6 +44,12 @@ def register():
     for i in IDS.keys() - have:
         call("/v1/bundleIds", body={"data": {"type": "bundleIds", "attributes": {"identifier": i, "name": IDS[i], "platform": "IOS"}}})
         print("Bundle-ID angelegt:", i)
+    # Push für die App einschalten, sonst fehlt die Berechtigung im Profil
+    main = next(b["id"] for b in call("/v1/bundleIds", {"filter[identifier]": APP, "limit": 200}) if b["attributes"]["identifier"] == APP)
+    if "PUSH_NOTIFICATIONS" not in {c["attributes"]["capabilityType"] for c in call(f"/v1/bundleIds/{main}/bundleIdCapabilities")}:
+        call("/v1/bundleIdCapabilities", body={"data": {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
+             "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": main}}}}})
+        print("Push für die App-ID eingeschaltet")
 
 
 def app():
