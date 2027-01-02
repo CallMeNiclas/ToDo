@@ -125,6 +125,7 @@ import SwiftUI
     private struct Ask: Encodable { var since: Int; var items: [SyncItem]; var tz, app: String; var push: String?; var push_env: String }
     private struct Reply: Decodable { var rev: Int; var items: [SyncItem] }
     private struct Empty: Codable {}
+    private struct Said: Decodable { var error: String }
 
     private func run() async -> Bool {
         let store = Store.shared, id = UIApplication.shared.beginBackgroundTask(), info = Bundle.main.infoDictionary
@@ -179,7 +180,6 @@ import SwiftUI
         let (raw, r) = try await URLSession.shared.data(for: q), code = (r as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw Trouble.signedOut }
         guard 200..<300 ~= code else {
-            struct Said: Decodable { var error: String }
             throw Trouble.server((try? JSONDecoder().decode(Said.self, from: raw))?.error ?? "Der Server antwortet nicht richtig (\(code)).")
         }
         return try JSONDecoder().decode(B.self, from: raw)
